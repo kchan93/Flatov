@@ -111,6 +111,7 @@ export interface GameController {
   clinicHealAll: () => void;
   claimContract: () => void;
   claimEmergencyGrant: () => void;
+  resetCampaign: () => void;
 
   // Raid actions
   setFloorMode: (mode: FloorViewMode) => void;
@@ -949,6 +950,29 @@ export function useGameController(): GameController {
     dispatchCampaign({ type: 'EMERGENCY_GRANT' });
   }, [dispatchCampaign]);
 
+  const resetCampaign = useCallback(() => {
+    unlockAudioGesture();
+    const fresh = createInitialCampaign();
+    pendingDebriefRef.current = false;
+    clearPreviews();
+    setLootDrawerOpen(false);
+    setActiveContainerId(null);
+    setSprintMode(false);
+    setSelectedFireMode('SNAP');
+
+    campaignRef.current = fresh;
+    raidStateRef.current = null;
+    setCampaign(fresh);
+    setRaidState(null);
+    setScreen('hideout');
+
+    const persistence = getPersistence();
+    void persistence.clearActiveRaid();
+    void persistence.saveCampaign(fresh);
+    getAudio().uiClick();
+    showNotice('New campaign started with full starter stash.', 'emerald');
+  }, [clearPreviews, getAudio, getPersistence, showNotice, unlockAudioGesture]);
+
   const confirmShot = useCallback(() => {
     const current = raidStateRef.current;
     if (!current || !targetEnemyIdRef.current) {
@@ -1370,6 +1394,7 @@ export function useGameController(): GameController {
     clinicHealAll,
     claimContract,
     claimEmergencyGrant,
+    resetCampaign,
     setFloorMode,
     rotateCamera,
     toggleMute,

@@ -288,6 +288,19 @@ describe('catalog integrity', () => {
         expect(getItemDef(lootId)).toBeDefined();
       }
     }
+    const scavLight = ENEMY_TEMPLATE_LIST.find((tpl) => tpl.id === 'scav_light');
+    expect(scavLight?.maxAp).toBe(6);
+    expect(scavLight?.visionRange).toBe(7);
+    expect(scavLight?.limbsMaxHp.THORAX).toBe(50);
+    expect(scavLight?.accuracyBonusBp).toBe(-1400);
+    expect(scavLight?.medDefIds).toEqual([]);
+
+    const scavMedium = ENEMY_TEMPLATE_LIST.find((tpl) => tpl.id === 'scav_medium');
+    expect(scavMedium?.maxAp).toBe(7);
+    expect(scavMedium?.visionRange).toBe(8);
+    expect(scavMedium?.limbsMaxHp.THORAX).toBe(60);
+    expect(scavMedium?.vestDefId).toBeNull();
+    expect(scavMedium?.accuracyBonusBp).toBe(-1100);
   });
 });
 

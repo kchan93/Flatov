@@ -88,7 +88,7 @@ describe('campaign factory', () => {
       expect(op.loadout.vest?.defId).toBe('arm_c2_light');
       expect(op.loadout.helmet?.defId).toBe('hlm_c2_pasgt');
       expect(op.loadout.meds.length).toBeGreaterThanOrEqual(2);
-      expect(op.loadout.ammoPool.length).toBeGreaterThanOrEqual(1);
+      expect(op.loadout.ammoPool.length).toBe(2);
       expect(op.loadout.rigMags.length).toBe(3);
 
       const weaponDef = getWeaponDef(op.loadout.weapon!.defId)!;
@@ -102,12 +102,17 @@ describe('campaign factory', () => {
       }
     }
 
-    // Stash contains spare meds, FMJ/AP ammo, red dot mod, and spare mags
-    expect(campaign.stash.some((i) => i.defId === 'med_ifak')).toBe(true);
-    expect(campaign.stash.some((i) => i.defId === 'ammo_545_ap')).toBe(true);
-    expect(campaign.stash.some((i) => i.defId === 'ammo_9x19_fmj')).toBe(true);
+    // Stash contains full backup squad weapons/armor/helmets, spare meds, FMJ/AP ammo, mods, and spare mags
+    expect(campaign.stash.filter((i) => getWeaponDef(i.defId) !== undefined)).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'arm_c2_light')).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'hlm_c2_pasgt')).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'med_ifak')).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'med_bandage')).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'ammo_545_ap')).toHaveLength(1);
+    expect(campaign.stash.filter((i) => i.defId === 'ammo_9x19_fmj')).toHaveLength(2);
     expect(campaign.stash.some((i) => i.defId === 'mod_red_dot')).toBe(true);
-    expect(campaign.stash.some((i) => i.defId === 'mag_ak74_30')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'mod_suppressor')).toBe(true);
+    expect(campaign.stash.filter((i) => i.defId === 'mag_ak74_30')).toHaveLength(2);
 
     // Active starter contract
     expect(campaign.contract.active).toBe(true);
@@ -371,7 +376,7 @@ describe('lossless reload mode sync and magazine auto-pack', () => {
     const rifleman = start.roster.find((op) => op.role === 'rifleman')!;
     const marksman = start.roster.find((op) => op.role === 'marksman')!;
 
-    // Strip all rig mags from rifleman (1 compatible mag remains in stash) and marksman (also remove stash mag)
+    // Strip all rig mags from rifleman (2 compatible mags remain in stash) and marksman (also remove stash mags)
     rifleman.loadout.rigMags = [];
     marksman.loadout.rigMags = [];
     start.stash = start.stash.filter((i) => i.defId !== 'mag_sr25_10');
@@ -381,7 +386,7 @@ describe('lossless reload mode sync and magazine auto-pack', () => {
     expect(countTotalAmmoByDefId(synced)).toEqual(beforeTotals);
 
     const syncedRifleman = synced.roster.find((op) => op.role === 'rifleman')!;
-    expect(syncedRifleman.loadout.rigMags.length).toBe(1);
+    expect(syncedRifleman.loadout.rigMags.length).toBe(2);
     expect(synced.stash.some((i) => i.defId === 'mag_ak74_30')).toBe(false);
 
     const syncedMarksman = synced.roster.find((op) => op.role === 'marksman')!;
@@ -442,7 +447,7 @@ describe('trader, clinic, and contract economy', () => {
     const tooExpensive = stepCampaign(state, {
       type: 'TRADER_BUY',
       offerId: 'offer_arm_c4_heavy',
-      quantity: 5,
+      quantity: 10,
     });
     expect(tooExpensive.ok).toBe(false);
 
@@ -726,6 +731,9 @@ describe('applyRaidResult and emergency grant recovery', () => {
     expect(state.roster[0]!.level).toBe(3);
     expect(state.roster[0]!.xp).toBe(407);
     expect(state.roster[0]!.limbs.THORAX.maxHp).toBe(BASE_OPERATOR_LIMBS.THORAX + getLevelBonuses(3).thoraxHpBonus);
+
+    // Total wipe + 3000 credits + empty stash => still eligible (cannot afford heal + 4 weapons)
+    expect(isEmergencyGrantEligible({ ...state, credits: 3000 })).toBe(true);
 
     // Total wipe + zero credits + empty stash => eligible for emergency grant
     expect(isEmergencyGrantEligible(state)).toBe(true);

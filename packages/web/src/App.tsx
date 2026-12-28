@@ -44,6 +44,7 @@ export function App() {
         onClinicHealAll={ctrl.clinicHealAll}
         onClaimContract={ctrl.claimContract}
         onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
+        onResetCampaign={ctrl.resetCampaign}
       />
     );
   }

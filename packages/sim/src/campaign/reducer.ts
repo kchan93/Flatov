@@ -195,6 +195,13 @@ export function isEmergencyGrantEligible(campaign: CampaignState): boolean {
     return true;
   }
 
+  if (
+    totalWeapons < campaign.roster.length &&
+    liquidValue < squadHealCost + (campaign.roster.length - totalWeapons) * CHEAPEST_WEAPON_COST
+  ) {
+    return true;
+  }
+
   let hasSevereInjury = false;
   for (const op of campaign.roster) {
     const headThreshold = Math.floor((op.limbs.HEAD.maxHp * EMERGENCY_HP_RATIO_BP) / 10000);

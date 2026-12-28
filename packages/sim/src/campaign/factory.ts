@@ -23,7 +23,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
 export const CAMPAIGN_VERSION = 1;
-export const DEFAULT_INITIAL_CREDITS: Credits = 8000;
+export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
 export const DEFAULT_CONTRACT_REWARD_CREDITS: Credits = 4500;
@@ -322,7 +322,10 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     const vest = alloc('arm_c2_light');
     const helmet = alloc('hlm_c2_pasgt');
     const meds = roleDef.defaultMedDefIds.map((medDefId) => alloc(medDefId));
-    const ammoPool = [alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack })];
+    const ammoPool = [
+      alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack }),
+      alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack }),
+    ];
 
     // Pre-pack compatible rig magazines so switching to 'magazines' works immediately.
     const rigMags: ItemInstance[] = [];
@@ -358,27 +361,59 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
   });
 
   const stash: ItemInstance[] = [
+    // Backup squad weapons (full 4-operator re-arming set)
+    alloc('wpn_saiga12'),
+    alloc('wpn_ak74m'),
+    alloc('wpn_sr25'),
+    alloc('wpn_mp5k'),
+    // Backup Class 2 armor & helmets (4 full sets)
+    alloc('arm_c2_light'),
+    alloc('arm_c2_light'),
+    alloc('arm_c2_light'),
+    alloc('arm_c2_light'),
+    alloc('hlm_c2_pasgt'),
+    alloc('hlm_c2_pasgt'),
+    alloc('hlm_c2_pasgt'),
+    alloc('hlm_c2_pasgt'),
     // Spare medical supplies
     alloc('med_bandage'),
     alloc('med_bandage'),
+    alloc('med_bandage'),
+    alloc('med_bandage'),
+    alloc('med_splint'),
+    alloc('med_splint'),
     alloc('med_splint'),
     alloc('med_ifak'),
+    alloc('med_ifak'),
+    alloc('med_ifak'),
+    alloc('med_ifak'),
     alloc('med_painkiller'),
-    // Spare FMJ & AP ammo stacks across all four calibers
+    alloc('med_painkiller'),
+    alloc('med_painkiller'),
+    // Spare FMJ/Buckshot (2x) & AP/Slug (1x) ammo stacks across all four calibers
+    alloc('ammo_9x19_fmj'),
     alloc('ammo_9x19_fmj'),
     alloc('ammo_9x19_ap'),
     alloc('ammo_545_fmj'),
+    alloc('ammo_545_fmj'),
     alloc('ammo_545_ap'),
+    alloc('ammo_762_fmj'),
     alloc('ammo_762_fmj'),
     alloc('ammo_762_ap'),
     alloc('ammo_12ga_buck'),
+    alloc('ammo_12ga_buck'),
     alloc('ammo_12ga_ap20'),
-    // Extra hideout weapon mod
+    // Extra hideout weapon mods
     alloc('mod_red_dot'),
-    // Spare empty compatible magazines
+    alloc('mod_suppressor'),
+    // Spare empty compatible magazines (2 per weapon)
+    alloc('mag_saiga_8'),
     alloc('mag_saiga_8'),
     alloc('mag_ak74_30'),
+    alloc('mag_ak74_30'),
     alloc('mag_sr25_10'),
+    alloc('mag_sr25_10'),
+    alloc('mag_mp5_24'),
     alloc('mag_mp5_24'),
   ];
 

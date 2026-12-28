@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   CampaignState,
   Credits,
@@ -47,6 +47,7 @@ export interface HideoutScreenProps {
   onClinicHealAll: () => void;
   onClaimContract: () => void;
   onClaimEmergencyGrant: () => void;
+  onResetCampaign?: () => void;
 }
 
 export const HideoutScreen: React.FC<HideoutScreenProps> = ({
@@ -74,12 +75,50 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onClinicHealAll,
   onClaimContract,
   onClaimEmergencyGrant,
+  onResetCampaign,
 }) => {
   const [activeTab, setActiveTab] = useState<HideoutTab>('loadout');
   const [selectedOperatorId, setSelectedOperatorId] = useState<EntityId>(
     campaign.roster[0]?.id ?? 'op_pointman'
   );
   const [seedCopied, setSeedCopied] = useState(false);
+  const [resetArmed, setResetArmed] = useState(false);
+  const resetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+    };
+  }, []);
+
+  const clearResetArmed = () => {
+    setResetArmed(false);
+    if (resetTimerRef.current !== null) {
+      window.clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  };
+
+  const handleResetClick = () => {
+    if (!onResetCampaign) {
+      return;
+    }
+    if (!resetArmed) {
+      setResetArmed(true);
+      if (resetTimerRef.current !== null) {
+        window.clearTimeout(resetTimerRef.current);
+      }
+      resetTimerRef.current = window.setTimeout(() => {
+        setResetArmed(false);
+        resetTimerRef.current = null;
+      }, 4000);
+      return;
+    }
+    clearResetArmed();
+    onResetCampaign();
+  };
 
   const handleCopySeed = async () => {
     try {
@@ -161,6 +200,18 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           >
             DEPLOY RAID
           </button>
+
+          {onResetCampaign && (
+            <button
+              type="button"
+              className={`tac-btn tac-btn-sm ${resetArmed ? 'tac-btn-danger' : 'tac-btn-ghost'}`}
+              title="Reset campaign save and start fresh with starter stash"
+              onClick={handleResetClick}
+              onBlur={clearResetArmed}
+            >
+              {resetArmed ? 'Confirm Reset?' : 'Reset Save'}
+            </button>
+          )}
         </div>
       </header>
 
