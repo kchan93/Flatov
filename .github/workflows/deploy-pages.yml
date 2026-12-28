@@ -39,8 +39,11 @@ jobs:
       - name: Check sim boundaries
         run: node packages/sim/scripts/check-sim-boundaries.mjs
 
-      - name: Typecheck
-        run: pnpm typecheck
+      - name: Typecheck (@flatov/sim)
+        run: pnpm --filter @flatov/sim typecheck
+
+      - name: Typecheck (@flatov/web)
+        run: pnpm --filter @flatov/web typecheck
 
       - name: Test (Vitest)
         run: pnpm test
@@ -52,17 +55,17 @@ jobs:
         run: pnpm build
 
       - name: Setup Pages
-        if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/initial-vertical-slice' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/initial-vertical-slice' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: packages/web/dist
 
   deploy:
-    if: (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/initial-vertical-slice' || github.event_name == 'workflow_dispatch') && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     environment:

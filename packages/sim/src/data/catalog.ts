@@ -1,9 +1,9 @@
+import type { ItemDefId } from '../types/common';
 import type {
   AmmoDef,
   ArmorDef,
   ItemCategory,
   ItemDef,
-  ItemDefId,
   MagazineDef,
   MedDef,
   ModDef,

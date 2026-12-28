@@ -284,7 +284,7 @@ export function getDirectionalCover(map: MapGrid, targetPos: Vec3, attackerPos: 
     return 'FULL';
   }
 
-  let best = direct.level;
+  let best: CoverLevel = direct.level;
 
   // Leaning check: for angled shots where target sits beside an open doorway/corner pillar,
   // allow stepping-out lean cover if the orthogonal side edge is open and the adjacent tile carries cover facing the shot.
