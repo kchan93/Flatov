@@ -1,0 +1,845 @@
+import {
+  WEAPON_DEFS,
+  getAmmoDef,
+  getArmorDef,
+  getItemDef,
+  getMagDef,
+  getMedDef,
+  getModDef,
+  getWeaponDef,
+  isAmmoCompatibleWithWeapon,
+  isMagCompatibleWithWeapon,
+  isModCompatibleWithWeapon,
+} from '../data/catalog';
+import { fnv1a32 } from '../rng';
+import type {
+  CampaignCommand,
+  CampaignState,
+  CampaignStepResult,
+  OperatorRosterEntry,
+} from '../types/campaign';
+import type { Credits, ItemDefId } from '../types/common';
+import type { AttachedMods, ItemInstance } from '../types/items';
+import { LIMB_ZONES } from '../types/unit';
+import {
+  cloneCampaignState,
+  createInitialContract,
+  createItemInstance,
+  sanitizeRaidSeed,
+} from './factory';
+import {
+  addAmmoToStacks,
+  autoPackAllSquadMags,
+  autoPackOperatorMags,
+  countTotalAmmoByDefId,
+  syncCampaignToReloadMode,
+} from './reloadSync';
+
+export const CLINIC_BASE_COST: Credits = 150;
+export const CLINIC_HEAL_COST_PER_HP: Credits = 4;
+export const DEFAULT_SELL_RATIO_BP = 6000;
+export const EMERGENCY_HP_RATIO_BP = 6000;
+
+const CHEAPEST_WEAPON_COST: Credits = WEAPON_DEFS.reduce(
+  (min, def) => (def.valueCredits < min ? def.valueCredits : min),
+  WEAPON_DEFS[0]?.valueCredits ?? 1200
+);
+
+function fail(state: CampaignState, error: string): CampaignStepResult {
+  return { ok: false, error, nextState: state };
+}
+
+function succeed(nextState: CampaignState): CampaignStepResult {
+  return { ok: true, nextState };
+}
+
+export function getClinicHealCost(entry: OperatorRosterEntry): Credits {
+  let missingHp = 0;
+  let needsStatusCare = false;
+
+  for (const zone of LIMB_ZONES) {
+    const limb = entry.limbs[zone];
+    const deficit = Math.max(0, Math.trunc(limb.maxHp) - Math.max(0, Math.trunc(limb.hp)));
+    missingHp += deficit;
+    if (limb.bleeding || limb.fractured || limb.blacked) {
+      needsStatusCare = true;
+    }
+  }
+
+  if (missingHp === 0 && !needsStatusCare) {
+    return 0;
+  }
+
+  return CLINIC_BASE_COST + missingHp * CLINIC_HEAL_COST_PER_HP;
+}
+
+export function getSquadClinicHealCost(campaign: CampaignState): Credits {
+  let total = 0;
+  for (const entry of campaign.roster) {
+    total += getClinicHealCost(entry);
+  }
+  return total;
+}
+
+/**
+ * Computes integer trader sell value:
+ * - Valuables: 100% of catalog value * quantity
+ * - Armor/Helmets: 60% scaled by remaining durability ratio
+ * - Meds: 60% scaled by remaining charges ratio
+ * - Weapons/Mags: 60% base + sell value of attached mods or loaded rounds
+ * - Ammo/Mods: 60% base value
+ */
+export function getItemSellPrice(item: ItemInstance): Credits {
+  const def = getItemDef(item.defId);
+  if (!def) {
+    return 0;
+  }
+
+  if (def.category === 'valuable') {
+    const qty = Math.max(1, Math.trunc(item.quantity ?? 1));
+    return Math.trunc(def.valueCredits) * qty;
+  }
+
+  if (def.category === 'ammo') {
+    const qty = Math.max(0, Math.trunc(item.quantity ?? 0));
+    return Math.floor((def.valueCredits * qty * DEFAULT_SELL_RATIO_BP) / 10000);
+  }
+
+  if (def.category === 'armor' || def.category === 'helmet') {
+    const armorDef = getArmorDef(def.id);
+    const maxDur = Math.max(1, Math.trunc(item.maxDurability ?? armorDef?.maxDurability ?? 1));
+    const dur = Math.max(0, Math.min(maxDur, Math.trunc(item.durability ?? maxDur)));
+    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * dur) / (10000 * maxDur));
+  }
+
+  if (def.category === 'med') {
+    const medDef = getMedDef(def.id);
+    const maxCharges = Math.max(1, Math.trunc(medDef?.charges ?? 1));
+    const charges = Math.max(0, Math.min(maxCharges, Math.trunc(item.charges ?? maxCharges)));
+    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * charges) / (10000 * maxCharges));
+  }
+
+  let total = Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP) / 10000);
+
+  if (def.category === 'magazine') {
+    const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+    if (loadedCount > 0 && item.loadedAmmoDefId) {
+      const ammoDef = getAmmoDef(item.loadedAmmoDefId);
+      if (ammoDef) {
+        total += Math.floor((ammoDef.valueCredits * loadedCount * DEFAULT_SELL_RATIO_BP) / 10000);
+      }
+    }
+  }
+
+  if (def.category === 'weapon' && item.attachedMods) {
+    if (item.attachedMods.muzzle) {
+      total += getItemSellPrice(item.attachedMods.muzzle);
+    }
+    if (item.attachedMods.optic) {
+      total += getItemSellPrice(item.attachedMods.optic);
+    }
+  }
+
+  return total;
+}
+
+function getCheapestAmmoOfferPriceForWeapon(
+  campaign: CampaignState,
+  weaponDefId: ItemDefId
+): Credits {
+  let cheapest = Number.POSITIVE_INFINITY;
+  for (const offer of campaign.traderOffers) {
+    if (offer.category !== 'ammo') {
+      continue;
+    }
+    if (isAmmoCompatibleWithWeapon(offer.defId, weaponDefId) && offer.priceCredits < cheapest) {
+      cheapest = offer.priceCredits;
+    }
+  }
+  return Number.isFinite(cheapest) ? cheapest : 224;
+}
+
+function hasAnyUsableAmmoForWeapon(
+  ammoCounts: Record<ItemDefId, number>,
+  weaponDefId: ItemDefId
+): boolean {
+  for (const defId of Object.keys(ammoCounts)) {
+    const count = ammoCounts[defId] ?? 0;
+    if (count > 0 && isAmmoCompatibleWithWeapon(defId, weaponDefId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when the player is soft-locked (cannot afford to recover from a wipe,
+ * lacks any deployable weapons/ammo, and liquid assets cannot cover basic clinic/gear).
+ */
+export function isEmergencyGrantEligible(campaign: CampaignState): boolean {
+  let sellableStashValue = 0;
+  let stashWeapons = 0;
+  for (const item of campaign.stash) {
+    sellableStashValue += getItemSellPrice(item);
+    if (getWeaponDef(item.defId)) {
+      stashWeapons++;
+    }
+  }
+
+  const liquidValue = Math.trunc(campaign.credits) + sellableStashValue;
+  const squadHealCost = getSquadClinicHealCost(campaign);
+  const armedOperators = campaign.roster.filter((op) => op.loadout.weapon !== null);
+  const totalWeapons = armedOperators.length + stashWeapons;
+
+  if (totalWeapons === 0 && liquidValue < CHEAPEST_WEAPON_COST) {
+    return true;
+  }
+
+  let hasSevereInjury = false;
+  for (const op of campaign.roster) {
+    const headThreshold = Math.floor((op.limbs.HEAD.maxHp * EMERGENCY_HP_RATIO_BP) / 10000);
+    const thoraxThreshold = Math.floor((op.limbs.THORAX.maxHp * EMERGENCY_HP_RATIO_BP) / 10000);
+    if (
+      op.limbs.HEAD.blacked ||
+      op.limbs.THORAX.blacked ||
+      op.limbs.HEAD.hp < headThreshold ||
+      op.limbs.THORAX.hp < thoraxThreshold
+    ) {
+      hasSevereInjury = true;
+      break;
+    }
+  }
+
+  if (squadHealCost > 0 && hasSevereInjury && liquidValue < squadHealCost) {
+    return true;
+  }
+
+  if (armedOperators.length > 0) {
+    const ammoCounts = countTotalAmmoByDefId(campaign);
+    let anyArmedHasAmmo = false;
+    let cheapestAmmoOffer = Number.POSITIVE_INFINITY;
+    for (const op of armedOperators) {
+      const weapon = op.loadout.weapon;
+      if (!weapon) {
+        continue;
+      }
+      if (hasAnyUsableAmmoForWeapon(ammoCounts, weapon.defId)) {
+        anyArmedHasAmmo = true;
+        break;
+      }
+      const offerPrice = getCheapestAmmoOfferPriceForWeapon(campaign, weapon.defId);
+      if (offerPrice < cheapestAmmoOffer) {
+        cheapestAmmoOffer = offerPrice;
+      }
+    }
+    if (!anyArmedHasAmmo && liquidValue < cheapestAmmoOffer) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function findOperator(state: CampaignState, operatorId: string): OperatorRosterEntry | undefined {
+  return state.roster.find((op) => op.id === operatorId);
+}
+
+function resolveTargetWeapon(
+  state: CampaignState,
+  operator: OperatorRosterEntry,
+  weaponItemId: string | undefined
+): ItemInstance | undefined {
+  if (!weaponItemId) {
+    return operator.loadout.weapon ?? undefined;
+  }
+  if (operator.loadout.weapon && operator.loadout.weapon.id === weaponItemId) {
+    return operator.loadout.weapon;
+  }
+  const stashWeapon = state.stash.find(
+    (item) => item.id === weaponItemId && getWeaponDef(item.defId) !== undefined
+  );
+  return stashWeapon;
+}
+
+function refreshOperatorActiveMag(op: OperatorRosterEntry): void {
+  const weapon = op.loadout.weapon;
+  if (!weapon) {
+    delete op.activeMagItemId;
+    return;
+  }
+  const compatMags = op.loadout.rigMags.filter((mag) =>
+    isMagCompatibleWithWeapon(mag.defId, weapon.defId)
+  );
+  if (compatMags.length === 0) {
+    delete op.activeMagItemId;
+    return;
+  }
+  if (op.activeMagItemId && compatMags.some((mag) => mag.id === op.activeMagItemId)) {
+    return;
+  }
+  let best = compatMags[0];
+  let bestLoaded = best ? Math.trunc(best.loadedCount ?? 0) : -1;
+  for (let i = 1; i < compatMags.length; i++) {
+    const candidate = compatMags[i];
+    if (!candidate) {
+      continue;
+    }
+    const loaded = Math.trunc(candidate.loadedCount ?? 0);
+    if (loaded > bestLoaded) {
+      best = candidate;
+      bestLoaded = loaded;
+    }
+  }
+  if (best) {
+    op.activeMagItemId = best.id;
+  }
+}
+
+function returnIncompatiblePoolRounds(
+  next: CampaignState,
+  op: OperatorRosterEntry,
+  weaponDefId: ItemDefId | null
+): void {
+  const chambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
+  if (chambered <= 0 || !op.poolLoadedAmmoDefId) {
+    return;
+  }
+  const compatible = weaponDefId
+    ? isAmmoCompatibleWithWeapon(op.poolLoadedAmmoDefId, weaponDefId)
+    : false;
+  if (!compatible) {
+    next.nextItemSeq = addAmmoToStacks(
+      op.loadout.ammoPool,
+      op.poolLoadedAmmoDefId,
+      chambered,
+      next.nextItemSeq
+    );
+    delete op.poolLoadedAmmoDefId;
+    op.poolLoadedCount = 0;
+  }
+}
+
+function deriveRefreshedSeed(currentSeed: string, nextRaidSeq: number, historyLen: number): string {
+  const baseHash = fnv1a32(`${currentSeed}|${nextRaidSeq}|${historyLen}`);
+  const code = String((baseHash % 900000) + 100000);
+  const candidate = `FLATOV-${code}`;
+  if (candidate !== currentSeed) {
+    return candidate;
+  }
+  const retryHash = fnv1a32(`${candidate}|retry|${nextRaidSeq}`);
+  return `FLATOV-${String((retryHash % 900000) + 100000)}`;
+}
+
+function parseContractIndex(contractId: string): number {
+  const match = /(\d+)$/.exec(contractId);
+  if (!match) {
+    return 1;
+  }
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.trunc(parsed) : 1;
+}
+
+function grantEmergencyWeaponKit(next: CampaignState, op: OperatorRosterEntry): void {
+  const weapon = createItemInstance('wpn_mp5k', next.nextItemSeq);
+  next.nextItemSeq++;
+  op.loadout.weapon = weapon;
+
+  const bandage = createItemInstance('med_bandage', next.nextItemSeq);
+  next.nextItemSeq++;
+  op.loadout.meds.push(bandage);
+
+  op.activeAmmoDefId = 'ammo_9x19_fmj';
+
+  if (next.reloadMode === 'magazines') {
+    const mag1 = createItemInstance('mag_mp5_24', next.nextItemSeq, {
+      loadedAmmoDefId: 'ammo_9x19_fmj',
+      loadedCount: 24,
+    });
+    next.nextItemSeq++;
+    const mag2 = createItemInstance('mag_mp5_24', next.nextItemSeq, {
+      loadedAmmoDefId: 'ammo_9x19_fmj',
+      loadedCount: 24,
+    });
+    next.nextItemSeq++;
+    op.loadout.rigMags.push(mag1, mag2);
+    op.activeMagItemId = mag1.id;
+    delete op.poolLoadedAmmoDefId;
+    op.poolLoadedCount = 0;
+  } else {
+    next.nextItemSeq = addAmmoToStacks(op.loadout.ammoPool, 'ammo_9x19_fmj', 24, next.nextItemSeq);
+    op.poolLoadedAmmoDefId = 'ammo_9x19_fmj';
+    op.poolLoadedCount = 24;
+    delete op.activeMagItemId;
+  }
+}
+
+export function stepCampaign(state: CampaignState, cmd: CampaignCommand): CampaignStepResult {
+  switch (cmd.type) {
+    case 'EQUIP_ITEM': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const stashIdx = next.stash.findIndex((item) => item.id === cmd.itemId);
+      if (stashIdx === -1) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      const item = next.stash[stashIdx];
+      if (!item) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      const def = getItemDef(item.defId);
+      if (!def) {
+        return fail(state, `Unknown item definition: ${item.defId}`);
+      }
+      const expectedCategory = cmd.slot === 'vest' ? 'armor' : cmd.slot;
+      if (def.category !== expectedCategory) {
+        return fail(state, `Cannot equip ${def.category} item into ${cmd.slot} slot`);
+      }
+
+      next.stash.splice(stashIdx, 1);
+      const previous = op.loadout[cmd.slot];
+      if (previous) {
+        next.stash.push(previous);
+      }
+      op.loadout[cmd.slot] = item;
+
+      if (cmd.slot === 'weapon') {
+        returnIncompatiblePoolRounds(next, op, item.defId);
+        if (op.activeAmmoDefId && !isAmmoCompatibleWithWeapon(op.activeAmmoDefId, item.defId)) {
+          delete op.activeAmmoDefId;
+        }
+        if (next.reloadMode === 'magazines') {
+          refreshOperatorActiveMag(op);
+        }
+      }
+
+      return succeed(next);
+    }
+
+    case 'UNEQUIP_ITEM': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const equipped = op.loadout[cmd.slot];
+      if (!equipped) {
+        return fail(state, `No item equipped in ${cmd.slot} slot`);
+      }
+
+      next.stash.push(equipped);
+      op.loadout[cmd.slot] = null;
+
+      if (cmd.slot === 'weapon') {
+        returnIncompatiblePoolRounds(next, op, null);
+        delete op.activeMagItemId;
+      }
+
+      return succeed(next);
+    }
+
+    case 'ATTACH_MOD': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const modIdx = next.stash.findIndex((item) => item.id === cmd.modItemId);
+      if (modIdx === -1) {
+        return fail(state, `Mod not found in stash: ${cmd.modItemId}`);
+      }
+      const modItem = next.stash[modIdx];
+      if (!modItem) {
+        return fail(state, `Mod not found in stash: ${cmd.modItemId}`);
+      }
+      const modDef = getModDef(modItem.defId);
+      if (!modDef) {
+        return fail(state, `Item ${modItem.id} is not a weapon mod`);
+      }
+      const weapon = resolveTargetWeapon(next, op, cmd.weaponItemId);
+      if (!weapon) {
+        return fail(state, 'No target weapon available for mod attachment');
+      }
+      if (!isModCompatibleWithWeapon(modItem.defId, weapon.defId)) {
+        return fail(state, `${modDef.name} is not compatible with ${weapon.defId}`);
+      }
+
+      next.stash.splice(modIdx, 1);
+      const attachedMods: AttachedMods = weapon.attachedMods ? { ...weapon.attachedMods } : {};
+      const previousMod = attachedMods[modDef.slot];
+      if (previousMod) {
+        next.stash.push(previousMod);
+      }
+      attachedMods[modDef.slot] = modItem;
+      weapon.attachedMods = attachedMods;
+
+      return succeed(next);
+    }
+
+    case 'DETACH_MOD': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const weapon = resolveTargetWeapon(next, op, cmd.weaponItemId);
+      if (!weapon) {
+        return fail(state, 'No target weapon available for mod detachment');
+      }
+      const existing = weapon.attachedMods?.[cmd.slot];
+      if (!existing) {
+        return fail(state, `No mod attached in ${cmd.slot} slot`);
+      }
+
+      next.stash.push(existing);
+      const attachedMods: AttachedMods = { ...weapon.attachedMods };
+      delete attachedMods[cmd.slot];
+      weapon.attachedMods = attachedMods;
+
+      return succeed(next);
+    }
+
+    case 'MOVE_ITEM_TO_OPERATOR': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const stashIdx = next.stash.findIndex((item) => item.id === cmd.itemId);
+      if (stashIdx === -1) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      const item = next.stash[stashIdx];
+      if (!item) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      const def = getItemDef(item.defId);
+      if (!def) {
+        return fail(state, `Unknown item definition: ${item.defId}`);
+      }
+
+      const expectedCategory =
+        cmd.bucket === 'meds' ? 'med' : cmd.bucket === 'ammoPool' ? 'ammo' : 'magazine';
+      if (def.category !== expectedCategory) {
+        return fail(state, `Cannot move ${def.category} item into ${cmd.bucket}`);
+      }
+
+      if (cmd.bucket === 'ammoPool') {
+        const available = Math.max(0, Math.trunc(item.quantity ?? 0));
+        const moveQty = cmd.quantity === undefined ? available : Math.trunc(cmd.quantity);
+        if (moveQty <= 0 || moveQty > available) {
+          return fail(state, `Invalid ammo quantity to move: ${moveQty}`);
+        }
+        if (moveQty === available) {
+          next.stash.splice(stashIdx, 1);
+        } else {
+          item.quantity = available - moveQty;
+        }
+        next.nextItemSeq = addAmmoToStacks(op.loadout.ammoPool, item.defId, moveQty, next.nextItemSeq);
+        if (
+          !op.activeAmmoDefId &&
+          op.loadout.weapon &&
+          isAmmoCompatibleWithWeapon(item.defId, op.loadout.weapon.defId)
+        ) {
+          op.activeAmmoDefId = item.defId;
+        }
+        return succeed(next);
+      }
+
+      next.stash.splice(stashIdx, 1);
+      op.loadout[cmd.bucket].push(item);
+      if (cmd.bucket === 'rigMags' && next.reloadMode === 'magazines') {
+        refreshOperatorActiveMag(op);
+      }
+      return succeed(next);
+    }
+
+    case 'MOVE_ITEM_TO_STASH': {
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const bucketArr = op.loadout[cmd.bucket];
+      const idx = bucketArr.findIndex((item) => item.id === cmd.itemId);
+      if (idx === -1) {
+        return fail(state, `Item not found in operator ${cmd.bucket}: ${cmd.itemId}`);
+      }
+      const item = bucketArr[idx];
+      if (!item) {
+        return fail(state, `Item not found in operator ${cmd.bucket}: ${cmd.itemId}`);
+      }
+
+      if (cmd.bucket === 'ammoPool') {
+        const available = Math.max(0, Math.trunc(item.quantity ?? 0));
+        const moveQty = cmd.quantity === undefined ? available : Math.trunc(cmd.quantity);
+        if (moveQty <= 0 || moveQty > available) {
+          return fail(state, `Invalid ammo quantity to move: ${moveQty}`);
+        }
+        if (moveQty === available) {
+          bucketArr.splice(idx, 1);
+        } else {
+          item.quantity = available - moveQty;
+        }
+        next.nextItemSeq = addAmmoToStacks(next.stash, item.defId, moveQty, next.nextItemSeq);
+        return succeed(next);
+      }
+
+      bucketArr.splice(idx, 1);
+      next.stash.push(item);
+      if (cmd.bucket === 'rigMags' && op.activeMagItemId === item.id) {
+        delete op.activeMagItemId;
+        if (next.reloadMode === 'magazines') {
+          refreshOperatorActiveMag(op);
+        }
+      }
+      return succeed(next);
+    }
+
+    case 'SET_RELOAD_MODE': {
+      if (cmd.reloadMode !== 'pool' && cmd.reloadMode !== 'magazines') {
+        return fail(state, `Invalid reload mode: ${String(cmd.reloadMode)}`);
+      }
+      return succeed(syncCampaignToReloadMode(state, cmd.reloadMode));
+    }
+
+    case 'AUTO_PACK_MAGS': {
+      if (cmd.operatorId !== undefined) {
+        const next = cloneCampaignState(state);
+        const opIdx = next.roster.findIndex((op) => op.id === cmd.operatorId);
+        if (opIdx === -1) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        const op = next.roster[opIdx];
+        if (!op) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        const packed = autoPackOperatorMags(op, next.stash, next.nextItemSeq);
+        next.roster[opIdx] = packed.operator;
+        next.stash = packed.stash;
+        next.nextItemSeq = packed.nextItemSeq;
+        return succeed(next);
+      }
+      return succeed(autoPackAllSquadMags(state));
+    }
+
+    case 'SET_RAID_SEED': {
+      const sanitized = sanitizeRaidSeed(cmd.seed);
+      if (sanitized.length === 0) {
+        return fail(state, 'Raid seed cannot be empty');
+      }
+      const next = cloneCampaignState(state);
+      next.raidSeed = sanitized;
+      return succeed(next);
+    }
+
+    case 'REFRESH_RAID_SEED': {
+      const next = cloneCampaignState(state);
+      if (cmd.seed !== undefined) {
+        const sanitized = sanitizeRaidSeed(cmd.seed);
+        if (sanitized.length === 0) {
+          return fail(state, 'Raid seed cannot be empty');
+        }
+        next.raidSeed = sanitized;
+        return succeed(next);
+      }
+      next.raidSeed = deriveRefreshedSeed(state.raidSeed, state.nextRaidSeq, state.raidHistory.length);
+      return succeed(next);
+    }
+
+    case 'TRADER_BUY': {
+      const offer = state.traderOffers.find((entry) => entry.id === cmd.offerId);
+      if (!offer) {
+        return fail(state, `Trader offer not found: ${cmd.offerId}`);
+      }
+      const qty = cmd.quantity === undefined ? 1 : Math.trunc(cmd.quantity);
+      if (qty <= 0) {
+        return fail(state, `Invalid purchase quantity: ${qty}`);
+      }
+      if (offer.stock !== undefined && offer.stock < qty) {
+        return fail(state, `Insufficient trader stock for ${offer.defId}`);
+      }
+      const totalCost = Math.trunc(offer.priceCredits) * qty;
+      if (state.credits < totalCost) {
+        return fail(state, 'Insufficient credits');
+      }
+
+      const next = cloneCampaignState(state);
+      next.credits -= totalCost;
+
+      if (offer.category === 'ammo') {
+        const ammoDef = getAmmoDef(offer.defId);
+        const roundsPerOffer = offer.quantity ?? ammoDef?.defaultStack ?? 1;
+        next.nextItemSeq = addAmmoToStacks(
+          next.stash,
+          offer.defId,
+          roundsPerOffer * qty,
+          next.nextItemSeq
+        );
+      } else {
+        for (let i = 0; i < qty; i++) {
+          const item = createItemInstance(
+            offer.defId,
+            next.nextItemSeq,
+            offer.quantity !== undefined ? { quantity: offer.quantity } : {}
+          );
+          next.nextItemSeq++;
+          next.stash.push(item);
+        }
+      }
+
+      const nextOffer = next.traderOffers.find((entry) => entry.id === offer.id);
+      if (nextOffer && nextOffer.stock !== undefined) {
+        nextOffer.stock -= qty;
+      }
+
+      return succeed(next);
+    }
+
+    case 'TRADER_SELL': {
+      const idx = state.stash.findIndex((item) => item.id === cmd.itemId);
+      if (idx === -1) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      const next = cloneCampaignState(state);
+      const [removed] = next.stash.splice(idx, 1);
+      if (!removed) {
+        return fail(state, `Item not found in stash: ${cmd.itemId}`);
+      }
+      next.credits += getItemSellPrice(removed);
+      return succeed(next);
+    }
+
+    case 'CLINIC_HEAL': {
+      const next = cloneCampaignState(state);
+      let targets: OperatorRosterEntry[];
+      if (cmd.fullSquad || !cmd.operatorId) {
+        targets = next.roster.filter((op) => getClinicHealCost(op) > 0);
+      } else {
+        const op = findOperator(next, cmd.operatorId);
+        if (!op) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        targets = getClinicHealCost(op) > 0 ? [op] : [];
+      }
+
+      const totalCost = targets.reduce((sum, op) => sum + getClinicHealCost(op), 0);
+      if (totalCost === 0) {
+        return succeed(state);
+      }
+      if (next.credits < totalCost) {
+        return fail(state, 'Insufficient credits for clinic treatment');
+      }
+
+      next.credits -= totalCost;
+      for (const op of targets) {
+        for (const zone of LIMB_ZONES) {
+          const limb = op.limbs[zone];
+          limb.hp = limb.maxHp;
+          limb.bleeding = false;
+          limb.fractured = false;
+          limb.blacked = false;
+        }
+        op.analgesiaTurns = 0;
+      }
+
+      return succeed(next);
+    }
+
+    case 'CLAIM_CONTRACT': {
+      if (!state.contract.active) {
+        return fail(state, 'No active contract to claim');
+      }
+      if (!state.contract.completed) {
+        return fail(state, 'Contract objective is not yet completed');
+      }
+      if (state.contract.claimed) {
+        return fail(state, 'Contract reward has already been claimed');
+      }
+
+      const next = cloneCampaignState(state);
+      next.credits += Math.trunc(next.contract.rewardCredits);
+      const rewardItem = createItemInstance(next.contract.rewardItemDefId, next.nextItemSeq);
+      next.nextItemSeq++;
+      next.stash.push(rewardItem);
+
+      const nextIndex = parseContractIndex(next.contract.id) + 1;
+      next.contract = createInitialContract(nextIndex);
+
+      return succeed(next);
+    }
+
+    case 'EMERGENCY_GRANT': {
+      if (!isEmergencyGrantEligible(state)) {
+        return fail(state, 'Campaign is not eligible for an emergency grant');
+      }
+
+      const next = cloneCampaignState(state);
+      const ammoCounts = countTotalAmmoByDefId(next);
+
+      for (const op of next.roster) {
+        for (const zone of LIMB_ZONES) {
+          const limb = op.limbs[zone];
+          const minHp = Math.ceil((limb.maxHp * EMERGENCY_HP_RATIO_BP) / 10000);
+          if (limb.hp < minHp) {
+            limb.hp = minHp;
+          }
+          limb.bleeding = false;
+          limb.fractured = false;
+          limb.blacked = false;
+        }
+        op.analgesiaTurns = 0;
+
+        if (!op.loadout.weapon) {
+          grantEmergencyWeaponKit(next, op);
+        } else if (!hasAnyUsableAmmoForWeapon(ammoCounts, op.loadout.weapon.defId)) {
+          const weaponDef = getWeaponDef(op.loadout.weapon.defId);
+          const magDefId = weaponDef?.compatibleMagDefIds[0];
+          const magDef = magDefId ? getMagDef(magDefId) : undefined;
+          const fallbackAmmo = weaponDef
+            ? (next.traderOffers.find(
+                (offer) =>
+                  offer.category === 'ammo' &&
+                  getAmmoDef(offer.defId)?.grade === 'fmj' &&
+                  isAmmoCompatibleWithWeapon(offer.defId, weaponDef.id)
+              )?.defId ?? undefined)
+            : undefined;
+          if (weaponDef && fallbackAmmo && magDef) {
+            op.activeAmmoDefId = fallbackAmmo;
+            if (next.reloadMode === 'magazines') {
+              const mag1 = createItemInstance(magDef.id, next.nextItemSeq, {
+                loadedAmmoDefId: fallbackAmmo,
+                loadedCount: magDef.capacity,
+              });
+              next.nextItemSeq++;
+              const mag2 = createItemInstance(magDef.id, next.nextItemSeq, {
+                loadedAmmoDefId: fallbackAmmo,
+                loadedCount: magDef.capacity,
+              });
+              next.nextItemSeq++;
+              op.loadout.rigMags.push(mag1, mag2);
+              op.activeMagItemId = mag1.id;
+              delete op.poolLoadedAmmoDefId;
+              op.poolLoadedCount = 0;
+            } else {
+              next.nextItemSeq = addAmmoToStacks(
+                op.loadout.ammoPool,
+                fallbackAmmo,
+                magDef.capacity,
+                next.nextItemSeq
+              );
+              op.poolLoadedAmmoDefId = fallbackAmmo;
+              op.poolLoadedCount = magDef.capacity;
+              delete op.activeMagItemId;
+            }
+            ammoCounts[fallbackAmmo] = (ammoCounts[fallbackAmmo] ?? 0) + magDef.capacity * 2;
+          }
+        }
+      }
+
+      return succeed(next);
+    }
+  }
+}

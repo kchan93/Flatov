@@ -1,0 +1,176 @@
+import type {
+  Credits,
+  EntityId,
+  ItemDefId,
+  ItemInstanceId,
+  ReloadMode,
+} from './common';
+import type { ItemCategory, ItemInstance, ModSlot } from './items';
+import type { LimbState, LimbZone, Loadout, OperatorRole, UnitStatus } from './unit';
+
+export interface ContractState {
+  id: string;
+  title: string;
+  description: string;
+  targetItemDefId: ItemDefId;
+  completed: boolean;
+  claimed: boolean;
+  rewardCredits: Credits;
+  rewardItemDefId: ItemDefId;
+  active: boolean;
+}
+
+export interface TraderOffer {
+  id: string;
+  defId: ItemDefId;
+  priceCredits: Credits;
+  quantity?: number;
+  stock?: number;
+  category: ItemCategory;
+}
+
+export interface OperatorRosterEntry {
+  id: EntityId;
+  name: string;
+  role: OperatorRole;
+  level: number;
+  xp: number;
+  limbs: Record<LimbZone, LimbState>;
+  analgesiaTurns: number;
+  loadout: Loadout;
+  activeAmmoDefId?: ItemDefId;
+  activeMagItemId?: ItemInstanceId;
+  poolLoadedAmmoDefId?: ItemDefId;
+  poolLoadedCount?: number;
+}
+
+export interface OperatorRaidOutcome {
+  operatorId: EntityId;
+  name: string;
+  role: OperatorRole;
+  status: UnitStatus;
+  kills: number;
+  xpEarned: number;
+  xpKept: number;
+  levelBefore: number;
+  levelAfter: number;
+  lostGearIds: ItemInstanceId[];
+}
+
+export interface RaidSummary {
+  raidId: string;
+  seed: string;
+  reloadMode: ReloadMode;
+  turnsElapsed: number;
+  extractedOperatorCount: number;
+  kiaOperatorCount: number;
+  miaOperatorCount: number;
+  contractItemRecovered: boolean;
+  contractCompleted: boolean;
+  extractedLoot: ItemInstance[];
+  extractedLootValueCredits: Credits;
+  creditDelta: Credits;
+  totalXpEarned: number;
+  totalXpKept: number;
+  bossKilled: boolean;
+  powerActivated: boolean;
+  operatorOutcomes: OperatorRaidOutcome[];
+}
+
+export interface CampaignState {
+  version: number;
+  credits: Credits;
+  reloadMode: ReloadMode;
+  raidSeed: string;
+  stash: ItemInstance[];
+  roster: OperatorRosterEntry[];
+  contract: ContractState;
+  traderOffers: TraderOffer[];
+  raidHistory: RaidSummary[];
+  nextItemSeq: number;
+  nextRaidSeq: number;
+}
+
+export type EquipmentSlot = 'weapon' | 'helmet' | 'vest';
+export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags';
+
+export type CampaignCommand =
+  | {
+      type: 'EQUIP_ITEM';
+      operatorId: EntityId;
+      itemId: ItemInstanceId;
+      slot: EquipmentSlot;
+    }
+  | {
+      type: 'UNEQUIP_ITEM';
+      operatorId: EntityId;
+      slot: EquipmentSlot;
+    }
+  | {
+      type: 'ATTACH_MOD';
+      operatorId: EntityId;
+      modItemId: ItemInstanceId;
+      weaponItemId?: ItemInstanceId;
+    }
+  | {
+      type: 'DETACH_MOD';
+      operatorId: EntityId;
+      slot: ModSlot;
+      weaponItemId?: ItemInstanceId;
+    }
+  | {
+      type: 'MOVE_ITEM_TO_OPERATOR';
+      operatorId: EntityId;
+      itemId: ItemInstanceId;
+      bucket: LoadoutBucket;
+      quantity?: number;
+    }
+  | {
+      type: 'MOVE_ITEM_TO_STASH';
+      operatorId: EntityId;
+      itemId: ItemInstanceId;
+      bucket: LoadoutBucket;
+      quantity?: number;
+    }
+  | {
+      type: 'SET_RELOAD_MODE';
+      reloadMode: ReloadMode;
+    }
+  | {
+      type: 'AUTO_PACK_MAGS';
+      operatorId?: EntityId;
+    }
+  | {
+      type: 'SET_RAID_SEED';
+      seed: string;
+    }
+  | {
+      type: 'REFRESH_RAID_SEED';
+      seed?: string;
+    }
+  | {
+      type: 'TRADER_BUY';
+      offerId: string;
+      quantity?: number;
+    }
+  | {
+      type: 'TRADER_SELL';
+      itemId: ItemInstanceId;
+    }
+  | {
+      type: 'CLINIC_HEAL';
+      operatorId?: EntityId;
+      fullSquad?: boolean;
+    }
+  | {
+      type: 'CLAIM_CONTRACT';
+    }
+  | {
+      type: 'EMERGENCY_GRANT';
+    };
+
+export interface CampaignStepResult {
+  ok: boolean;
+  error?: string;
+  nextState: CampaignState;
+}

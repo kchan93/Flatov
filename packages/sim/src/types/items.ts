@@ -1,0 +1,154 @@
+import type { BasisPoints, Credits, EntityId, Grams, ItemDefId, ItemInstanceId } from './common';
+import type { LimbZone } from './unit';
+
+export type Caliber = '9x19' | '5.45x39' | '7.62x51' | '12ga';
+
+export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun';
+
+export type AmmoGrade = 'fmj' | 'ap';
+
+export type ModSlot = 'muzzle' | 'optic';
+
+export type ItemCategory =
+  | 'weapon'
+  | 'ammo'
+  | 'magazine'
+  | 'mod'
+  | 'armor'
+  | 'helmet'
+  | 'med'
+  | 'valuable';
+
+export type MedKind = 'bandage' | 'splint' | 'ifak' | 'painkiller';
+
+export interface ItemDefBase {
+  id: ItemDefId;
+  name: string;
+  shortName: string;
+  category: ItemCategory;
+  weightG: Grams;
+  valueCredits: Credits;
+  description: string;
+  stackable?: boolean;
+  maxStack?: number;
+}
+
+export interface WeaponDef extends ItemDefBase {
+  category: 'weapon';
+  weaponClass: WeaponClass;
+  caliber: Caliber;
+  magCapacity: number;
+  /** Number of rounds fired per BURST action; 0 means semi-auto only (no burst mode). */
+  burstCount: number;
+  snapAp: number;
+  aimedAp: number;
+  /** AP cost for BURST mode; 0 when `burstCount === 0`. */
+  burstAp: number;
+  baseAccBp: BasisPoints;
+  aimedAccBonusBp: BasisPoints;
+  rangeTiles: number;
+  optimalRangeTiles: number;
+  noiseRadius: number;
+  compatibleMods: ItemDefId[];
+  compatibleMagDefIds: ItemDefId[];
+  /** Per-round accuracy penalty in bp applied cumulatively during a burst. */
+  burstRecoilBp: BasisPoints;
+  reloadPoolAp: number;
+  reloadTacticalAp: number;
+  reloadFastDropAp: number;
+}
+
+export interface AmmoDef extends ItemDefBase {
+  category: 'ammo';
+  caliber: Caliber;
+  grade: AmmoGrade;
+  fleshDamage: number;
+  penPower: number;
+  armorDamage: number;
+  bleedChanceBp: BasisPoints;
+  fractureChanceBp: BasisPoints;
+  defaultStack: number;
+}
+
+export interface MagazineDef extends ItemDefBase {
+  category: 'magazine';
+  caliber: Caliber;
+  capacity: number;
+  compatibleWeaponDefIds: ItemDefId[];
+}
+
+export interface ModDef extends ItemDefBase {
+  category: 'mod';
+  slot: ModSlot;
+  /** When set, replaces the weapon's gunshot noise radius (e.g. suppressor = 5). */
+  noiseOverride?: number;
+  /** Multiplier in basis points applied to weapon `burstRecoilBp` (e.g. 5000 = 0.5x). */
+  burstRecoilMultBp?: BasisPoints;
+  snapAccBonusBp?: BasisPoints;
+  aimedAccBonusBp?: BasisPoints;
+  visionBonus?: number;
+  /** Accuracy penalty magnitude in bp subtracted at range <= `cqbMaxTiles` (e.g. 500 => -500 bp). */
+  cqbPenaltyBp?: BasisPoints;
+  cqbMaxTiles?: number;
+}
+
+export interface ArmorDefBase extends ItemDefBase {
+  armorClass: 2 | 3 | 4;
+  maxDurability: number;
+  protectedZones: LimbZone[];
+}
+
+export interface VestDef extends ArmorDefBase {
+  category: 'armor';
+}
+
+export interface HelmetDef extends ArmorDefBase {
+  category: 'helmet';
+}
+
+export type ArmorDef = VestDef | HelmetDef;
+
+export interface MedDef extends ItemDefBase {
+  category: 'med';
+  medKind: MedKind;
+  apCost: number;
+  charges: number;
+  healAmount: number;
+  clearsBleed: boolean;
+  clearsFracture: boolean;
+  analgesiaTurns: number;
+}
+
+export interface ValuableDef extends ItemDefBase {
+  category: 'valuable';
+  tier: 1 | 2 | 3 | 4;
+  isContractItem: boolean;
+}
+
+export type ItemDef =
+  | WeaponDef
+  | AmmoDef
+  | MagazineDef
+  | ModDef
+  | ArmorDef
+  | MedDef
+  | ValuableDef;
+
+export interface AttachedMods {
+  muzzle?: ItemInstance;
+  optic?: ItemInstance;
+}
+
+export interface ItemInstance {
+  id: ItemInstanceId;
+  defId: ItemDefId;
+  quantity?: number;
+  durability?: number;
+  maxDurability?: number;
+  loadedAmmoDefId?: ItemDefId;
+  loadedCount?: number;
+  charges?: number;
+  attachedMods?: AttachedMods;
+  /** Tracks which live operator carries a squadLoot item during a raid. */
+  carrierOperatorId?: EntityId;
+}

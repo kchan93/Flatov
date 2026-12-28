@@ -1,0 +1,357 @@
+import React, { useState } from 'react';
+import type {
+  CameraRot,
+  EdgeDir,
+  EntityId,
+  FireMode,
+  ItemDefId,
+  ItemInstanceId,
+  LimbZone,
+  LootContainer,
+  RaidState,
+  ShotPreview,
+  Vec2,
+  Vec3,
+} from '@flatov/sim';
+import { ActionDock } from './ActionDock';
+import { LimbDoll } from './LimbDoll';
+import { LootDrawer } from './LootDrawer';
+import { ShotPreviewCard } from './ShotPreviewCard';
+import { SquadStrip } from './SquadStrip';
+import { TopBar } from './TopBar';
+import type { FloorViewMode } from './TopBar';
+
+type MobileDrawerTab = 'actions' | 'squad' | 'loot';
+
+export interface RaidHUDProps {
+  raidState: RaidState;
+  floorMode: FloorViewMode;
+  cameraRot: CameraRot;
+  muted: boolean;
+  isAnimating: boolean;
+  sprintMode: boolean;
+  selectedFireMode: FireMode;
+  overwatchArmed: boolean;
+  shotPreview: ShotPreview | null;
+  lootDrawerOpen: boolean;
+  activeContainerId: EntityId | null;
+  onSetFloorMode: (mode: FloorViewMode) => void;
+  onRotateCamera: (delta: -1 | 1) => void;
+  onToggleMute: () => void;
+  onFastForward?: () => void;
+  onSelectOperator: (operatorId: EntityId) => void;
+  onToggleSprint: (sprint: boolean) => void;
+  onSelectFireMode: (mode: FireMode) => void;
+  onToggleOverwatchArmed: () => void;
+  onSetOverwatch: (facing: Vec2) => void;
+  onReloadPool: (ammoDefId: ItemDefId) => void;
+  onReloadTactical: (magItemId?: ItemInstanceId) => void;
+  onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
+  onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
+  onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onSearchContainer: (containerId: EntityId) => void;
+  onActivatePowerSwitch: () => void;
+  onUseMed: (medItemId: ItemInstanceId, targetLimb?: LimbZone) => void;
+  onConfirmShot: () => void;
+  onCancelShot: () => void;
+  onToggleLootDrawer: (open: boolean) => void;
+  onSelectContainer?: (containerId: EntityId) => void;
+  onTakeItem: (containerId: EntityId, itemId: ItemInstanceId) => void;
+  onReassignCarrier: (itemId: ItemInstanceId, newCarrierOperatorId: EntityId) => void;
+  onDropItem: (itemId: ItemInstanceId) => void;
+  onEndTurn: () => void;
+}
+
+export const RaidHUD: React.FC<RaidHUDProps> = ({
+  raidState,
+  floorMode,
+  cameraRot,
+  muted,
+  isAnimating,
+  sprintMode,
+  selectedFireMode,
+  overwatchArmed,
+  shotPreview,
+  lootDrawerOpen,
+  activeContainerId,
+  onSetFloorMode,
+  onRotateCamera,
+  onToggleMute,
+  onFastForward,
+  onSelectOperator,
+  onToggleSprint,
+  onSelectFireMode,
+  onToggleOverwatchArmed,
+  onSetOverwatch,
+  onReloadPool,
+  onReloadTactical,
+  onReloadFastDrop,
+  onPackMag,
+  onToggleDoor,
+  onBreachDoor,
+  onSearchContainer,
+  onActivatePowerSwitch,
+  onUseMed,
+  onConfirmShot,
+  onCancelShot,
+  onToggleLootDrawer,
+  onSelectContainer,
+  onTakeItem,
+  onReassignCarrier,
+  onDropItem,
+  onEndTurn,
+}) => {
+  const [selectedMedLimb, setSelectedMedLimb] = useState<LimbZone | null>(null);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(true);
+  const [mobileTab, setMobileTab] = useState<MobileDrawerTab>('actions');
+
+  const activeOp =
+    raidState.operators.find((op) => op.id === raidState.activeOperatorId) ??
+    raidState.operators[0] ??
+    null;
+
+  const nearbyContainers: LootContainer[] = activeOp
+    ? raidState.containers.filter(
+        (c) =>
+          c.pos.z === activeOp.pos.z &&
+          Math.abs(c.pos.x - activeOp.pos.x) <= 1 &&
+          Math.abs(c.pos.y - activeOp.pos.y) <= 1
+      )
+    : [];
+
+  const activeContainer =
+    (activeContainerId
+      ? raidState.containers.find((c) => c.id === activeContainerId) ?? null
+      : null) ??
+    nearbyContainers[0] ??
+    null;
+
+  const previewTarget = shotPreview
+    ? raidState.enemies.find((e) => e.id === shotPreview.targetId) ?? null
+    : null;
+  const previewShooter = shotPreview
+    ? raidState.operators.find((op) => op.id === shotPreview.shooterId) ?? null
+    : null;
+
+  const phaseLabel =
+    raidState.phase === 'ENEMY_TURN'
+      ? 'ENEMY TURN'
+      : raidState.phase === 'WORLD_TICK'
+        ? 'WORLD TICK'
+        : raidState.phase === 'RAID_OVER'
+          ? 'RAID OVER'
+          : undefined;
+
+  const dockBusy = isAnimating || raidState.phase !== 'PLAYER_TURN' || raidState.raidOver;
+
+  const actionDockNode = (
+    <ActionDock
+      raidState={raidState}
+      operator={activeOp}
+      sprintMode={sprintMode}
+      selectedFireMode={selectedFireMode}
+      overwatchArmed={overwatchArmed}
+      selectedMedLimb={selectedMedLimb}
+      lootDrawerOpen={lootDrawerOpen}
+      disabled={dockBusy}
+      onToggleSprint={onToggleSprint}
+      onSelectFireMode={onSelectFireMode}
+      onToggleOverwatchArmed={onToggleOverwatchArmed}
+      onSetOverwatch={onSetOverwatch}
+      onReloadPool={onReloadPool}
+      onReloadTactical={onReloadTactical}
+      onReloadFastDrop={onReloadFastDrop}
+      onPackMag={onPackMag}
+      onToggleDoor={onToggleDoor}
+      onBreachDoor={onBreachDoor}
+      onSearchContainer={onSearchContainer}
+      onActivatePowerSwitch={onActivatePowerSwitch}
+      onUseMed={onUseMed}
+      onToggleLootDrawer={() => onToggleLootDrawer(!lootDrawerOpen)}
+      onEndTurn={onEndTurn}
+    />
+  );
+
+  return (
+    <div className="raid-hud">
+      <div className="raid-hud-topbar">
+        <TopBar
+          turn={raidState.turn}
+          maxTurns={raidState.rulesConfig.maxTurns}
+          seed={raidState.seed}
+          reloadMode={raidState.rulesConfig.reloadMode}
+          floorMode={floorMode}
+          cameraRot={cameraRot}
+          muted={muted}
+          isAnimating={isAnimating}
+          phaseLabel={phaseLabel}
+          onSetFloorMode={onSetFloorMode}
+          onRotateCamera={onRotateCamera}
+          onToggleMute={onToggleMute}
+          onFastForward={onFastForward}
+        />
+      </div>
+
+      {/* Desktop / Landscape Bottom-Left */}
+      <div className="raid-hud-bottom-left">
+        <SquadStrip
+          operators={raidState.operators}
+          activeOperatorId={activeOp?.id ?? null}
+          holdExtractTurns={raidState.rulesConfig.holdExtractTurns}
+          onSelectOperator={onSelectOperator}
+        />
+        {activeOp && (
+          <LimbDoll
+            limbs={activeOp.limbs}
+            helmet={activeOp.loadout.helmet}
+            vest={activeOp.loadout.vest}
+            analgesiaTurns={activeOp.analgesiaTurns}
+            selectedLimb={selectedMedLimb}
+            onSelectLimb={(limb) =>
+              setSelectedMedLimb((prev) => (prev === limb ? null : limb))
+            }
+            title={activeOp.name}
+          />
+        )}
+      </div>
+
+      {/* Desktop / Landscape Right Action Dock */}
+      <div className="raid-hud-dock">{actionDockNode}</div>
+
+      {/* Shot Preview Overlay */}
+      {shotPreview && previewShooter && previewTarget && (
+        <ShotPreviewCard
+          preview={shotPreview}
+          shooter={previewShooter}
+          target={previewTarget}
+          availableAp={previewShooter.ap}
+          onSelectMode={onSelectFireMode}
+          onConfirm={onConfirmShot}
+          onCancel={onCancelShot}
+        />
+      )}
+
+      {/* Slide-over Loot Drawer (Desktop / explicitly opened) */}
+      <LootDrawer
+        open={lootDrawerOpen}
+        operators={raidState.operators}
+        activeOperatorId={activeOp?.id ?? null}
+        squadLoot={raidState.squadLoot}
+        activeContainer={activeContainer}
+        nearbyContainers={nearbyContainers}
+        onClose={() => onToggleLootDrawer(false)}
+        onSelectContainer={onSelectContainer}
+        onSearchContainer={onSearchContainer}
+        onTakeItem={onTakeItem}
+        onReassignCarrier={onReassignCarrier}
+        onDropItem={onDropItem}
+      />
+
+      {/* Mobile Portrait Collapsible Bottom Drawer */}
+      <section
+        className={`raid-mobile-drawer${mobileDrawerOpen ? '' : ' collapsed'}`}
+        aria-label="Mobile tactical drawer"
+      >
+        <div className="mobile-drawer-bar">
+          <div className="mobile-drawer-tabs" role="tablist" aria-label="Raid drawer tabs">
+            <button
+              type="button"
+              role="tab"
+              className={`mobile-drawer-tab${mobileTab === 'actions' ? ' active' : ''}`}
+              aria-selected={mobileTab === 'actions'}
+              onClick={() => {
+                setMobileTab('actions');
+                setMobileDrawerOpen(true);
+              }}
+            >
+              Actions & Limbs
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className={`mobile-drawer-tab${mobileTab === 'squad' ? ' active' : ''}`}
+              aria-selected={mobileTab === 'squad'}
+              onClick={() => {
+                setMobileTab('squad');
+                setMobileDrawerOpen(true);
+              }}
+            >
+              Squad
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className={`mobile-drawer-tab${mobileTab === 'loot' ? ' active' : ''}`}
+              aria-selected={mobileTab === 'loot'}
+              onClick={() => {
+                setMobileTab('loot');
+                setMobileDrawerOpen(true);
+              }}
+            >
+              Loot ({raidState.squadLoot.length})
+            </button>
+          </div>
+          <button
+            type="button"
+            className="tac-btn tac-btn-sm"
+            aria-expanded={mobileDrawerOpen}
+            aria-label={mobileDrawerOpen ? 'Collapse bottom drawer' : 'Expand bottom drawer'}
+            onClick={() => setMobileDrawerOpen((v) => !v)}
+          >
+            {mobileDrawerOpen ? '▾' : '▴'}
+          </button>
+        </div>
+
+        {mobileDrawerOpen && (
+          <div className="mobile-drawer-content">
+            {mobileTab === 'actions' && (
+              <>
+                {activeOp && (
+                  <LimbDoll
+                    limbs={activeOp.limbs}
+                    helmet={activeOp.loadout.helmet}
+                    vest={activeOp.loadout.vest}
+                    analgesiaTurns={activeOp.analgesiaTurns}
+                    selectedLimb={selectedMedLimb}
+                    onSelectLimb={(limb) =>
+                      setSelectedMedLimb((prev) => (prev === limb ? null : limb))
+                    }
+                    title={activeOp.name}
+                  />
+                )}
+                {actionDockNode}
+              </>
+            )}
+
+            {mobileTab === 'squad' && (
+              <SquadStrip
+                operators={raidState.operators}
+                activeOperatorId={activeOp?.id ?? null}
+                holdExtractTurns={raidState.rulesConfig.holdExtractTurns}
+                onSelectOperator={onSelectOperator}
+              />
+            )}
+
+            {mobileTab === 'loot' && (
+              <LootDrawer
+                open
+                isInline
+                operators={raidState.operators}
+                activeOperatorId={activeOp?.id ?? null}
+                squadLoot={raidState.squadLoot}
+                activeContainer={activeContainer}
+                nearbyContainers={nearbyContainers}
+                onSelectContainer={onSelectContainer}
+                onSearchContainer={onSearchContainer}
+                onTakeItem={onTakeItem}
+                onReassignCarrier={onReassignCarrier}
+                onDropItem={onDropItem}
+              />
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

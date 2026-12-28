@@ -1,0 +1,952 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AIMED_OVERWATCH_AP,
+  BLEED_DAMAGE_PER_TURN,
+  MIN_OVERWATCH_AP,
+  NOISE_DOOR_BREACH,
+  NOISE_DOOR_QUIET,
+  NOISE_MED,
+  NOISE_PACK_MAG,
+  NOISE_POWER_SWITCH,
+  NOISE_RELOAD,
+  NOISE_RELOAD_DROP,
+  NOISE_SEARCH,
+  NOISE_SPRINT,
+  NOISE_STAIRS_SPRINT,
+  NOISE_STAIRS_WALK,
+  NOISE_SUPPRESSED,
+  NOISE_WALK,
+  NOISE_WALK_HEAVY,
+  OVERWATCH_HALF_ANGLE_DEG,
+  PACK_MAG_AP_COST,
+  PACK_MAG_MAX_ROUNDS,
+  applyLimbDamage,
+  applyMedItem,
+  clearOverwatchState,
+  computeArmorPenChanceBp,
+  computeShotBreakdown,
+  consumeLoadedRound,
+  createOverwatchState,
+  getAlertedEnemyIds,
+  getCoverLimbWeights,
+  getGunshotNoiseRadius,
+  getLoadedAmmoState,
+  getMedApCost,
+  getOverwatchFireMode,
+  getPackMagApCost,
+  getReloadApCost,
+  hasEffectiveArmPenalty,
+  hasEffectiveLegPenalty,
+  integerDistanceTiles,
+  isInOverwatchCone,
+  isWeaponSuppressed,
+  isWithinNoiseRadius,
+  isqrt,
+  makeNoiseRecord,
+  resolvePackMag,
+  resolveReloadFastDrop,
+  resolveReloadPool,
+  resolveReloadTactical,
+  resolveShot,
+  shouldTriggerOverwatch,
+  tickUnitMedical,
+} from '../src/combat/index';
+import { getAmmoDef, getArmorDef, getMedDef, getWeaponDef } from '../src/data/catalog';
+import { createBaseLimbs } from '../src/data/roles';
+import { createRng } from '../src/rng';
+import type { ItemInstance } from '../src/types/items';
+import type { EnemyState, OperatorRole, OperatorState } from '../src/types/unit';
+import { LIMB_ZONES } from '../src/types/unit';
+
+function makeOperator(overrides: Partial<OperatorState> = {}): OperatorState {
+  const role: OperatorRole = overrides.role ?? 'rifleman';
+  return {
+    id: overrides.id ?? 'op_1',
+    name: overrides.name ?? 'Alpha',
+    role,
+    pos: overrides.pos ?? { x: 0, y: 0, z: 0 },
+    limbs: overrides.limbs ?? createBaseLimbs(),
+    analgesiaTurns: overrides.analgesiaTurns ?? 0,
+    staggeredApPenalty: overrides.staggeredApPenalty ?? 0,
+    maxAp: overrides.maxAp ?? 12,
+    ap: overrides.ap ?? 12,
+    visionRange: overrides.visionRange ?? 10,
+    carryCapacityG: overrides.carryCapacityG ?? 24000,
+    xp: overrides.xp ?? 0,
+    level: overrides.level ?? 1,
+    pendingRaidXp: overrides.pendingRaidXp ?? 0,
+    pendingCombatXp: overrides.pendingCombatXp ?? 0,
+    loadout: overrides.loadout ?? {
+      weapon: { id: 'wpn_inst_1', defId: 'wpn_ak74m' },
+      helmet: null,
+      vest: null,
+      meds: [],
+      ammoPool: [],
+      rigMags: [],
+    },
+    overwatch: overrides.overwatch ?? clearOverwatchState(),
+    facing: overrides.facing ?? { x: 1, y: 0 },
+    extractHoldTurns: overrides.extractHoldTurns ?? 0,
+    status: overrides.status ?? 'ACTIVE',
+    activeAmmoDefId: overrides.activeAmmoDefId,
+    activeMagItemId: overrides.activeMagItemId,
+    poolLoadedAmmoDefId: overrides.poolLoadedAmmoDefId,
+    poolLoadedCount: overrides.poolLoadedCount,
+  };
+}
+
+function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
+  return {
+    id: overrides.id ?? 'en_1',
+    name: overrides.name ?? 'Raider',
+    archetype: overrides.archetype ?? 'raider',
+    isBoss: overrides.isBoss ?? false,
+    aiState: overrides.aiState ?? 'PATROL',
+    patrolWaypoints: overrides.patrolWaypoints ?? [],
+    pos: overrides.pos ?? { x: 5, y: 0, z: 0 },
+    limbs: overrides.limbs ?? createBaseLimbs(),
+    analgesiaTurns: overrides.analgesiaTurns ?? 0,
+    staggeredApPenalty: overrides.staggeredApPenalty ?? 0,
+    maxAp: overrides.maxAp ?? 11,
+    ap: overrides.ap ?? 11,
+    visionRange: overrides.visionRange ?? 10,
+    carryCapacityG: overrides.carryCapacityG ?? 24000,
+    xp: overrides.xp ?? 0,
+    level: overrides.level ?? 1,
+    pendingRaidXp: overrides.pendingRaidXp ?? 0,
+    pendingCombatXp: overrides.pendingCombatXp ?? 0,
+    loadout: overrides.loadout ?? {
+      weapon: { id: 'en_wpn_1', defId: 'wpn_ak74m' },
+      helmet: null,
+      vest: null,
+      meds: [],
+      ammoPool: [],
+      rigMags: [],
+    },
+    overwatch: overrides.overwatch ?? clearOverwatchState(),
+    facing: overrides.facing ?? { x: -1, y: 0 },
+    extractHoldTurns: overrides.extractHoldTurns ?? 0,
+    status: overrides.status ?? 'ACTIVE',
+    accuracyBonusBp: overrides.accuracyBonusBp,
+  };
+}
+
+function makeArmorItem(id: string, defId: string, durability?: number): ItemInstance {
+  const def = getArmorDef(defId);
+  if (!def) {
+    throw new Error(`Missing armor def ${defId}`);
+  }
+  return {
+    id,
+    defId,
+    durability: durability ?? def.maxDurability,
+    maxDurability: def.maxDurability,
+  };
+}
+
+function makeMedItem(id: string, defId: string, charges?: number): ItemInstance {
+  const def = getMedDef(defId);
+  if (!def) {
+    throw new Error(`Missing med def ${defId}`);
+  }
+  return {
+    id,
+    defId,
+    charges: charges ?? def.charges,
+  };
+}
+
+describe('ballistics', () => {
+  it('computes integer sqrt and tile distance without floats', () => {
+    expect(isqrt(0)).toBe(0);
+    expect(isqrt(1)).toBe(1);
+    expect(isqrt(15)).toBe(3);
+    expect(isqrt(16)).toBe(4);
+    expect(isqrt(25)).toBe(5);
+    expect(integerDistanceTiles({ x: 0, y: 0, z: 0 }, { x: 3, y: 4, z: 0 })).toBe(5);
+    expect(integerDistanceTiles({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 })).toBe(1);
+  });
+
+  it('weights cover hit zones to 10000 bp and sets FULL cover LEGS to 0', () => {
+    const none = getCoverLimbWeights('NONE');
+    const half = getCoverLimbWeights('HALF');
+    const full = getCoverLimbWeights('FULL');
+
+    expect(none).toEqual({ HEAD: 1000, THORAX: 4500, ARMS: 2000, LEGS: 2500 });
+    expect(half).toEqual({ HEAD: 1800, THORAX: 5200, ARMS: 2500, LEGS: 500 });
+    expect(full).toEqual({ HEAD: 3500, THORAX: 2500, ARMS: 4000, LEGS: 0 });
+
+    for (const table of [none, half, full]) {
+      const sum = LIMB_ZONES.reduce((acc, z) => acc + table[z], 0);
+      expect(sum).toBe(10000);
+    }
+
+    // Verify FULL cover never rolls LEGS across many deterministic shots.
+    const shooter = makeOperator({ pos: { x: 0, y: 0, z: 0 }, role: 'marksman' });
+    const target = makeEnemy({ pos: { x: 1, y: 0, z: 0 } });
+    const sr25 = getWeaponDef('wpn_sr25')!;
+    const ammo = getAmmoDef('ammo_762_fmj')!;
+    let rng = createRng('full-cover-no-legs');
+    for (let i = 0; i < 120; i++) {
+      const res = resolveShot({
+        rng,
+        attacker: shooter,
+        defender: target,
+        weaponDef: sr25,
+        ammoDef: ammo,
+        mode: 'AIMED',
+        coverLevel: 'FULL',
+      });
+      rng = res.nextRng;
+      for (const r of res.rounds) {
+        if (r.hit) {
+          expect(r.limb).not.toBe('LEGS');
+        }
+      }
+    }
+  });
+
+  it('evaluates the armor pen curve boundaries and durability scaling', () => {
+    // Class 4 full durability => effArmor = 40
+    expect(computeArmorPenChanceBp(20, 4, 85, 85)).toBe(500); // diff = -20
+    expect(computeArmorPenChanceBp(25, 4, 85, 85)).toBe(500); // diff = -15
+    expect(computeArmorPenChanceBp(30, 4, 85, 85)).toBe(2000); // diff = -10
+    expect(computeArmorPenChanceBp(40, 4, 85, 85)).toBe(5000); // diff = 0
+    expect(computeArmorPenChanceBp(45, 4, 85, 85)).toBe(7250); // diff = +5
+    expect(computeArmorPenChanceBp(50, 4, 85, 85)).toBe(9500); // diff = +10
+    expect(computeArmorPenChanceBp(60, 4, 85, 85)).toBe(9500); // diff = +20
+
+    // Durability scaling: half durability Class 4 (effArmor = floor(40 * 42 / 85) = 19)
+    expect(computeArmorPenChanceBp(19, 4, 42, 85)).toBe(5000);
+    // Zero durability => effArmor = 0 => diff = penPower >= 10 => 9500 bp
+    expect(computeArmorPenChanceBp(15, 4, 0, 85)).toBe(9500);
+    // Class 0 / no armor => 10000 bp
+    expect(computeArmorPenChanceBp(15, 0, 0, 0)).toBe(10000);
+  });
+
+  it('protects ARMS with Class 4 Heavy Vest and distinguishes pen vs blunt wear', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const fmj = getAmmoDef('ammo_545_fmj')!; // pen 19, dmg 46, armorDamage 15
+    const ap = getAmmoDef('ammo_545_ap')!; // pen 38, dmg 34, armorDamage 24
+    const shooter = makeOperator({ pos: { x: 0, y: 0, z: 0 } });
+    const heavyDefender = makeEnemy({
+      pos: { x: 2, y: 0, z: 0 },
+      loadout: {
+        weapon: null,
+        helmet: makeArmorItem('h1', 'hlm_c4_altyn'),
+        vest: makeArmorItem('v1', 'arm_c4_heavy'),
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+
+    const fmjBreakdown = computeShotBreakdown({
+      attacker: shooter,
+      defender: heavyDefender,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'FULL',
+    });
+    const armsOdds = fmjBreakdown.limbOdds.find((o) => o.limb === 'ARMS');
+    const thoraxOdds = fmjBreakdown.limbOdds.find((o) => o.limb === 'THORAX');
+    const headOdds = fmjBreakdown.limbOdds.find((o) => o.limb === 'HEAD');
+    expect(armsOdds?.armorClass).toBe(4);
+    expect(thoraxOdds?.armorClass).toBe(4);
+    expect(headOdds?.armorClass).toBe(4);
+    expect(armsOdds?.penChanceBp).toBe(500); // 19 - 40 = -21 <= -15
+    expect(fmjBreakdown.penChanceBp).toBe(500);
+
+    // Search deterministic seeds to observe BOTH penetrated and blunt armor hits.
+    let sawPen = false;
+    let sawBlunt = false;
+    const expectedPenWear = Math.floor((ap.armorDamage * 6000) / 10000); // 14
+    const expectedBluntDmg = Math.max(2, Math.floor((ap.fleshDamage * 1500) / 10000)); // 5
+
+    for (let s = 0; s < 100 && (!sawPen || !sawBlunt); s++) {
+      const res = resolveShot({
+        rng: createRng(`pen-blunt-${s}`),
+        attacker: shooter,
+        defender: heavyDefender,
+        weaponDef: ak,
+        ammoDef: ap,
+        mode: 'AIMED',
+        coverLevel: 'FULL',
+      });
+      const r = res.rounds[0];
+      if (!r || !r.hit || r.armorPenetrated === undefined) {
+        continue;
+      }
+      const startDurability = r.limb === 'HEAD' ? 55 : 85;
+      if (r.armorPenetrated && !sawPen) {
+        sawPen = true;
+        expect(r.armorDurabilityAfter).toBe(startDurability - expectedPenWear);
+        expect(r.fleshDamage).toBeGreaterThanOrEqual(Math.floor((ap.fleshDamage * 8500) / 10000));
+        expect(r.fleshDamage).toBeLessThanOrEqual(ap.fleshDamage);
+        expect(r.bluntDamage).toBe(0);
+      } else if (!r.armorPenetrated && !sawBlunt) {
+        sawBlunt = true;
+        expect(r.armorDurabilityAfter).toBe(startDurability - ap.armorDamage);
+        expect(r.bluntDamage).toBe(expectedBluntDmg);
+        expect(r.fleshDamage).toBe(0);
+        expect(r.bleedApplied).toBe(false);
+      }
+    }
+    expect(sawPen).toBe(true);
+    expect(sawBlunt).toBe(true);
+  });
+
+  it('handles blacked ARMS (70% overflow), LEGS (100% overflow), and Head/Thorax KIA', () => {
+    // Blacking ARMS directly does not overflow.
+    const fresh = createBaseLimbs();
+    const blackArms = applyLimbDamage(fresh, 'ARMS', 100);
+    expect(blackArms.limbs.ARMS.hp).toBe(0);
+    expect(blackArms.limbs.ARMS.blacked).toBe(true);
+    expect(blackArms.limbBlacked).toBe(true);
+    expect(blackArms.overflowDamage).toBe(0);
+    expect(blackArms.killed).toBe(false);
+
+    // Hitting already-blacked ARMS spreads 70% deterministically with no lost remainder.
+    const armsOverflow = applyLimbDamage(blackArms.limbs, 'ARMS', 10);
+    expect(armsOverflow.overflowDamage).toBe(7);
+    expect(armsOverflow.overflowByLimb).toEqual({ THORAX: 3, HEAD: 2, LEGS: 2 });
+    expect(armsOverflow.limbs.THORAX.hp).toBe(82);
+    expect(armsOverflow.limbs.HEAD.hp).toBe(33);
+    expect(armsOverflow.limbs.LEGS.hp).toBe(68);
+    expect(armsOverflow.killed).toBe(false);
+
+    // Hitting already-blacked LEGS spreads 100% and can cause overflow KIA.
+    const withBlackLegs = createBaseLimbs();
+    withBlackLegs.LEGS.hp = 0;
+    withBlackLegs.LEGS.blacked = true;
+    withBlackLegs.HEAD.hp = 10;
+    const legOverflowKill = applyLimbDamage(withBlackLegs, 'LEGS', 30);
+    expect(legOverflowKill.overflowDamage).toBe(30);
+    expect(legOverflowKill.overflowByLimb).toEqual({ THORAX: 10, HEAD: 10, ARMS: 10 });
+    expect(legOverflowKill.limbs.HEAD.hp).toBe(0);
+    expect(legOverflowKill.limbs.HEAD.blacked).toBe(true);
+    expect(legOverflowKill.killed).toBe(true);
+
+    // Direct Thorax/Head lethal hit causes KIA.
+    const directThorax = applyLimbDamage(createBaseLimbs(), 'THORAX', 85);
+    expect(directThorax.limbs.THORAX.blacked).toBe(true);
+    expect(directThorax.killed).toBe(true);
+
+    const directHead = applyLimbDamage(createBaseLimbs(), 'HEAD', 35);
+    expect(directHead.limbs.HEAD.blacked).toBe(true);
+    expect(directHead.killed).toBe(true);
+  });
+
+  it('applies accuracy modifiers, burst recoil stacking, optics, roles, and analgesia', () => {
+    const ak = getWeaponDef('wpn_ak74m')!; // base 7000, aimed +1600, burst 3, recoil 850, opt 8, range 14
+    const ammo545 = getAmmoDef('ammo_545_fmj')!;
+    const sr25 = getWeaponDef('wpn_sr25')!; // semi-only
+    const ammo762 = getAmmoDef('ammo_762_fmj')!;
+    const defender = makeEnemy({ pos: { x: 6, y: 0, z: 0 } });
+
+    // SR-25 rejects BURST mode.
+    const srBurst = computeShotBreakdown({
+      attacker: makeOperator({ role: 'marksman' }),
+      defender,
+      weaponDef: sr25,
+      ammoDef: ammo762,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(srBurst.ok).toBe(false);
+
+    // Rifleman + Compensator => 0.5x * 0.5x = 0.25x recoil => floor(850 * 2500 / 10000) = 212
+    const rflComp = makeOperator({
+      role: 'rifleman',
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: {
+          id: 'w1',
+          defId: 'wpn_ak74m',
+          attachedMods: {
+            muzzle: { id: 'm1', defId: 'mod_compensator' },
+            optic: { id: 'o1', defId: 'mod_red_dot' },
+          },
+        },
+        helmet: null,
+        vest: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const burst = computeShotBreakdown({
+      attacker: rflComp,
+      defender,
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(burst.ok).toBe(true);
+    expect(burst.burstRecoilPerRoundBp).toBe(212);
+    // Red dot does not apply to BURST.
+    expect(burst.burstRoundChancesBp).toEqual([7000, 6788, 6576]);
+    expect(burst.expectedDamage).toBe(
+      Math.floor(((7000 + 6788 + 6576) * ammo545.fleshDamage) / 10000)
+    );
+
+    // Red dot applies +600 bp on SNAP.
+    const snapRedDot = computeShotBreakdown({
+      attacker: rflComp,
+      defender,
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(snapRedDot.hitChanceBp).toBe(7600);
+
+    // Marksman + ACOG 4x + Aimed + High Ground at dist 10 (within SR-25 opt 12).
+    // 7600 + 2000 (aimed) + 1200 (ACOG) + 1000 (Marksman aimed) + 1000 (HG) + 1000 (Marksman HG) => clamped 9800.
+    const mrkAcog = makeOperator({
+      role: 'marksman',
+      pos: { x: 0, y: 0, z: 1 },
+      loadout: {
+        weapon: {
+          id: 'w2',
+          defId: 'wpn_sr25',
+          attachedMods: { optic: { id: 'o2', defId: 'mod_acog_4x' } },
+        },
+        helmet: null,
+        vest: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const mrkHigh = computeShotBreakdown({
+      attacker: mrkAcog,
+      defender: makeEnemy({ pos: { x: 10, y: 0, z: 0 } }),
+      weaponDef: sr25,
+      ammoDef: ammo762,
+      mode: 'AIMED',
+      coverLevel: 'FULL', // -2400 still leaves > 9800 => clamped 9800
+    });
+    expect(mrkHigh.hitChanceBp).toBe(9800);
+
+    // ACOG CQB penalty (-500) at dist <= 3.
+    const mrkCqb = computeShotBreakdown({
+      attacker: makeOperator({
+        role: 'rifleman',
+        pos: { x: 0, y: 0, z: 0 },
+        loadout: {
+          weapon: {
+            id: 'w3',
+            defId: 'wpn_ak74m',
+            attachedMods: { optic: { id: 'o3', defId: 'mod_acog_4x' } },
+          },
+          helmet: null,
+          vest: null,
+          meds: [],
+          ammoPool: [],
+          rigMags: [],
+        },
+      }),
+      defender: makeEnemy({ pos: { x: 3, y: 0, z: 0 } }),
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(mrkCqb.hitChanceBp).toBe(6500);
+
+    // Pointman +1000 CQB at dist <= 5.
+    const ptm = makeOperator({ role: 'pointman', pos: { x: 0, y: 0, z: 0 } });
+    const ptmNear = computeShotBreakdown({
+      attacker: ptm,
+      defender: makeEnemy({ pos: { x: 5, y: 0, z: 0 } }),
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const ptmFar = computeShotBreakdown({
+      attacker: ptm,
+      defender: makeEnemy({ pos: { x: 6, y: 0, z: 0 } }),
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(ptmNear.hitChanceBp).toBe(8000);
+    expect(ptmFar.hitChanceBp).toBe(7000);
+
+    // Blacked Arms (-1500) and Fractured Arms (-800), suppressed when analgesiaTurns > 0.
+    const injuredLimbs = createBaseLimbs();
+    injuredLimbs.ARMS.hp = 0;
+    injuredLimbs.ARMS.blacked = true;
+    const blackedShooter = makeOperator({ limbs: injuredLimbs, analgesiaTurns: 0 });
+    const painkillerShooter = makeOperator({ limbs: injuredLimbs, analgesiaTurns: 2 });
+    expect(
+      computeShotBreakdown({
+        attacker: blackedShooter,
+        defender,
+        weaponDef: ak,
+        ammoDef: ammo545,
+        mode: 'SNAP',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(5500);
+    expect(
+      computeShotBreakdown({
+        attacker: painkillerShooter,
+        defender,
+        weaponDef: ak,
+        ammoDef: ammo545,
+        mode: 'SNAP',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(7000);
+
+    const fracLimbs = createBaseLimbs();
+    fracLimbs.ARMS.fractured = true;
+    expect(
+      computeShotBreakdown({
+        attacker: makeOperator({ limbs: fracLimbs, analgesiaTurns: 0 }),
+        defender,
+        weaponDef: ak,
+        ammoDef: ammo545,
+        mode: 'SNAP',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(6200);
+
+    // Range falloff + hard out-of-range clamp to >= 500 bp.
+    const farTarget = makeEnemy({ pos: { x: 22, y: 0, z: 0 } });
+    const farShot = computeShotBreakdown({
+      attacker: makeOperator({ pos: { x: 0, y: 0, z: 0 } }),
+      defender: farTarget,
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'SNAP',
+      coverLevel: 'FULL',
+    });
+    expect(farShot.hitChanceBp).toBe(500);
+
+    // Level 5 adds +800 bp accuracy.
+    const lv5 = makeOperator({ level: 5 });
+    expect(
+      computeShotBreakdown({
+        attacker: lv5,
+        defender,
+        weaponDef: ak,
+        ammoDef: ammo545,
+        mode: 'SNAP',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(7800);
+  });
+});
+
+describe('reload (pool & magazines)', () => {
+  it('computes AP costs with Rifleman discount and Blacked Arms penalty', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const blackArms = createBaseLimbs();
+    blackArms.ARMS.hp = 0;
+    blackArms.ARMS.blacked = true;
+
+    const rfl = makeOperator({ role: 'rifleman' });
+    const mrk = makeOperator({ role: 'marksman' });
+    const mrkBlack = makeOperator({ role: 'marksman', limbs: blackArms, analgesiaTurns: 0 });
+    const mrkAnalgesia = makeOperator({ role: 'marksman', limbs: blackArms, analgesiaTurns: 1 });
+
+    expect(getReloadApCost('RELOAD_POOL', rfl, ak)).toBe(2);
+    expect(getReloadApCost('RELOAD_TACTICAL', rfl, ak)).toBe(2);
+    expect(getReloadApCost('RELOAD_FAST_DROP', rfl, ak)).toBe(1);
+    expect(getReloadApCost('RELOAD_TACTICAL', mrk, ak)).toBe(3);
+    expect(getReloadApCost('RELOAD_TACTICAL', mrkBlack, ak)).toBe(4);
+    expect(getReloadApCost('RELOAD_TACTICAL', mrkAnalgesia, ak)).toBe(3);
+    expect(getPackMagApCost()).toBe(PACK_MAG_AP_COST);
+    expect(PACK_MAG_AP_COST).toBe(4);
+  });
+
+  it('supports pool reload, ammo switching refund, and round consumption', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const op = makeOperator({
+      role: 'rifleman',
+      poolLoadedAmmoDefId: 'ammo_545_fmj',
+      poolLoadedCount: 10,
+      activeAmmoDefId: 'ammo_545_fmj',
+      loadout: {
+        weapon: { id: 'w1', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        meds: [],
+        ammoPool: [
+          { id: 'ap1', defId: 'ammo_545_ap', quantity: 40 },
+          { id: 'fmj1', defId: 'ammo_545_fmj', quantity: 15 },
+        ],
+        rigMags: [],
+      },
+    });
+
+    // Top up with FMJ (needs 20, only 15 available).
+    const topUp = resolveReloadPool(op, ak, 'ammo_545_fmj');
+    expect(topUp.ok).toBe(true);
+    expect(topUp.loadedCount).toBe(25);
+    expect(topUp.ammoDelta).toBe(-15);
+    expect(topUp.noiseRadius).toBe(NOISE_RELOAD);
+    expect(topUp.apCost).toBe(2);
+
+    // Switch to AP => returns 25 FMJ back into pool and loads 30 AP.
+    const switched = resolveReloadPool(topUp.unit, ak, 'ammo_545_ap');
+    expect(switched.ok).toBe(true);
+    expect(switched.loadedCount).toBe(30);
+    expect(switched.roundsReturned).toBe(25);
+    expect(switched.roundsConsumed).toBe(30);
+    expect(switched.unit.poolLoadedAmmoDefId).toBe('ammo_545_ap');
+    expect(switched.unit.activeAmmoDefId).toBe('ammo_545_ap');
+    const returnedFmj = switched.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_fmj');
+    expect(returnedFmj?.quantity).toBe(25);
+    const remainingAp = switched.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_ap');
+    expect(remainingAp?.quantity).toBe(10);
+
+    // Consume rounds identically via helper.
+    expect(getLoadedAmmoState(switched.unit, 'pool')).toEqual({
+      mode: 'pool',
+      count: 30,
+      ammoDefId: 'ammo_545_ap',
+    });
+    const fired = consumeLoadedRound(switched.unit, 'pool');
+    expect(fired.ok).toBe(true);
+    expect(fired.ammoDefId).toBe('ammo_545_ap');
+    expect(fired.remainingCount).toBe(29);
+  });
+
+  it('supports tactical reload, fast drop reload, pack mag, and caliber/grade guards', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const op = makeOperator({
+      role: 'marksman',
+      activeMagItemId: 'mag_1',
+      activeAmmoDefId: 'ammo_545_fmj',
+      loadout: {
+        weapon: { id: 'w1', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        meds: [],
+        ammoPool: [
+          { id: 'loose_fmj', defId: 'ammo_545_fmj', quantity: 25 },
+          { id: 'loose_ap', defId: 'ammo_545_ap', quantity: 20 },
+          { id: 'loose_9mm', defId: 'ammo_9x19_fmj', quantity: 30 },
+        ],
+        rigMags: [
+          { id: 'mag_1', defId: 'mag_ak74_30', loadedAmmoDefId: 'ammo_545_fmj', loadedCount: 12 },
+          { id: 'mag_2', defId: 'mag_ak74_30', loadedAmmoDefId: 'ammo_545_ap', loadedCount: 30 },
+          { id: 'mag_3', defId: 'mag_ak74_30', loadedCount: 0 },
+        ],
+      },
+    });
+
+    // Tactical reload keeps partial old mag inside rigMags.
+    const tac = resolveReloadTactical(op, ak);
+    expect(tac.ok).toBe(true);
+    expect(tac.newMagItemId).toBe('mag_2');
+    expect(tac.oldMagItemId).toBe('mag_1');
+    expect(tac.loadedCount).toBe(30);
+    expect(tac.noiseRadius).toBe(NOISE_RELOAD);
+    expect(tac.apCost).toBe(3);
+    expect(tac.unit.loadout.rigMags.find((m) => m.id === 'mag_1')?.loadedCount).toBe(12);
+
+    // Fire 1 round from mag_2.
+    const shot = consumeLoadedRound(tac.unit, 'magazines');
+    expect(shot.ok).toBe(true);
+    expect(shot.ammoDefId).toBe('ammo_545_ap');
+    expect(shot.remainingCount).toBe(29);
+    expect(getLoadedAmmoState(shot.unit, 'magazines')).toEqual({
+      mode: 'magazines',
+      count: 29,
+      ammoDefId: 'ammo_545_ap',
+      magItemId: 'mag_2',
+    });
+
+    // Fast drop removes active mag (mag_2) and returns it as droppedMagItem, loading mag_1.
+    const fast = resolveReloadFastDrop(shot.unit, ak);
+    expect(fast.ok).toBe(true);
+    expect(fast.noiseRadius).toBe(NOISE_RELOAD_DROP);
+    expect(fast.apCost).toBe(2);
+    expect(fast.newMagItemId).toBe('mag_1');
+    expect(fast.droppedMagItem?.id).toBe('mag_2');
+    expect(fast.droppedMagItem?.loadedCount).toBe(29);
+    expect(fast.unit.loadout.rigMags.some((m) => m.id === 'mag_2')).toBe(false);
+
+    // Packing rejects ammo grade mismatch on partial mag_1 (FMJ).
+    const badGrade = resolvePackMag(fast.unit, 'mag_1', 'ammo_545_ap');
+    expect(badGrade.ok).toBe(false);
+
+    // Packing rejects wrong caliber on empty mag_3.
+    const badCal = resolvePackMag(fast.unit, 'mag_3', 'ammo_9x19_fmj');
+    expect(badCal.ok).toBe(false);
+
+    // Packing loads at most 10 rounds per action.
+    const packed = resolvePackMag(fast.unit, 'mag_1', 'ammo_545_fmj');
+    expect(packed.ok).toBe(true);
+    expect(packed.roundsAdded).toBe(PACK_MAG_MAX_ROUNDS);
+    expect(packed.loadedCount).toBe(22);
+    expect(packed.apCost).toBe(4);
+    expect(packed.noiseRadius).toBe(NOISE_PACK_MAG);
+    expect(packed.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_fmj')?.quantity).toBe(15);
+
+    // Second pack finishes mag_1 at capacity 30 (only 8 rounds added).
+    const packed2 = resolvePackMag(packed.unit, 'mag_1');
+    expect(packed2.ok).toBe(true);
+    expect(packed2.roundsAdded).toBe(8);
+    expect(packed2.loadedCount).toBe(30);
+
+    // Emptying a 1-round mag clears loadedAmmoDefId so it can switch grades.
+    const oneRoundOp = makeOperator({
+      activeMagItemId: 'mag_last',
+      loadout: {
+        weapon: { id: 'w1', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        meds: [],
+        ammoPool: [{ id: 'ap_s', defId: 'ammo_545_ap', quantity: 10 }],
+        rigMags: [
+          {
+            id: 'mag_last',
+            defId: 'mag_ak74_30',
+            loadedAmmoDefId: 'ammo_545_fmj',
+            loadedCount: 1,
+          },
+        ],
+      },
+    });
+    const lastRound = consumeLoadedRound(oneRoundOp, 'magazines');
+    expect(lastRound.ok).toBe(true);
+    expect(lastRound.ammoDefId).toBe('ammo_545_fmj');
+    expect(lastRound.remainingCount).toBe(0);
+    expect(lastRound.unit.loadout.rigMags[0]?.loadedAmmoDefId).toBeUndefined();
+    const repackedAp = resolvePackMag(lastRound.unit, 'mag_last', 'ammo_545_ap');
+    expect(repackedAp.ok).toBe(true);
+    expect(repackedAp.ammoDefId).toBe('ammo_545_ap');
+  });
+});
+
+describe('overwatch', () => {
+  it('uses exact integer 90-degree cone math and Aimed/Snap AP thresholds', () => {
+    expect(MIN_OVERWATCH_AP).toBe(4);
+    expect(AIMED_OVERWATCH_AP).toBe(6);
+    expect(OVERWATCH_HALF_ANGLE_DEG).toBe(45);
+
+    const origin = { x: 5, y: 5, z: 0 };
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 5, z: 0 })).toBe(true);
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 8, z: 0 })).toBe(true); // exact 45 deg
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 2, z: 0 })).toBe(true); // exact -45 deg
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 9, z: 0 })).toBe(false); // > 45 deg
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 5, y: 8, z: 0 })).toBe(false); // 90 deg
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 2, y: 5, z: 0 })).toBe(false); // behind
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 5, y: 5, z: 0 })).toBe(false); // same tile
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 5, z: 1 })).toBe(true); // |dz|=1
+    expect(isInOverwatchCone(origin, { x: 1, y: 0 }, { x: 8, y: 5, z: 2 })).toBe(false); // |dz|>1
+
+    // Diagonal facing (1, 1)
+    expect(isInOverwatchCone(origin, { x: 1, y: 1 }, { x: 7, y: 7, z: 0 })).toBe(true);
+    expect(isInOverwatchCone(origin, { x: 1, y: 1 }, { x: 7, y: 5, z: 0 })).toBe(true);
+    expect(isInOverwatchCone(origin, { x: 1, y: 1 }, { x: 7, y: 4, z: 0 })).toBe(false);
+
+    expect(getOverwatchFireMode(4)).toBe('SNAP');
+    expect(getOverwatchFireMode(5)).toBe('SNAP');
+    expect(getOverwatchFireMode(6)).toBe('AIMED');
+    expect(getOverwatchFireMode(10)).toBe('AIMED');
+
+    const inactive = createOverwatchState(3, { x: 1, y: 0 });
+    expect(inactive.active).toBe(false);
+    expect(shouldTriggerOverwatch(inactive, origin, { x: 8, y: 5, z: 0 }, true)).toBe(false);
+
+    const active = createOverwatchState(6, { x: 1, y: 0 });
+    expect(active.active).toBe(true);
+    expect(shouldTriggerOverwatch(active, origin, { x: 8, y: 5, z: 0 }, true)).toBe(true);
+    expect(shouldTriggerOverwatch(active, origin, { x: 8, y: 5, z: 0 }, false)).toBe(false);
+    expect(shouldTriggerOverwatch(active, origin, { x: 2, y: 5, z: 0 }, true)).toBe(false);
+  });
+});
+
+describe('noise', () => {
+  it('enforces locked constants, floor penalties (dz*dz*4), and suppressor override', () => {
+    expect(NOISE_WALK).toBe(0);
+    expect(NOISE_WALK_HEAVY).toBe(2);
+    expect(NOISE_SPRINT).toBe(6);
+    expect(NOISE_STAIRS_WALK).toBe(2);
+    expect(NOISE_STAIRS_SPRINT).toBe(5);
+    expect(NOISE_DOOR_QUIET).toBe(2);
+    expect(NOISE_DOOR_BREACH).toBe(9);
+    expect(NOISE_RELOAD).toBe(2);
+    expect(NOISE_RELOAD_DROP).toBe(4);
+    expect(NOISE_PACK_MAG).toBe(2);
+    expect(NOISE_SEARCH).toBe(2);
+    expect(NOISE_MED).toBe(1);
+    expect(NOISE_POWER_SWITCH).toBe(16);
+    expect(NOISE_SUPPRESSED).toBe(5);
+
+    const origin = { x: 0, y: 0, z: 0 };
+    expect(isWithinNoiseRadius(origin, origin, NOISE_WALK)).toBe(false);
+    // Floor difference 1 => dz*dz*4 = 4 => heard at radius 2, not radius 1.
+    expect(isWithinNoiseRadius(origin, { x: 0, y: 0, z: 1 }, 2)).toBe(true);
+    expect(isWithinNoiseRadius(origin, { x: 0, y: 0, z: 1 }, 1)).toBe(false);
+    // Horizontal 4 + vertical 1 => 16 + 4 = 20 => heard at 5 (25), not 4 (16).
+    expect(isWithinNoiseRadius(origin, { x: 4, y: 0, z: 1 }, 5)).toBe(true);
+    expect(isWithinNoiseRadius(origin, { x: 4, y: 0, z: 1 }, 4)).toBe(false);
+
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const unsuppressed: ItemInstance = { id: 'w1', defId: 'wpn_ak74m' };
+    const suppressed: ItemInstance = {
+      id: 'w2',
+      defId: 'wpn_ak74m',
+      attachedMods: { muzzle: { id: 'm1', defId: 'mod_suppressor' } },
+    };
+    expect(getGunshotNoiseRadius(ak)).toBe(14);
+    expect(getGunshotNoiseRadius(ak, unsuppressed)).toBe(14);
+    expect(isWeaponSuppressed(unsuppressed)).toBe(false);
+    expect(getGunshotNoiseRadius(ak, suppressed)).toBe(NOISE_SUPPRESSED);
+    expect(isWeaponSuppressed(suppressed)).toBe(true);
+
+    const enemies = [
+      makeEnemy({ id: 'e_near', pos: { x: 4, y: 0, z: 1 }, status: 'ACTIVE' }),
+      makeEnemy({ id: 'e_dead', pos: { x: 1, y: 0, z: 0 }, status: 'KIA' }),
+      makeEnemy({ id: 'e_far', pos: { x: 6, y: 0, z: 0 }, status: 'ACTIVE' }),
+    ];
+    expect(getAlertedEnemyIds(enemies, origin, NOISE_SUPPRESSED)).toEqual(['e_near']);
+    expect(getAlertedEnemyIds(enemies, origin, NOISE_WALK)).toEqual([]);
+
+    expect(makeNoiseRecord('n1', origin, 5, 'suppressed_shot', 3, 'op_1')).toEqual({
+      id: 'n1',
+      pos: origin,
+      radius: 5,
+      kind: 'suppressed_shot',
+      turn: 3,
+      sourceUnitId: 'op_1',
+    });
+  });
+});
+
+describe('medical', () => {
+  it('applies all 4 meds, Medic bonuses, bleed ticks, bleed KIA, and analgesia decay', () => {
+    const bandageDef = getMedDef('med_bandage')!;
+    const splintDef = getMedDef('med_splint')!;
+    const ifakDef = getMedDef('med_ifak')!;
+    const painDef = getMedDef('med_painkiller')!;
+
+    expect(getMedApCost(bandageDef, 'rifleman')).toBe(2);
+    expect(getMedApCost(bandageDef, 'medic')).toBe(1);
+    expect(getMedApCost(splintDef, 'medic')).toBe(2);
+    expect(getMedApCost(ifakDef, 'medic')).toBe(2);
+    expect(getMedApCost(painDef, 'medic')).toBe(1);
+
+    // Bandage clears bleeding in priority order (THORAX before LEGS).
+    const limbs = createBaseLimbs();
+    limbs.THORAX.bleeding = true;
+    limbs.LEGS.bleeding = true;
+    limbs.LEGS.fractured = true;
+    limbs.ARMS.fractured = true;
+
+    const bandRes = applyMedItem(
+      makeMedItem('b1', 'med_bandage'),
+      bandageDef,
+      'medic',
+      limbs,
+      0
+    );
+    expect(bandRes.ok).toBe(true);
+    expect(bandRes.bleedCleared).toBe(true);
+    expect(bandRes.clearedLimb).toBe('THORAX');
+    expect(bandRes.limbs.THORAX.bleeding).toBe(false);
+    expect(bandRes.limbs.LEGS.bleeding).toBe(true);
+    expect(bandRes.updatedMedItem).toBeNull();
+    expect(bandRes.consumed).toBe(true);
+    expect(bandRes.apCost).toBe(1);
+
+    // Splint clears fracture prioritizing LEGS over ARMS.
+    const splintRes = applyMedItem(
+      makeMedItem('s1', 'med_splint'),
+      splintDef,
+      'rifleman',
+      bandRes.limbs,
+      0
+    );
+    expect(splintRes.ok).toBe(true);
+    expect(splintRes.fractureCleared).toBe(true);
+    expect(splintRes.clearedLimb).toBe('LEGS');
+    expect(splintRes.limbs.LEGS.fractured).toBe(false);
+    expect(splintRes.limbs.ARMS.fractured).toBe(true);
+    expect(splintRes.apCost).toBe(3);
+
+    // IFAK heals 45 HP (56 HP for Medic), skips blacked limbs, decrements charges 2 -> 1 -> 0.
+    const hurtLimbs = createBaseLimbs();
+    hurtLimbs.THORAX.hp = 55; // missing 30
+    hurtLimbs.HEAD.hp = 15; // missing 20
+    hurtLimbs.ARMS.hp = 0;
+    hurtLimbs.ARMS.blacked = true;
+    hurtLimbs.LEGS.hp = 50; // missing 20
+    hurtLimbs.LEGS.bleeding = true;
+
+    const ifakRfl = applyMedItem(
+      makeMedItem('i1', 'med_ifak'),
+      ifakDef,
+      'rifleman',
+      hurtLimbs,
+      0
+    );
+    expect(ifakRfl.ok).toBe(true);
+    expect(ifakRfl.healedHp).toBe(45);
+    expect(ifakRfl.healedByLimb).toEqual({ THORAX: 30, HEAD: 15, ARMS: 0, LEGS: 0 });
+    expect(ifakRfl.bleedCleared).toBe(true);
+    expect(ifakRfl.chargesLeft).toBe(1);
+    expect(ifakRfl.consumed).toBe(false);
+    expect(ifakRfl.updatedMedItem?.charges).toBe(1);
+
+    const ifakMed = applyMedItem(
+      makeMedItem('i2', 'med_ifak', 1),
+      ifakDef,
+      'medic',
+      hurtLimbs,
+      0
+    );
+    expect(ifakMed.ok).toBe(true);
+    expect(ifakMed.healedHp).toBe(56);
+    expect(ifakMed.healedByLimb).toEqual({ THORAX: 30, HEAD: 20, ARMS: 0, LEGS: 6 });
+    expect(ifakMed.limbs.ARMS.hp).toBe(0);
+    expect(ifakMed.chargesLeft).toBe(0);
+    expect(ifakMed.consumed).toBe(true);
+    expect(ifakMed.updatedMedItem).toBeNull();
+
+    // Painkiller grants 3 turns of analgesia and suppresses arm/leg penalties.
+    expect(hasEffectiveArmPenalty(splintRes.limbs, 0)).toBe(true);
+    expect(hasEffectiveLegPenalty(bandRes.limbs, 0)).toBe(true);
+    const painRes = applyMedItem(
+      makeMedItem('p1', 'med_painkiller'),
+      painDef,
+      'rifleman',
+      splintRes.limbs,
+      0
+    );
+    expect(painRes.analgesiaTurns).toBe(3);
+    expect(hasEffectiveArmPenalty(painRes.limbs, painRes.analgesiaTurns)).toBe(false);
+    expect(hasEffectiveLegPenalty(bandRes.limbs, painRes.analgesiaTurns)).toBe(false);
+
+    // Bleed tick applies -4 HP per bleeding limb, kills if HEAD/THORAX hits 0, decays analgesia.
+    const bleedLimbs = createBaseLimbs();
+    bleedLimbs.HEAD.hp = BLEED_DAMAGE_PER_TURN;
+    bleedLimbs.HEAD.bleeding = true;
+    bleedLimbs.LEGS.hp = 4;
+    bleedLimbs.LEGS.bleeding = true;
+    const tick = tickUnitMedical(bleedLimbs, 3);
+    expect(tick.killed).toBe(true);
+    expect(tick.limbs.HEAD.hp).toBe(0);
+    expect(tick.limbs.HEAD.blacked).toBe(true);
+    expect(tick.limbs.LEGS.hp).toBe(0);
+    expect(tick.limbs.LEGS.blacked).toBe(true);
+    expect(tick.totalBleedDamage).toBe(8);
+    expect(tick.analgesiaTurns).toBe(2);
+
+    const zeroTick = tickUnitMedical(createBaseLimbs(), 0);
+    expect(zeroTick.analgesiaTurns).toBe(0);
+    expect(zeroTick.killed).toBe(false);
+  });
+});

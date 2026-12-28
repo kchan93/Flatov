@@ -1,0 +1,759 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AMMO_DEFS,
+  ARMOR_DEFS,
+  BASE_OPERATOR_LIMBS,
+  MAGAZINE_DEFS,
+  MED_DEFS,
+  MOD_DEFS,
+  WEAPON_DEFS,
+  getLevelBonuses,
+  getMagDef,
+  getWeaponDef,
+  isMagCompatibleWithWeapon,
+} from '../src/data/index';
+import {
+  CLINIC_BASE_COST,
+  CLINIC_HEAL_COST_PER_HP,
+  DEFAULT_INITIAL_CREDITS,
+  DEFAULT_INITIAL_RAID_SEED,
+  applyRaidResult,
+  autoPackAllSquadMags,
+  autoPackOperatorMags,
+  countTotalAmmoByDefId,
+  createInitialCampaign,
+  createInitialContract,
+  createInitialTraderOffers,
+  createItemInstance,
+  getClinicHealCost,
+  getItemSellPrice,
+  getSquadClinicHealCost,
+  isEmergencyGrantEligible,
+  stepCampaign,
+  syncCampaignToReloadMode,
+} from '../src/campaign/index';
+import type { CampaignState, RaidSummary } from '../src/types/campaign';
+import type { ItemInstance } from '../src/types/items';
+
+function collectAllItemIds(state: CampaignState): string[] {
+  const ids: string[] = [];
+  const push = (item: ItemInstance | null | undefined): void => {
+    if (!item) {
+      return;
+    }
+    ids.push(item.id);
+    push(item.attachedMods?.muzzle);
+    push(item.attachedMods?.optic);
+  };
+  for (const item of state.stash) {
+    push(item);
+  }
+  for (const op of state.roster) {
+    push(op.loadout.weapon);
+    push(op.loadout.helmet);
+    push(op.loadout.vest);
+    for (const item of op.loadout.meds) {
+      push(item);
+    }
+    for (const item of op.loadout.ammoPool) {
+      push(item);
+    }
+    for (const item of op.loadout.rigMags) {
+      push(item);
+    }
+  }
+  return ids;
+}
+
+describe('campaign factory', () => {
+  it('creates a valid initial campaign with 4 roles, starter kits, stash, contract, and trader offers', () => {
+    const campaign = createInitialCampaign();
+
+    expect(campaign.credits).toBe(DEFAULT_INITIAL_CREDITS);
+    expect(campaign.reloadMode).toBe('pool');
+    expect(campaign.raidSeed).toBe(DEFAULT_INITIAL_RAID_SEED);
+    expect(campaign.roster.map((op) => op.role)).toEqual([
+      'pointman',
+      'rifleman',
+      'marksman',
+      'medic',
+    ]);
+    expect(campaign.raidHistory).toEqual([]);
+    expect(campaign.nextRaidSeq).toBe(1);
+
+    for (const op of campaign.roster) {
+      expect(op.level).toBe(1);
+      expect(op.xp).toBe(0);
+      expect(op.loadout.weapon).not.toBeNull();
+      expect(op.loadout.vest?.defId).toBe('arm_c2_light');
+      expect(op.loadout.helmet?.defId).toBe('hlm_c2_pasgt');
+      expect(op.loadout.meds.length).toBeGreaterThanOrEqual(2);
+      expect(op.loadout.ammoPool.length).toBeGreaterThanOrEqual(1);
+      expect(op.loadout.rigMags.length).toBe(3);
+
+      const weaponDef = getWeaponDef(op.loadout.weapon!.defId)!;
+      expect(op.poolLoadedCount).toBe(weaponDef.magCapacity);
+
+      for (const mag of op.loadout.rigMags) {
+        expect(isMagCompatibleWithWeapon(mag.defId, weaponDef.id)).toBe(true);
+        const magDef = getMagDef(mag.defId)!;
+        expect(mag.loadedCount).toBe(magDef.capacity);
+        expect(mag.loadedAmmoDefId).toBe(op.activeAmmoDefId);
+      }
+    }
+
+    // Stash contains spare meds, FMJ/AP ammo, red dot mod, and spare mags
+    expect(campaign.stash.some((i) => i.defId === 'med_ifak')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'ammo_545_ap')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'ammo_9x19_fmj')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'mod_red_dot')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'mag_ak74_30')).toBe(true);
+
+    // Active starter contract
+    expect(campaign.contract.active).toBe(true);
+    expect(campaign.contract.completed).toBe(false);
+    expect(campaign.contract.claimed).toBe(false);
+    expect(campaign.contract.targetItemDefId).toBe('val_intel_folder');
+    expect(campaign.contract.rewardCredits).toBe(4500);
+    expect(campaign.contract.rewardItemDefId).toBe('arm_c4_heavy');
+
+    // Contract alternation
+    expect(createInitialContract(2).rewardItemDefId).toBe('mod_suppressor');
+    expect(createInitialContract(3).rewardItemDefId).toBe('arm_c4_heavy');
+
+    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, and med
+    const expectedOfferCount =
+      WEAPON_DEFS.length +
+      AMMO_DEFS.length +
+      MAGAZINE_DEFS.length +
+      MOD_DEFS.length +
+      ARMOR_DEFS.length +
+      MED_DEFS.length;
+    const offers = createInitialTraderOffers();
+    expect(offers.length).toBe(expectedOfferCount);
+    expect(campaign.traderOffers.length).toBe(expectedOfferCount);
+
+    // All item instance IDs across roster + stash are unique and < nextItemSeq
+    const allIds = collectAllItemIds(campaign);
+    expect(new Set(allIds).size).toBe(allIds.length);
+    for (const id of allIds) {
+      const seq = Number(id.replace('item_', ''));
+      expect(seq).toBeGreaterThanOrEqual(1);
+      expect(seq).toBeLessThan(campaign.nextItemSeq);
+    }
+
+    expect(isEmergencyGrantEligible(campaign)).toBe(false);
+  });
+
+  it('initializes category defaults and overrides in createItemInstance', () => {
+    const vest = createItemInstance('arm_c3_tac', 10);
+    expect(vest).toEqual({
+      id: 'item_10',
+      defId: 'arm_c3_tac',
+      durability: 65,
+      maxDurability: 65,
+    });
+
+    const damagedVest = createItemInstance('arm_c3_tac', 11, { durability: 30 });
+    expect(damagedVest.durability).toBe(30);
+    expect(damagedVest.maxDurability).toBe(65);
+
+    const ifak = createItemInstance('med_ifak', 12);
+    expect(ifak.charges).toBe(2);
+
+    const ammo = createItemInstance('ammo_545_ap', 13);
+    expect(ammo.quantity).toBe(60);
+
+    const mag = createItemInstance('mag_ak74_30', 14);
+    expect(mag.loadedCount).toBe(0);
+    expect(mag.loadedAmmoDefId).toBeUndefined();
+
+    const loadedMag = createItemInstance('mag_ak74_30', 15, {
+      loadedAmmoDefId: 'ammo_545_ap',
+      loadedCount: 99,
+    });
+    expect(loadedMag.loadedCount).toBe(30);
+    expect(loadedMag.loadedAmmoDefId).toBe('ammo_545_ap');
+
+    expect(() => createItemInstance('does_not_exist', 16)).toThrow();
+  });
+});
+
+describe('hideout loadout, mods, and seed management', () => {
+  it('supports hideout-only mod attach, swap, detach, and rejects incompatible mods', () => {
+    let state = createInitialCampaign();
+    const redDot = state.stash.find((i) => i.defId === 'mod_red_dot')!;
+    const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
+    const pointman = state.roster.find((op) => op.role === 'pointman')!;
+
+    // Buy ACOG 4x and suppressor
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_mod_acog_4x' }).nextState;
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_mod_suppressor' }).nextState;
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_mod_compensator' }).nextState;
+    const acog = state.stash.find((i) => i.defId === 'mod_acog_4x')!;
+    const suppressor = state.stash.find((i) => i.defId === 'mod_suppressor')!;
+    const comp = state.stash.find((i) => i.defId === 'mod_compensator')!;
+
+    // Reject ACOG 4x on Saiga-12 (pointman)
+    const badAttach = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: pointman.id,
+      modItemId: acog.id,
+    });
+    expect(badAttach.ok).toBe(false);
+    expect(badAttach.nextState).toBe(state);
+
+    // Attach Red Dot onto rifleman AK-74M
+    const attach1 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rifleman.id,
+      modItemId: redDot.id,
+    });
+    expect(attach1.ok).toBe(true);
+    state = attach1.nextState;
+    expect(state.stash.some((i) => i.id === redDot.id)).toBe(false);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.optic!.id
+    ).toBe(redDot.id);
+
+    // Swap optic with ACOG 4x -> Red Dot returns to stash
+    const attach2 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rifleman.id,
+      modItemId: acog.id,
+    });
+    expect(attach2.ok).toBe(true);
+    state = attach2.nextState;
+    expect(state.stash.some((i) => i.id === redDot.id)).toBe(true);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.optic!.id
+    ).toBe(acog.id);
+
+    // Attach Suppressor then swap with Compensator on muzzle slot
+    state = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rifleman.id,
+      modItemId: suppressor.id,
+    }).nextState;
+    state = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rifleman.id,
+      modItemId: comp.id,
+    }).nextState;
+    expect(state.stash.some((i) => i.id === suppressor.id)).toBe(true);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.muzzle!.id
+    ).toBe(comp.id);
+
+    // Detach optic back to stash
+    const detached = stepCampaign(state, {
+      type: 'DETACH_MOD',
+      operatorId: rifleman.id,
+      slot: 'optic',
+    });
+    expect(detached.ok).toBe(true);
+    state = detached.nextState;
+    expect(state.stash.some((i) => i.id === acog.id)).toBe(true);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.optic
+    ).toBeUndefined();
+  });
+
+  it('supports equip/unequip and partial ammo stack transfers without mutating prior state', () => {
+    const initial = createInitialCampaign();
+    const snapshot = JSON.stringify(initial);
+
+    const rifleman = initial.roster.find((op) => op.role === 'rifleman')!;
+    const apStack = initial.stash.find((i) => i.defId === 'ammo_545_ap')!;
+
+    const moved = stepCampaign(initial, {
+      type: 'MOVE_ITEM_TO_OPERATOR',
+      operatorId: rifleman.id,
+      itemId: apStack.id,
+      bucket: 'ammoPool',
+      quantity: 25,
+    });
+    expect(moved.ok).toBe(true);
+    expect(JSON.stringify(initial)).toBe(snapshot);
+    expect(moved.nextState.stash.find((i) => i.id === apStack.id)!.quantity).toBe(35);
+    expect(countTotalAmmoByDefId(moved.nextState)).toEqual(countTotalAmmoByDefId(initial));
+
+    const movedBack = stepCampaign(moved.nextState, {
+      type: 'MOVE_ITEM_TO_STASH',
+      operatorId: rifleman.id,
+      itemId: moved.nextState.roster
+        .find((op) => op.id === rifleman.id)!
+        .loadout.ammoPool.find((i) => i.defId === 'ammo_545_ap')!.id,
+      bucket: 'ammoPool',
+      quantity: 25,
+    });
+    expect(movedBack.ok).toBe(true);
+    expect(movedBack.nextState.stash.find((i) => i.defId === 'ammo_545_ap')!.quantity).toBe(60);
+
+    // Unequip weapon returns poolLoadedCount into ammoPool cleanly
+    const unequipped = stepCampaign(movedBack.nextState, {
+      type: 'UNEQUIP_ITEM',
+      operatorId: rifleman.id,
+      slot: 'weapon',
+    });
+    expect(unequipped.ok).toBe(true);
+    expect(countTotalAmmoByDefId(unequipped.nextState)).toEqual(countTotalAmmoByDefId(initial));
+    expect(
+      unequipped.nextState.roster.find((op) => op.id === rifleman.id)!.loadout.weapon
+    ).toBeNull();
+  });
+
+  it('sanitizes and deterministically refreshes raid seeds', () => {
+    const state = createInitialCampaign();
+    expect(stepCampaign(state, { type: 'SET_RAID_SEED', seed: '   ' }).ok).toBe(false);
+
+    const setRes = stepCampaign(state, { type: 'SET_RAID_SEED', seed: '  depot-77  ' });
+    expect(setRes.ok).toBe(true);
+    expect(setRes.nextState.raidSeed).toBe('DEPOT-77');
+
+    const ref1 = stepCampaign(setRes.nextState, { type: 'REFRESH_RAID_SEED' });
+    const ref2 = stepCampaign(setRes.nextState, { type: 'REFRESH_RAID_SEED' });
+    expect(ref1.ok).toBe(true);
+    expect(ref1.nextState.raidSeed).toBe(ref2.nextState.raidSeed);
+    expect(ref1.nextState.raidSeed).not.toBe('DEPOT-77');
+  });
+});
+
+describe('lossless reload mode sync and magazine auto-pack', () => {
+  it('conserves exact ammo counts across pool -> magazines -> pool -> magazines round-trips', () => {
+    const start = createInitialCampaign();
+    const initialTotals = countTotalAmmoByDefId(start);
+
+    const mag1 = stepCampaign(start, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' });
+    expect(mag1.ok).toBe(true);
+    expect(mag1.nextState.reloadMode).toBe('magazines');
+    expect(countTotalAmmoByDefId(mag1.nextState)).toEqual(initialTotals);
+    for (const op of mag1.nextState.roster) {
+      expect(op.poolLoadedCount).toBe(0);
+      expect(op.activeMagItemId).toBeDefined();
+      expect(op.loadout.rigMags.some((m) => m.id === op.activeMagItemId)).toBe(true);
+    }
+
+    const backToPool = stepCampaign(mag1.nextState, {
+      type: 'SET_RELOAD_MODE',
+      reloadMode: 'pool',
+    });
+    expect(backToPool.ok).toBe(true);
+    expect(backToPool.nextState.reloadMode).toBe('pool');
+    expect(countTotalAmmoByDefId(backToPool.nextState)).toEqual(initialTotals);
+    for (const op of backToPool.nextState.roster) {
+      expect(op.activeMagItemId).toBeUndefined();
+      expect(op.loadout.rigMags.length).toBe(3);
+      for (const mag of op.loadout.rigMags) {
+        expect(mag.loadedCount).toBe(0);
+        expect(mag.loadedAmmoDefId).toBeUndefined();
+      }
+      const weaponDef = getWeaponDef(op.loadout.weapon!.defId)!;
+      expect(op.poolLoadedCount).toBe(weaponDef.magCapacity);
+    }
+
+    const mag2 = stepCampaign(backToPool.nextState, {
+      type: 'SET_RELOAD_MODE',
+      reloadMode: 'magazines',
+    });
+    expect(mag2.ok).toBe(true);
+    expect(countTotalAmmoByDefId(mag2.nextState)).toEqual(initialTotals);
+    for (const op of mag2.nextState.roster) {
+      expect(op.activeMagItemId).toBeDefined();
+      for (const mag of op.loadout.rigMags) {
+        expect(mag.loadedCount).toBe(getMagDef(mag.defId)!.capacity);
+      }
+    }
+  });
+
+  it('auto-grants empty starter mags only when zero compatible mags exist and pulls from stash first', () => {
+    const start = createInitialCampaign();
+    const rifleman = start.roster.find((op) => op.role === 'rifleman')!;
+    const marksman = start.roster.find((op) => op.role === 'marksman')!;
+
+    // Strip all rig mags from rifleman (1 compatible mag remains in stash) and marksman (also remove stash mag)
+    rifleman.loadout.rigMags = [];
+    marksman.loadout.rigMags = [];
+    start.stash = start.stash.filter((i) => i.defId !== 'mag_sr25_10');
+
+    const beforeTotals = countTotalAmmoByDefId(start);
+    const synced = syncCampaignToReloadMode(start, 'magazines');
+    expect(countTotalAmmoByDefId(synced)).toEqual(beforeTotals);
+
+    const syncedRifleman = synced.roster.find((op) => op.role === 'rifleman')!;
+    expect(syncedRifleman.loadout.rigMags.length).toBe(1);
+    expect(synced.stash.some((i) => i.defId === 'mag_ak74_30')).toBe(false);
+
+    const syncedMarksman = synced.roster.find((op) => op.role === 'marksman')!;
+    expect(syncedMarksman.loadout.rigMags.length).toBe(2);
+    expect(syncedMarksman.activeMagItemId).toBeDefined();
+  });
+
+  it('packs magazines from operator ammoPool before stash without mixing AP and FMJ in one mag', () => {
+    let state = createInitialCampaign();
+    const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
+
+    // Set up partially loaded AP mag (10/30) and empty mag (0/30), with FMJ in pool and AP in stash
+    rifleman.loadout.rigMags = [
+      createItemInstance('mag_ak74_30', state.nextItemSeq++, {
+        loadedAmmoDefId: 'ammo_545_ap',
+        loadedCount: 10,
+      }),
+      createItemInstance('mag_ak74_30', state.nextItemSeq++, { loadedCount: 0 }),
+    ];
+    rifleman.loadout.ammoPool = [
+      createItemInstance('ammo_545_fmj', state.nextItemSeq++, { quantity: 30 }),
+    ];
+    rifleman.activeAmmoDefId = 'ammo_545_fmj';
+
+    const beforeTotals = countTotalAmmoByDefId(state);
+    const packedOp = autoPackOperatorMags(rifleman, state.stash, state.nextItemSeq);
+    expect(packedOp.roundsPacked).toBe(50);
+
+    // Partial AP mag stayed pure AP, topped up from stash (60 -> 40)
+    expect(packedOp.operator.loadout.rigMags[0]!.loadedAmmoDefId).toBe('ammo_545_ap');
+    expect(packedOp.operator.loadout.rigMags[0]!.loadedCount).toBe(30);
+    expect(packedOp.stash.find((i) => i.defId === 'ammo_545_ap')!.quantity).toBe(40);
+
+    // Empty mag pulled FMJ from operator's own ammoPool first
+    expect(packedOp.operator.loadout.rigMags[1]!.loadedAmmoDefId).toBe('ammo_545_fmj');
+    expect(packedOp.operator.loadout.rigMags[1]!.loadedCount).toBe(30);
+    expect(packedOp.operator.loadout.ammoPool.length).toBe(0);
+
+    // Verify AUTO_PACK_MAGS reducer command conserves ammo too
+    const cmdRes = stepCampaign(state, { type: 'AUTO_PACK_MAGS' });
+    expect(cmdRes.ok).toBe(true);
+    expect(countTotalAmmoByDefId(cmdRes.nextState)).toEqual(beforeTotals);
+    expect(countTotalAmmoByDefId(autoPackAllSquadMags(state))).toEqual(beforeTotals);
+  });
+});
+
+describe('trader, clinic, and contract economy', () => {
+  it('handles trader buy/sell including insufficient funds and durability/valuable pricing', () => {
+    let state = createInitialCampaign();
+
+    // Buy Class 3 vest
+    const buyOk = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_arm_c3_tac' });
+    expect(buyOk.ok).toBe(true);
+    expect(buyOk.nextState.credits).toBe(DEFAULT_INITIAL_CREDITS - 1800);
+    state = buyOk.nextState;
+
+    // Insufficient funds rejected
+    const tooExpensive = stepCampaign(state, {
+      type: 'TRADER_BUY',
+      offerId: 'offer_arm_c4_heavy',
+      quantity: 5,
+    });
+    expect(tooExpensive.ok).toBe(false);
+
+    // Selling damaged armor scales 60% by remaining durability
+    const halfVest = createItemInstance('arm_c3_tac', state.nextItemSeq++, { durability: 32 });
+    const fullVest = createItemInstance('arm_c3_tac', state.nextItemSeq++, { durability: 65 });
+    const gpu = createItemInstance('val_gpu', state.nextItemSeq++);
+    const usedIfak = createItemInstance('med_ifak', state.nextItemSeq++, { charges: 1 });
+    state.stash.push(halfVest, fullVest, gpu, usedIfak);
+
+    expect(getItemSellPrice(fullVest)).toBe(Math.floor((1800 * 6000) / 10000));
+    expect(getItemSellPrice(halfVest)).toBe(Math.floor((1800 * 6000 * 32) / (10000 * 65)));
+    expect(getItemSellPrice(gpu)).toBe(3600);
+    expect(getItemSellPrice(usedIfak)).toBe(Math.floor((650 * 6000 * 1) / (10000 * 2)));
+
+    const sellGpu = stepCampaign(state, { type: 'TRADER_SELL', itemId: gpu.id });
+    expect(sellGpu.ok).toBe(true);
+    expect(sellGpu.nextState.credits).toBe(state.credits + 3600);
+    expect(sellGpu.nextState.stash.some((i) => i.id === gpu.id)).toBe(false);
+  });
+
+  it('calculates clinic heal costs accurately and heals single operator or whole squad', () => {
+    let state = createInitialCampaign();
+    const op0 = state.roster[0]!;
+    const op1 = state.roster[1]!;
+
+    expect(getClinicHealCost(op0)).toBe(0);
+    expect(getSquadClinicHealCost(state)).toBe(0);
+
+    // Healthy heal is a 0-cost no-op
+    const noop = stepCampaign(state, { type: 'CLINIC_HEAL', operatorId: op0.id });
+    expect(noop.ok).toBe(true);
+    expect(noop.nextState.credits).toBe(state.credits);
+
+    // Injure op0 (20 missing HP + bleeding) and op1 (50 missing HP + fractured)
+    op0.limbs.THORAX.hp -= 20;
+    op0.limbs.ARMS.bleeding = true;
+    op1.limbs.LEGS.hp -= 50;
+    op1.limbs.LEGS.fractured = true;
+
+    const cost0 = CLINIC_BASE_COST + 20 * CLINIC_HEAL_COST_PER_HP;
+    const cost1 = CLINIC_BASE_COST + 50 * CLINIC_HEAL_COST_PER_HP;
+    expect(getClinicHealCost(op0)).toBe(cost0);
+    expect(getClinicHealCost(op1)).toBe(cost1);
+    expect(getSquadClinicHealCost(state)).toBe(cost0 + cost1);
+
+    // Insufficient credits check
+    const broke = { ...state, credits: 50 };
+    expect(stepCampaign(broke, { type: 'CLINIC_HEAL', fullSquad: true }).ok).toBe(false);
+
+    // Heal op0 only
+    const healed0 = stepCampaign(state, { type: 'CLINIC_HEAL', operatorId: op0.id });
+    expect(healed0.ok).toBe(true);
+    expect(healed0.nextState.credits).toBe(state.credits - cost0);
+    expect(getClinicHealCost(healed0.nextState.roster[0]!)).toBe(0);
+    expect(getClinicHealCost(healed0.nextState.roster[1]!)).toBe(cost1);
+
+    // Heal full squad (only injured op1 charged)
+    const healedAll = stepCampaign(healed0.nextState, { type: 'CLINIC_HEAL', fullSquad: true });
+    expect(healedAll.ok).toBe(true);
+    expect(healedAll.nextState.credits).toBe(healed0.nextState.credits - cost1);
+    expect(getSquadClinicHealCost(healedAll.nextState)).toBe(0);
+  });
+
+  it('claims completed contracts, grants reward item/credits, and alternates next contract reward', () => {
+    let state = createInitialCampaign();
+    expect(stepCampaign(state, { type: 'CLAIM_CONTRACT' }).ok).toBe(false);
+
+    state.contract.completed = true;
+    const claim1 = stepCampaign(state, { type: 'CLAIM_CONTRACT' });
+    expect(claim1.ok).toBe(true);
+    expect(claim1.nextState.credits).toBe(DEFAULT_INITIAL_CREDITS + 4500);
+    expect(claim1.nextState.stash.some((i) => i.defId === 'arm_c4_heavy')).toBe(true);
+    expect(claim1.nextState.contract.id).toBe('contract_2');
+    expect(claim1.nextState.contract.completed).toBe(false);
+    expect(claim1.nextState.contract.claimed).toBe(false);
+    expect(claim1.nextState.contract.rewardItemDefId).toBe('mod_suppressor');
+
+    state = claim1.nextState;
+    state.contract.completed = true;
+    const claim2 = stepCampaign(state, { type: 'CLAIM_CONTRACT' });
+    expect(claim2.ok).toBe(true);
+    expect(claim2.nextState.stash.some((i) => i.defId === 'mod_suppressor')).toBe(true);
+    expect(claim2.nextState.contract.id).toBe('contract_3');
+    expect(claim2.nextState.contract.rewardItemDefId).toBe('arm_c4_heavy');
+  });
+});
+
+describe('applyRaidResult and emergency grant recovery', () => {
+  it('applies extracted loot, 100% XP, level-up Thorax HP bump, contract completion, and keeps raidSeed', () => {
+    const start = createInitialCampaign('FLATOV-9001');
+    const op0 = start.roster[0]!;
+    const intel = createItemInstance('val_intel_folder', start.nextItemSeq, {
+      carrierOperatorId: op0.id,
+    });
+    const gpu = createItemInstance('val_gpu', start.nextItemSeq + 1);
+    // Deliberate colliding ID to prove collision-safe loot insertion
+    const collidingItem = createItemInstance('val_gold_watch', 1);
+
+    const summary: RaidSummary = {
+      raidId: 'raid_1',
+      seed: start.raidSeed,
+      reloadMode: start.reloadMode,
+      turnsElapsed: 14,
+      extractedOperatorCount: 2,
+      kiaOperatorCount: 1,
+      miaOperatorCount: 1,
+      contractItemRecovered: true,
+      contractCompleted: true,
+      extractedLoot: [intel, gpu, collidingItem],
+      extractedLootValueCredits: 8550,
+      creditDelta: 250,
+      totalXpEarned: 600,
+      totalXpKept: 250,
+      bossKilled: true,
+      powerActivated: true,
+      operatorOutcomes: [
+        {
+          operatorId: start.roster[0]!.id,
+          name: start.roster[0]!.name,
+          role: start.roster[0]!.role,
+          status: 'EXTRACTED',
+          kills: 3,
+          xpEarned: 200,
+          xpKept: 200,
+          levelBefore: 1,
+          levelAfter: 2,
+          lostGearIds: [],
+        },
+        {
+          operatorId: start.roster[1]!.id,
+          name: start.roster[1]!.name,
+          role: start.roster[1]!.role,
+          status: 'EXTRACTED',
+          kills: 1,
+          xpEarned: 100,
+          xpKept: 100,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [],
+        },
+        {
+          operatorId: start.roster[2]!.id,
+          name: start.roster[2]!.name,
+          role: start.roster[2]!.role,
+          status: 'KIA',
+          kills: 2,
+          xpEarned: 160,
+          xpKept: 40,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [start.roster[2]!.loadout.weapon!.id],
+        },
+        {
+          operatorId: start.roster[3]!.id,
+          name: start.roster[3]!.name,
+          role: start.roster[3]!.role,
+          status: 'MIA',
+          kills: 1,
+          xpEarned: 140,
+          xpKept: 35,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [start.roster[3]!.loadout.weapon!.id],
+        },
+      ],
+    };
+
+    const next = applyRaidResult(start, summary, {
+      returnedOperators: [
+        {
+          id: start.roster[0]!.id,
+          limbs: {
+            HEAD: { hp: 30, maxHp: 35, bleeding: false, fractured: false, blacked: false },
+            THORAX: { hp: 60, maxHp: 85, bleeding: true, fractured: false, blacked: false },
+            ARMS: { hp: 55, maxHp: 70, bleeding: false, fractured: false, blacked: false },
+            LEGS: { hp: 70, maxHp: 70, bleeding: false, fractured: false, blacked: false },
+          },
+          pendingRaidXp: 200,
+        },
+        {
+          id: start.roster[2]!.id,
+          pendingCombatXp: 160,
+        },
+      ],
+      nextItemSeq: start.nextItemSeq + 5,
+    });
+
+    // Raid seed preserved for immediate same-seed replay across reload modes
+    expect(next.raidSeed).toBe('FLATOV-9001');
+    expect(next.nextRaidSeq).toBe(2);
+    expect(next.raidHistory.length).toBe(1);
+    expect(next.credits).toBe(DEFAULT_INITIAL_CREDITS + 250);
+    expect(next.contract.completed).toBe(true);
+
+    // Extracted op0 banked 100% XP -> Lv 2 -> Thorax maxHp 85 + 3 = 88, hp bumped 60 -> 63, bleed kept
+    const nextOp0 = next.roster[0]!;
+    expect(nextOp0.xp).toBe(200);
+    expect(nextOp0.level).toBe(2);
+    expect(nextOp0.limbs.THORAX.maxHp).toBe(BASE_OPERATOR_LIMBS.THORAX + getLevelBonuses(2).thoraxHpBonus);
+    expect(nextOp0.limbs.THORAX.hp).toBe(63);
+    expect(nextOp0.limbs.THORAX.bleeding).toBe(true);
+    expect(nextOp0.loadout.weapon).not.toBeNull();
+
+    // KIA op2 lost all carried gear, returned injured, kept 25% of pendingCombatXp (40)
+    const nextOp2 = next.roster[2]!;
+    expect(nextOp2.xp).toBe(40);
+    expect(nextOp2.level).toBe(1);
+    expect(nextOp2.loadout.weapon).toBeNull();
+    expect(nextOp2.loadout.helmet).toBeNull();
+    expect(nextOp2.loadout.vest).toBeNull();
+    expect(nextOp2.loadout.meds).toEqual([]);
+    expect(nextOp2.loadout.ammoPool).toEqual([]);
+    expect(nextOp2.loadout.rigMags).toEqual([]);
+    expect(nextOp2.limbs.HEAD.hp).toBe(10);
+    expect(nextOp2.limbs.THORAX.hp).toBe(25);
+    expect(nextOp2.limbs.ARMS.hp).toBe(20);
+    expect(nextOp2.limbs.LEGS.hp).toBe(20);
+    expect(nextOp2.limbs.HEAD.bleeding).toBe(false);
+    expect(nextOp2.limbs.LEGS.fractured).toBe(true);
+
+    // MIA op3 also returned injured without permadeath, kept outcome.xpKept (35)
+    const nextOp3 = next.roster[3]!;
+    expect(nextOp3.xp).toBe(35);
+    expect(nextOp3.loadout.weapon).toBeNull();
+    expect(nextOp3.limbs.THORAX.hp).toBe(25);
+
+    // Extracted loot in stash with carrierOperatorId stripped and no colliding IDs
+    const lootIntel = next.stash.find((i) => i.defId === 'val_intel_folder')!;
+    expect(lootIntel.carrierOperatorId).toBeUndefined();
+    const allIds = collectAllItemIds(next);
+    expect(new Set(allIds).size).toBe(allIds.length);
+  });
+
+  it('never loses earned operator levels on KIA/MIA and restores wiped broke squads via EMERGENCY_GRANT', () => {
+    let state = createInitialCampaign();
+    state = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' }).nextState;
+    state.credits = 0;
+    state.stash = [];
+
+    // Pre-promote op0 to Lv 3 (400 XP)
+    state.roster[0]!.xp = 400;
+    state.roster[0]!.level = 3;
+
+    // Healthy armed squad with 0 credits is NOT soft-locked
+    expect(isEmergencyGrantEligible(state)).toBe(false);
+
+    // Total squad wipe
+    const wipeSummary: RaidSummary = {
+      raidId: 'raid_wipe',
+      seed: state.raidSeed,
+      reloadMode: state.reloadMode,
+      turnsElapsed: 8,
+      extractedOperatorCount: 0,
+      kiaOperatorCount: 4,
+      miaOperatorCount: 0,
+      contractItemRecovered: false,
+      contractCompleted: false,
+      extractedLoot: [],
+      extractedLootValueCredits: 0,
+      creditDelta: 0,
+      totalXpEarned: 120,
+      totalXpKept: 30,
+      bossKilled: false,
+      powerActivated: false,
+      operatorOutcomes: state.roster.map((op) => ({
+        operatorId: op.id,
+        name: op.name,
+        role: op.role,
+        status: 'KIA',
+        kills: 0,
+        xpEarned: 30,
+        xpKept: 7,
+        levelBefore: op.level,
+        levelAfter: op.level,
+        lostGearIds: op.loadout.weapon ? [op.loadout.weapon.id] : [],
+      })),
+    };
+
+    state = applyRaidResult(state, wipeSummary);
+    expect(state.roster[0]!.level).toBe(3);
+    expect(state.roster[0]!.xp).toBe(407);
+    expect(state.roster[0]!.limbs.THORAX.maxHp).toBe(BASE_OPERATOR_LIMBS.THORAX + getLevelBonuses(3).thoraxHpBonus);
+
+    // Total wipe + zero credits + empty stash => eligible for emergency grant
+    expect(isEmergencyGrantEligible(state)).toBe(true);
+
+    const granted = stepCampaign(state, { type: 'EMERGENCY_GRANT' });
+    expect(granted.ok).toBe(true);
+    state = granted.nextState;
+
+    for (const op of state.roster) {
+      expect(op.limbs.HEAD.hp).toBeGreaterThanOrEqual(Math.ceil(op.limbs.HEAD.maxHp * 0.6));
+      expect(op.limbs.THORAX.hp).toBeGreaterThanOrEqual(Math.ceil(op.limbs.THORAX.maxHp * 0.6));
+      expect(op.limbs.ARMS.hp).toBeGreaterThanOrEqual(Math.ceil(op.limbs.ARMS.maxHp * 0.6));
+      expect(op.limbs.LEGS.hp).toBeGreaterThanOrEqual(Math.ceil(op.limbs.LEGS.maxHp * 0.6));
+      expect(op.limbs.HEAD.bleeding).toBe(false);
+      expect(op.limbs.ARMS.fractured).toBe(false);
+      expect(op.limbs.LEGS.fractured).toBe(false);
+      expect(op.loadout.weapon?.defId).toBe('wpn_mp5k');
+      expect(op.loadout.meds.some((m) => m.defId === 'med_bandage')).toBe(true);
+      expect(op.loadout.rigMags.length).toBe(2);
+      for (const mag of op.loadout.rigMags) {
+        expect(mag.defId).toBe('mag_mp5_24');
+        expect(mag.loadedAmmoDefId).toBe('ammo_9x19_fmj');
+        expect(mag.loadedCount).toBe(24);
+      }
+      expect(op.activeMagItemId).toBe(op.loadout.rigMags[0]!.id);
+    }
+
+    // No longer eligible immediately after grant
+    expect(isEmergencyGrantEligible(state)).toBe(false);
+  });
+});

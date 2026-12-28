@@ -1,0 +1,174 @@
+import { useGameController } from './hooks/useGameController';
+import { PostRaidDebrief } from './ui/debrief/PostRaidDebrief';
+import { HideoutScreen } from './ui/hideout/HideoutScreen';
+import { RaidHUD } from './ui/raid/RaidHUD';
+
+export function App() {
+  const ctrl = useGameController();
+
+  if (ctrl.screen === 'loading') {
+    return (
+      <main className="boot-shell" aria-label="Loading Flatov">
+        <header className="boot-header">
+          <span className="boot-badge">INITIALIZING</span>
+          <h1>FLATOV</h1>
+          <p>Restoring Ironman operations state…</p>
+        </header>
+      </main>
+    );
+  }
+
+  if (ctrl.screen === 'hideout') {
+    return (
+      <HideoutScreen
+        campaign={ctrl.campaign}
+        emergencyGrantEligible={ctrl.emergencyGrantEligible}
+        notice={ctrl.notice?.message ?? null}
+        getSellPrice={ctrl.getSellPrice}
+        getOperatorHealCost={ctrl.getOperatorHealCost}
+        squadHealCost={ctrl.squadHealCost}
+        onDeployRaid={ctrl.deployRaid}
+        onSetRaidSeed={ctrl.setRaidSeed}
+        onRerollRaidSeed={ctrl.rerollRaidSeed}
+        onSetReloadMode={ctrl.setReloadMode}
+        onAutoPackMags={ctrl.autoPackMags}
+        onEquipItem={ctrl.equipItem}
+        onUnequipItem={ctrl.unequipItem}
+        onMoveItemToOperator={ctrl.moveItemToOperator}
+        onMoveItemToStash={ctrl.moveItemToStash}
+        onAttachMod={ctrl.attachMod}
+        onDetachMod={ctrl.detachMod}
+        onBuyOffer={ctrl.buyOffer}
+        onSellItem={ctrl.sellItem}
+        onClinicHealOperator={ctrl.clinicHealOperator}
+        onClinicHealAll={ctrl.clinicHealAll}
+        onClaimContract={ctrl.claimContract}
+        onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
+      />
+    );
+  }
+
+  if (ctrl.screen === 'debrief' && ctrl.raidState?.summary) {
+    return (
+      <PostRaidDebrief
+        summary={ctrl.raidState.summary}
+        operatorLimbsById={ctrl.debriefLimbsById}
+        operatorXpAfterById={ctrl.debriefXpAfterById}
+        onReturnToHideout={ctrl.returnToHideout}
+        onReplaySeed={ctrl.replaySeed}
+      />
+    );
+  }
+
+  if (ctrl.screen === 'raid' && ctrl.raidState) {
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: '#080b0f',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          ref={ctrl.setMapContainerRef}
+          aria-label="Tactical isometric map viewport"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1,
+            touchAction: 'none',
+          }}
+        />
+
+        {ctrl.notice && (
+          <div
+            style={{
+              position: 'fixed',
+              top: 'calc(62px + env(safe-area-inset-top, 0px))',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 70,
+              maxWidth: 'min(480px, calc(100vw - 24px))',
+              pointerEvents: 'auto',
+            }}
+          >
+            <div
+              className={`tac-alert${
+                ctrl.notice.tone === 'amber'
+                  ? ' tac-alert-amber'
+                  : ctrl.notice.tone === 'emerald'
+                    ? ' tac-alert-emerald'
+                    : ''
+              }`}
+              role="status"
+            >
+              <span>{ctrl.notice.message}</span>
+              <button
+                type="button"
+                className="tac-btn tac-btn-sm tac-btn-ghost"
+                onClick={ctrl.dismissNotice}
+                aria-label="Dismiss notification"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        <RaidHUD
+          raidState={ctrl.raidState}
+          floorMode={ctrl.settings.floorMode}
+          cameraRot={ctrl.settings.cameraRot}
+          muted={ctrl.settings.muted}
+          isAnimating={ctrl.isAnimating}
+          sprintMode={ctrl.sprintMode}
+          selectedFireMode={ctrl.selectedFireMode}
+          overwatchArmed={ctrl.overwatchArmed}
+          shotPreview={ctrl.shotPreview}
+          lootDrawerOpen={ctrl.lootDrawerOpen}
+          activeContainerId={ctrl.activeContainerId}
+          onSetFloorMode={ctrl.setFloorMode}
+          onRotateCamera={ctrl.rotateCamera}
+          onToggleMute={ctrl.toggleMute}
+          onFastForward={ctrl.fastForward}
+          onSelectOperator={ctrl.selectOperator}
+          onToggleSprint={ctrl.toggleSprint}
+          onSelectFireMode={ctrl.selectFireMode}
+          onToggleOverwatchArmed={ctrl.toggleOverwatchArmed}
+          onSetOverwatch={ctrl.setOverwatch}
+          onReloadPool={ctrl.reloadPool}
+          onReloadTactical={ctrl.reloadTactical}
+          onReloadFastDrop={ctrl.reloadFastDrop}
+          onPackMag={ctrl.packMag}
+          onToggleDoor={ctrl.toggleDoor}
+          onBreachDoor={ctrl.breachDoor}
+          onSearchContainer={ctrl.searchContainer}
+          onActivatePowerSwitch={ctrl.activatePowerSwitch}
+          onUseMed={ctrl.useMed}
+          onConfirmShot={ctrl.confirmShot}
+          onCancelShot={ctrl.cancelShot}
+          onToggleLootDrawer={ctrl.setLootDrawerOpen}
+          onSelectContainer={ctrl.setActiveContainerId}
+          onTakeItem={ctrl.takeItem}
+          onReassignCarrier={ctrl.reassignCarrier}
+          onDropItem={ctrl.dropItem}
+          onEndTurn={ctrl.endTurn}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <main className="boot-shell">
+      <header className="boot-header">
+        <span className="boot-badge">RECOVERY</span>
+        <h1>FLATOV</h1>
+        <p>No active raid found. Returning to hideout.</p>
+      </header>
+      <button type="button" className="tac-btn tac-btn-primary tac-btn-lg" onClick={ctrl.returnToHideout}>
+        Open Hideout
+      </button>
+    </main>
+  );
+}

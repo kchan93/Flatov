@@ -1,0 +1,233 @@
+import React from 'react';
+import { getAmmoDef, getArmorDef, getModDef, getWeaponDef } from '@flatov/sim';
+import type { EnemyState, FireMode, OperatorState, ShotPreview } from '@flatov/sim';
+
+export interface ShotPreviewCardProps {
+  preview: ShotPreview;
+  shooter: OperatorState;
+  target: EnemyState;
+  availableAp: number;
+  onSelectMode: (mode: FireMode) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+const FIRE_MODES: readonly FireMode[] = ['SNAP', 'AIMED', 'BURST'];
+
+function formatPct(bp: number): string {
+  return `${Math.round(bp / 100)}%`;
+}
+
+function getCoverLabel(cover: ShotPreview['coverLevel']): string {
+  if (cover === 'FULL') return 'FULL COVER';
+  if (cover === 'HALF') return 'HALF COVER';
+  return 'EXPOSED';
+}
+
+export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
+  preview,
+  shooter,
+  target,
+  availableAp,
+  onSelectMode,
+  onConfirm,
+  onCancel,
+}) => {
+  const weaponDef = shooter.loadout.weapon
+    ? getWeaponDef(shooter.loadout.weapon.defId)
+    : undefined;
+  const muzzleDef = shooter.loadout.weapon?.attachedMods?.muzzle
+    ? getModDef(shooter.loadout.weapon.attachedMods.muzzle.defId)
+    : undefined;
+  const ammoDef = preview.ammoDefId ? getAmmoDef(preview.ammoDefId) : undefined;
+  const helmetDef = target.loadout.helmet ? getArmorDef(target.loadout.helmet.defId) : undefined;
+  const vestDef = target.loadout.vest ? getArmorDef(target.loadout.vest.defId) : undefined;
+
+  const isSuppressed =
+    muzzleDef?.noiseOverride !== undefined || preview.noiseRadius <= 5;
+  const weightedPenBp = preview.limbOdds.reduce(
+    (sum, odd) => sum + odd.chanceBp * odd.penChanceBp,
+    0
+  );
+  const avgPenBp = preview.limbOdds.length > 0 ? Math.round(weightedPenBp / 10000) : 0;
+
+  const targetArmorLabel = [
+    helmetDef ? `H:C${helmetDef.armorClass}` : 'H:0',
+    vestDef ? `V:C${vestDef.armorClass}` : 'V:0',
+  ].join(' · ');
+
+  const hitPctColor =
+    preview.finalHitChanceBp >= 7000
+      ? 'text-emerald'
+      : preview.finalHitChanceBp >= 4000
+        ? 'text-amber'
+        : 'text-crimson';
+
+  const getModeApCost = (mode: FireMode): number => {
+    if (!weaponDef) return 0;
+    if (mode === 'SNAP') return weaponDef.snapAp;
+    if (mode === 'AIMED') return weaponDef.aimedAp;
+    return weaponDef.burstAp;
+  };
+
+  const canConfirm = preview.ok && preview.hasLos && availableAp >= preview.apCost;
+
+  return (
+    <div className="shot-preview-anchor">
+      <section className="shot-preview-card" aria-label="Shot preview">
+        <div className="slot-header">
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 14 }}>{target.name}</strong>
+              {target.isBoss && <span className="tac-pill tac-pill-crimson">BOSS</span>}
+              <span className="tac-pill tac-pill-cyan">{targetArmorLabel}</span>
+            </div>
+            <div className="slot-item-sub mono">
+              {preview.distanceTiles} tiles · {getCoverLabel(preview.coverLevel)}
+              {ammoDef ? ` · ${ammoDef.shortName}` : ''}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="tac-btn tac-btn-sm tac-btn-ghost"
+            onClick={onCancel}
+            aria-label="Cancel shot preview"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="tac-segmented" style={{ width: '100%' }} role="tablist" aria-label="Fire mode">
+          {FIRE_MODES.map((mode) => {
+            const isBurstDisabled = mode === 'BURST' && (weaponDef?.burstCount ?? 0) === 0;
+            const apCost = getModeApCost(mode);
+            const noAp = apCost > availableAp;
+            return (
+              <button
+                key={mode}
+                type="button"
+                role="tab"
+                style={{ flex: 1 }}
+                aria-selected={preview.mode === mode}
+                aria-pressed={preview.mode === mode}
+                className={preview.mode === mode ? 'active' : undefined}
+                disabled={isBurstDisabled || (noAp && preview.mode !== mode)}
+                title={
+                  isBurstDisabled
+                    ? 'Weapon is semi-auto only'
+                    : noAp
+                      ? `Requires ${apCost} AP`
+                      : `${mode} (${apCost} AP)`
+                }
+                onClick={() => onSelectMode(mode)}
+              >
+                {mode} {isBurstDisabled ? '—' : `${apCost}`}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="shot-preview-hero">
+          <div>
+            <div className="stat-kv-label">Hit Chance</div>
+            <div className={`shot-hit-pct ${hitPctColor}`}>
+              {formatPct(preview.finalHitChanceBp)}
+            </div>
+          </div>
+          <div style={{ textAlign: 'right' }}>
+            <div className="stat-kv-label">Rounds / AP</div>
+            <div className="mono" style={{ fontSize: 16, fontWeight: 800 }}>
+              {preview.rounds}rd · {preview.apCost} AP
+            </div>
+            {isSuppressed && (
+              <span className="tac-pill tac-pill-emerald" style={{ marginTop: 4 }}>
+                SUPPRESSED
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="shot-limb-bars" aria-label="Cover-weighted limb hit odds">
+          {preview.limbOdds.map((odd) => (
+            <div key={odd.limb} className="shot-limb-row">
+              <span style={{ fontWeight: 700, fontSize: 10 }}>{odd.limb}</span>
+              <div className="tac-bar tac-bar-lg">
+                <div
+                  className={`tac-bar-fill ${
+                    odd.limb === 'HEAD'
+                      ? 'crimson'
+                      : odd.limb === 'THORAX'
+                        ? 'amber'
+                        : 'emerald'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, odd.chanceBp / 100))}%` }}
+                />
+              </div>
+              <span className="mono" style={{ textAlign: 'right' }}>
+                {formatPct(odd.chanceBp)}
+              </span>
+              <span className="mono dim" style={{ textAlign: 'right', fontSize: 10 }}>
+                {odd.armorClass > 0 ? `C${odd.armorClass} ${formatPct(odd.penChanceBp)}` : 'UNARM'}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div className="shot-stats-row">
+          <div className="shot-stat-box">
+            <span className="stat-kv-label">Pen %</span>
+            <span className="stat-kv-val text-cyan">{formatPct(avgPenBp)}</span>
+          </div>
+          <div className="shot-stat-box">
+            <span className="stat-kv-label">Exp DMG</span>
+            <span className="stat-kv-val text-amber">{Math.round(preview.expectedDamage)}</span>
+          </div>
+          <div className="shot-stat-box">
+            <span className="stat-kv-label">Noise</span>
+            <span className={`stat-kv-val ${isSuppressed ? 'text-emerald' : 'text-crimson'}`}>
+              {preview.noiseRadius}t
+            </span>
+          </div>
+          <div className="shot-stat-box">
+            <span className="stat-kv-label">Cost</span>
+            <span className="stat-kv-val">{preview.apCost} AP</span>
+          </div>
+        </div>
+
+        {preview.modifiers.length > 0 && (
+          <div className="mod-chips">
+            {preview.modifiers.map((mod, idx) => (
+              <span
+                key={`${mod.label}-${idx}`}
+                className={`tac-pill ${mod.bp >= 0 ? 'tac-pill-emerald' : 'tac-pill-crimson'}`}
+              >
+                {mod.label} {mod.bp >= 0 ? '+' : ''}
+                {Math.round(mod.bp / 100)}%
+              </span>
+            ))}
+          </div>
+        )}
+
+        {!preview.ok && preview.error && (
+          <div className="tac-alert" role="alert">
+            <span>{preview.error}</span>
+          </div>
+        )}
+
+        <div className="dock-grid-2">
+          <button type="button" className="tac-btn" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="tac-btn tac-btn-primary"
+            disabled={!canConfirm}
+            onClick={onConfirm}
+          >
+            Confirm Shot
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+};

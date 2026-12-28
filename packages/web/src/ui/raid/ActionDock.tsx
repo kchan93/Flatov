@@ -1,0 +1,756 @@
+import React, { useEffect, useState } from 'react';
+import {
+  EDGE_DIRS,
+  getAmmoDef,
+  getItemDef,
+  getMagDef,
+  getMedDef,
+  getRoleDef,
+  getWeaponDef,
+  isAmmoCompatibleWithWeapon,
+  isMagCompatibleWithWeapon,
+} from '@flatov/sim';
+import type {
+  EdgeDir,
+  EntityId,
+  FireMode,
+  ItemDefId,
+  ItemInstance,
+  ItemInstanceId,
+  LimbZone,
+  LootContainer,
+  OperatorState,
+  RaidState,
+  Vec2,
+  Vec3,
+} from '@flatov/sim';
+
+export interface AdjacentDoorOption {
+  pos: Vec3;
+  dir: EdgeDir;
+  state: 'door_closed' | 'door_open';
+}
+
+export interface ActionDockProps {
+  raidState: RaidState;
+  operator: OperatorState | null;
+  sprintMode: boolean;
+  selectedFireMode: FireMode;
+  overwatchArmed: boolean;
+  selectedMedLimb?: LimbZone | null;
+  lootDrawerOpen: boolean;
+  disabled?: boolean;
+  onToggleSprint: (sprint: boolean) => void;
+  onSelectFireMode: (mode: FireMode) => void;
+  onToggleOverwatchArmed: () => void;
+  onSetOverwatch: (facing: Vec2) => void;
+  onReloadPool: (ammoDefId: ItemDefId) => void;
+  onReloadTactical: (magItemId?: ItemInstanceId) => void;
+  onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
+  onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
+  onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onSearchContainer: (containerId: EntityId) => void;
+  onActivatePowerSwitch: () => void;
+  onUseMed: (medItemId: ItemInstanceId, targetLimb?: LimbZone) => void;
+  onToggleLootDrawer: () => void;
+  onEndTurn: () => void;
+}
+
+const COMPASS_CELLS: readonly (null | { label: string; vec: Vec2 })[] = [
+  { label: 'NW', vec: { x: -1, y: -1 } },
+  { label: 'N', vec: { x: 0, y: -1 } },
+  { label: 'NE', vec: { x: 1, y: -1 } },
+  { label: 'W', vec: { x: -1, y: 0 } },
+  null,
+  { label: 'E', vec: { x: 1, y: 0 } },
+  { label: 'SW', vec: { x: -1, y: 1 } },
+  { label: 'S', vec: { x: 0, y: 1 } },
+  { label: 'SE', vec: { x: 1, y: 1 } },
+];
+
+function computeItemWeightG(item: ItemInstance): number {
+  const def = getItemDef(item.defId);
+  if (!def) return 0;
+  let total =
+    def.category === 'ammo' || def.category === 'valuable'
+      ? def.weightG * Math.max(1, item.quantity ?? 1)
+      : def.weightG;
+  if (item.attachedMods?.muzzle) total += computeItemWeightG(item.attachedMods.muzzle);
+  if (item.attachedMods?.optic) total += computeItemWeightG(item.attachedMods.optic);
+  if (def.category === 'magazine' && (item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
+    const ammoDef = getAmmoDef(item.loadedAmmoDefId);
+    if (ammoDef) total += ammoDef.weightG * (item.loadedCount ?? 0);
+  }
+  return total;
+}
+
+function computeOperatorWeightG(op: OperatorState, squadLoot: ItemInstance[]): number {
+  let total = 0;
+  if (op.loadout.weapon) total += computeItemWeightG(op.loadout.weapon);
+  if (op.loadout.helmet) total += computeItemWeightG(op.loadout.helmet);
+  if (op.loadout.vest) total += computeItemWeightG(op.loadout.vest);
+  for (const item of op.loadout.meds) total += computeItemWeightG(item);
+  for (const item of op.loadout.ammoPool) total += computeItemWeightG(item);
+  for (const item of op.loadout.rigMags) total += computeItemWeightG(item);
+  for (const loot of squadLoot) {
+    if (loot.carrierOperatorId === op.id) total += computeItemWeightG(loot);
+  }
+  return total;
+}
+
+function getAdjacentDoors(raidState: RaidState, op: OperatorState): AdjacentDoorOption[] {
+  const floor = raidState.map.tiles[op.pos.z];
+  const tile = floor?.[op.pos.y]?.[op.pos.x];
+  if (!tile) return [];
+  const results: AdjacentDoorOption[] = [];
+  for (const dir of EDGE_DIRS) {
+    const feature = tile.edges[dir];
+    if (feature === 'door_closed' || feature === 'door_open') {
+      results.push({ pos: op.pos, dir, state: feature });
+    }
+  }
+  return results;
+}
+
+function getAdjacentContainers(raidState: RaidState, op: OperatorState): LootContainer[] {
+  return raidState.containers.filter(
+    (c) =>
+      c.pos.z === op.pos.z &&
+      Math.abs(c.pos.x - op.pos.x) <= 1 &&
+      Math.abs(c.pos.y - op.pos.y) <= 1
+  );
+}
+
+function isPowerSwitchAdjacent(raidState: RaidState, op: OperatorState): boolean {
+  const sw = raidState.powerSwitch;
+  return (
+    !sw.activated &&
+    sw.pos.z === op.pos.z &&
+    Math.abs(sw.pos.x - op.pos.x) <= 1 &&
+    Math.abs(sw.pos.y - op.pos.y) <= 1
+  );
+}
+
+function getLoadedCount(raidState: RaidState, op: OperatorState): number {
+  if (raidState.rulesConfig.reloadMode === 'pool') {
+    return Math.max(0, op.poolLoadedCount ?? 0);
+  }
+  if (!op.activeMagItemId) return 0;
+  const mag = op.loadout.rigMags.find((m) => m.id === op.activeMagItemId);
+  return Math.max(0, mag?.loadedCount ?? 0);
+}
+
+function getReloadAp(baseAp: number, op: OperatorState): number {
+  const discount = getRoleDef(op.role).reloadApDiscount;
+  const armPenalty = op.analgesiaTurns <= 0 && op.limbs.ARMS.blacked ? 1 : 0;
+  return Math.max(1, baseAp - discount + armPenalty);
+}
+
+export const ActionDock: React.FC<ActionDockProps> = ({
+  raidState,
+  operator,
+  sprintMode,
+  selectedFireMode,
+  overwatchArmed,
+  selectedMedLimb = null,
+  lootDrawerOpen,
+  disabled = false,
+  onToggleSprint,
+  onSelectFireMode,
+  onToggleOverwatchArmed,
+  onSetOverwatch,
+  onReloadPool,
+  onReloadTactical,
+  onReloadFastDrop,
+  onPackMag,
+  onToggleDoor,
+  onBreachDoor,
+  onSearchContainer,
+  onActivatePowerSwitch,
+  onUseMed,
+  onToggleLootDrawer,
+  onEndTurn,
+}) => {
+  const [confirmEndTurn, setConfirmEndTurn] = useState(false);
+  const [showReloadPicker, setShowReloadPicker] = useState<'tac' | 'drop' | 'pack' | null>(null);
+  const [showMedPicker, setShowMedPicker] = useState(false);
+  const [selectedPoolAmmoId, setSelectedPoolAmmoId] = useState<ItemDefId>('');
+  const [selectedPackAmmoId, setSelectedPackAmmoId] = useState<ItemDefId>('');
+
+  const remainingSquadAp = raidState.operators
+    .filter((op) => op.status === 'ACTIVE')
+    .reduce((sum, op) => sum + Math.max(0, op.ap), 0);
+
+  useEffect(() => {
+    setConfirmEndTurn(false);
+  }, [raidState.turn, raidState.phase]);
+
+  useEffect(() => {
+    setShowReloadPicker(null);
+    setShowMedPicker(false);
+  }, [operator?.id]);
+
+  const reloadMode = raidState.rulesConfig.reloadMode;
+  const weapon = operator?.loadout.weapon ?? null;
+  const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
+  const roleDef = operator ? getRoleDef(operator.role) : undefined;
+
+  const compatAmmoStacks =
+    operator && weaponDef
+      ? operator.loadout.ammoPool.filter(
+          (a) => (a.quantity ?? 0) > 0 && isAmmoCompatibleWithWeapon(a.defId, weaponDef.id)
+        )
+      : [];
+
+  const uniquePoolAmmoDefIds = Array.from(new Set(compatAmmoStacks.map((a) => a.defId)));
+
+  useEffect(() => {
+    if (uniquePoolAmmoDefIds.length === 0) {
+      if (selectedPoolAmmoId !== '') setSelectedPoolAmmoId('');
+      if (selectedPackAmmoId !== '') setSelectedPackAmmoId('');
+      return;
+    }
+    if (!uniquePoolAmmoDefIds.includes(selectedPoolAmmoId)) {
+      const preferred =
+        operator?.activeAmmoDefId && uniquePoolAmmoDefIds.includes(operator.activeAmmoDefId)
+          ? operator.activeAmmoDefId
+          : uniquePoolAmmoDefIds[0] ?? '';
+      setSelectedPoolAmmoId(preferred);
+    }
+    if (!uniquePoolAmmoDefIds.includes(selectedPackAmmoId)) {
+      setSelectedPackAmmoId(uniquePoolAmmoDefIds[0] ?? '');
+    }
+  }, [operator?.activeAmmoDefId, selectedPackAmmoId, selectedPoolAmmoId, uniquePoolAmmoDefIds]);
+
+  const compatRigMags =
+    operator && weaponDef
+      ? operator.loadout.rigMags.filter((m) => isMagCompatibleWithWeapon(m.defId, weaponDef.id))
+      : [];
+
+  const reloadableMags = compatRigMags.filter(
+    (m) => m.id !== operator?.activeMagItemId && (m.loadedCount ?? 0) > 0
+  );
+
+  const packableMags = compatRigMags.filter((m) => {
+    const def = getMagDef(m.defId);
+    return def !== undefined && (m.loadedCount ?? 0) < def.capacity;
+  });
+
+  const carriedMeds = operator
+    ? [
+        ...operator.loadout.meds,
+        ...raidState.squadLoot.filter(
+          (item) => item.carrierOperatorId === operator.id && getMedDef(item.defId) !== undefined
+        ),
+      ].filter((m) => (m.charges ?? getMedDef(m.defId)?.charges ?? 0) > 0)
+    : [];
+
+  const opActive = operator !== null && operator.status === 'ACTIVE' && !disabled;
+  const carriedWeightG = operator ? computeOperatorWeightG(operator, raidState.squadLoot) : 0;
+  const isOverweight = operator !== null && carriedWeightG > operator.carryCapacityG;
+  const legImpaired =
+    operator !== null &&
+    operator.analgesiaTurns <= 0 &&
+    (operator.limbs.LEGS.fractured || operator.limbs.LEGS.blacked);
+  const canSprint = opActive && !isOverweight && !legImpaired;
+  const loadedRounds = operator ? getLoadedCount(raidState, operator) : 0;
+  const canOverwatch =
+    opActive && operator !== null && operator.ap >= 4 && weaponDef !== undefined && loadedRounds > 0;
+
+  const totalLootG = raidState.operators
+    .filter((op) => op.status === 'ACTIVE')
+    .reduce((sum, op) => sum + computeOperatorWeightG(op, raidState.squadLoot), 0);
+  const totalCapG = raidState.operators
+    .filter((op) => op.status === 'ACTIVE')
+    .reduce((sum, op) => sum + op.carryCapacityG, 0);
+  const squadWeightRawPct = totalCapG > 0 ? (totalLootG / totalCapG) * 100 : 0;
+
+  const adjacentDoors = operator ? getAdjacentDoors(raidState, operator) : [];
+  const adjacentContainers = operator ? getAdjacentContainers(raidState, operator) : [];
+  const unsearchedContainers = adjacentContainers.filter((c) => !c.searched);
+  const canSwitch = operator ? isPowerSwitchAdjacent(raidState, operator) : false;
+
+  const poolReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadPoolAp, operator) : 3;
+  const tacReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadTacticalAp, operator) : 3;
+  const dropReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadFastDropAp, operator) : 2;
+  const packMagAp = operator && weaponDef ? getReloadAp(4, operator) : 4;
+  const breachAp = roleDef ? Math.max(1, 2 - roleDef.breachApDiscount) : 2;
+
+  const handleEndTurnClick = () => {
+    if (remainingSquadAp > 0 && !confirmEndTurn) {
+      setConfirmEndTurn(true);
+      return;
+    }
+    setConfirmEndTurn(false);
+    onEndTurn();
+  };
+
+  return (
+    <aside className="action-dock" aria-label="Tactical actions">
+      {/* Header summary */}
+      <div className="slot-header">
+        <div>
+          <span className="tac-section-title">
+            {operator ? `${operator.name} · ${roleDef?.shortName ?? ''}` : 'No Operator'}
+          </span>
+          {weaponDef && (
+            <div className="slot-item-sub mono">
+              {weaponDef.shortName} · {loadedRounds}/{weaponDef.magCapacity} rd
+            </div>
+          )}
+        </div>
+        {operator && (
+          <span className="tac-pill tac-pill-cyan mono">{operator.ap}/{operator.maxAp} AP</span>
+        )}
+      </div>
+
+      {/* Movement */}
+      <div className="dock-section">
+        <span className="tac-section-title">Movement</span>
+        <div className="dock-grid-2">
+          <button
+            type="button"
+            className={`dock-btn${!sprintMode ? ' active' : ''}`}
+            disabled={!opActive}
+            aria-pressed={!sprintMode}
+            onClick={() => onToggleSprint(false)}
+          >
+            <span>Walk</span>
+            <span className="dock-btn-sub">2/3 AP</span>
+          </button>
+          <button
+            type="button"
+            className={`dock-btn${sprintMode ? ' active' : ''}`}
+            disabled={!canSprint}
+            aria-pressed={sprintMode}
+            title={
+              isOverweight
+                ? 'Cannot sprint while overweight (>100%)'
+                : legImpaired
+                  ? 'Legs fractured/blacked — use Splint or Painkiller'
+                  : 'Sprint (1/2 AP, louder noise)'
+            }
+            onClick={() => onToggleSprint(true)}
+          >
+            <span>Sprint</span>
+            <span className="dock-btn-sub">1/2 AP</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Combat */}
+      <div className="dock-section">
+        <span className="tac-section-title">Combat</span>
+        <div className="dock-grid-3">
+          {(['SNAP', 'AIMED', 'BURST'] as const).map((mode) => {
+            const apCost =
+              mode === 'SNAP'
+                ? weaponDef?.snapAp ?? 3
+                : mode === 'AIMED'
+                  ? weaponDef?.aimedAp ?? 5
+                  : weaponDef?.burstAp ?? 6;
+            const isSemiOnly = mode === 'BURST' && (weaponDef?.burstCount ?? 0) === 0;
+            const noAmmo = loadedRounds === 0;
+            const lowAp = (operator?.ap ?? 0) < apCost;
+            return (
+              <button
+                key={mode}
+                type="button"
+                className={`dock-btn${selectedFireMode === mode ? ' active' : ''}`}
+                disabled={!opActive || !weaponDef || isSemiOnly || noAmmo || lowAp}
+                aria-pressed={selectedFireMode === mode}
+                title={
+                  isSemiOnly
+                    ? 'SR-25 is semi-auto only'
+                    : noAmmo
+                      ? 'Weapon empty — reload first'
+                      : lowAp
+                        ? `Requires ${apCost} AP`
+                        : `${mode} fire (${apCost} AP)`
+                }
+                onClick={() => onSelectFireMode(mode)}
+              >
+                <span>{mode === 'SNAP' ? 'Snap' : mode === 'AIMED' ? 'Aimed' : 'Burst'}</span>
+                <span className="dock-btn-sub">{isSemiOnly ? 'N/A' : `${apCost} AP`}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          className={`dock-btn${overwatchArmed ? ' active' : ''}`}
+          disabled={!canOverwatch}
+          aria-pressed={overwatchArmed}
+          title={
+            !canOverwatch
+              ? 'Requires >= 4 AP and loaded round'
+              : 'Set 90° Overwatch reaction cone'
+          }
+          onClick={onToggleOverwatchArmed}
+        >
+          <span>{operator?.overwatch.active ? 'Overwatch Active' : 'Overwatch'}</span>
+          <span className="dock-btn-sub">MIN 4 AP · 90° CONE</span>
+        </button>
+
+        {overwatchArmed && canOverwatch && (
+          <div className="overwatch-compass" role="group" aria-label="Overwatch facing direction">
+            {COMPASS_CELLS.map((cell, idx) =>
+              cell === null ? (
+                <div key={`center-${idx}`} className="compass-center">
+                  OW
+                </div>
+              ) : (
+                <button
+                  key={cell.label}
+                  type="button"
+                  className="tac-btn tac-btn-sm"
+                  style={{ minHeight: 32, padding: 0, fontSize: 10 }}
+                  onClick={() => onSetOverwatch(cell.vec)}
+                >
+                  {cell.label}
+                </button>
+              )
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Reload (mode-aware) */}
+      <div className="dock-section">
+        <div className="slot-header">
+          <span className="tac-section-title">
+            Reload ({reloadMode === 'magazines' ? 'Magazines' : 'Pool'})
+          </span>
+        </div>
+
+        {reloadMode === 'pool' ? (
+          <>
+            {uniquePoolAmmoDefIds.length > 0 && (
+              <select
+                className="tac-select"
+                aria-label="Ammo grade for pool reload"
+                value={selectedPoolAmmoId}
+                onChange={(e) => setSelectedPoolAmmoId(e.target.value)}
+                disabled={!opActive}
+              >
+                {uniquePoolAmmoDefIds.map((defId) => {
+                  const ammoDef = getAmmoDef(defId);
+                  const totalCount = compatAmmoStacks
+                    .filter((s) => s.defId === defId)
+                    .reduce((sum, s) => sum + (s.quantity ?? 0), 0);
+                  return (
+                    <option key={defId} value={defId}>
+                      {ammoDef?.shortName ?? defId} ({totalCount} rd)
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+            <button
+              type="button"
+              className="dock-btn"
+              disabled={
+                !opActive ||
+                !weaponDef ||
+                !selectedPoolAmmoId ||
+                (operator?.ap ?? 0) < poolReloadAp
+              }
+              onClick={() => onReloadPool(selectedPoolAmmoId)}
+            >
+              <span>Reload</span>
+              <span className="dock-btn-sub">{poolReloadAp} AP</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="dock-grid-2">
+              <button
+                type="button"
+                className={`dock-btn${showReloadPicker === 'tac' ? ' active' : ''}`}
+                disabled={
+                  !opActive ||
+                  !weaponDef ||
+                  reloadableMags.length === 0 ||
+                  (operator?.ap ?? 0) < tacReloadAp
+                }
+                onClick={() => setShowReloadPicker((p) => (p === 'tac' ? null : 'tac'))}
+              >
+                <span>Tac Reload</span>
+                <span className="dock-btn-sub">{tacReloadAp} AP</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${showReloadPicker === 'drop' ? ' active' : ''}`}
+                disabled={
+                  !opActive ||
+                  !weaponDef ||
+                  reloadableMags.length === 0 ||
+                  (operator?.ap ?? 0) < dropReloadAp
+                }
+                onClick={() => setShowReloadPicker((p) => (p === 'drop' ? null : 'drop'))}
+              >
+                <span>Drop Reload</span>
+                <span className="dock-btn-sub">{dropReloadAp} AP</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className={`dock-btn${showReloadPicker === 'pack' ? ' active' : ''}`}
+              disabled={
+                !opActive ||
+                !weaponDef ||
+                packableMags.length === 0 ||
+                uniquePoolAmmoDefIds.length === 0 ||
+                (operator?.ap ?? 0) < packMagAp
+              }
+              onClick={() => setShowReloadPicker((p) => (p === 'pack' ? null : 'pack'))}
+            >
+              <span>Pack Mag</span>
+              <span className="dock-btn-sub">{packMagAp} AP · +10 RD MAX</span>
+            </button>
+
+            {showReloadPicker === 'tac' && (
+              <div className="dock-popover" aria-label="Select magazine for tactical reload">
+                <span className="slot-item-sub">Pick rig mag (keeps old mag):</span>
+                {reloadableMags.map((mag) => {
+                  const magDef = getMagDef(mag.defId);
+                  const ammoDef = mag.loadedAmmoDefId ? getAmmoDef(mag.loadedAmmoDefId) : undefined;
+                  return (
+                    <button
+                      key={mag.id}
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      onClick={() => {
+                        onReloadTactical(mag.id);
+                        setShowReloadPicker(null);
+                      }}
+                    >
+                      {magDef?.shortName ?? 'Mag'} {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'}
+                      {ammoDef ? ` ${ammoDef.grade.toUpperCase()}` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showReloadPicker === 'drop' && (
+              <div className="dock-popover" aria-label="Select magazine for fast drop reload">
+                <span className="slot-item-sub">Drops current mag to ground:</span>
+                {reloadableMags.map((mag) => {
+                  const magDef = getMagDef(mag.defId);
+                  const ammoDef = mag.loadedAmmoDefId ? getAmmoDef(mag.loadedAmmoDefId) : undefined;
+                  return (
+                    <button
+                      key={mag.id}
+                      type="button"
+                      className="tac-btn tac-btn-sm tac-btn-danger"
+                      onClick={() => {
+                        onReloadFastDrop(mag.id);
+                        setShowReloadPicker(null);
+                      }}
+                    >
+                      Drop → {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'}
+                      {ammoDef ? ` ${ammoDef.grade.toUpperCase()}` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showReloadPicker === 'pack' && (
+              <div className="dock-popover" aria-label="Pack loose ammo into magazine">
+                <select
+                  className="tac-select"
+                  aria-label="Ammo grade to pack"
+                  value={selectedPackAmmoId}
+                  onChange={(e) => setSelectedPackAmmoId(e.target.value)}
+                >
+                  {uniquePoolAmmoDefIds.map((defId) => {
+                    const ammoDef = getAmmoDef(defId);
+                    const totalCount = compatAmmoStacks
+                      .filter((s) => s.defId === defId)
+                      .reduce((sum, s) => sum + (s.quantity ?? 0), 0);
+                    return (
+                      <option key={defId} value={defId}>
+                        {ammoDef?.shortName ?? defId} ({totalCount})
+                      </option>
+                    );
+                  })}
+                </select>
+                {packableMags.map((mag) => {
+                  const magDef = getMagDef(mag.defId);
+                  const existingGrade = mag.loadedAmmoDefId
+                    ? getAmmoDef(mag.loadedAmmoDefId)?.grade.toUpperCase()
+                    : 'EMPTY';
+                  const mismatch =
+                    (mag.loadedCount ?? 0) > 0 &&
+                    mag.loadedAmmoDefId !== undefined &&
+                    mag.loadedAmmoDefId !== selectedPackAmmoId;
+                  return (
+                    <button
+                      key={mag.id}
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      disabled={mismatch}
+                      title={mismatch ? 'Cannot mix ammo grades inside a magazine' : 'Pack up to 10 rounds'}
+                      onClick={() => {
+                        onPackMag(mag.id, selectedPackAmmoId || undefined);
+                        setShowReloadPicker(null);
+                      }}
+                    >
+                      {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'} ({existingGrade})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Context Interactions */}
+      <div className="dock-section">
+        <span className="tac-section-title">Context</span>
+
+        {adjacentDoors.map((door) => (
+          <div key={`${door.pos.x},${door.pos.y},${door.dir}`} className="dock-grid-2">
+            <button
+              type="button"
+              className="dock-btn"
+              disabled={!opActive || (operator?.ap ?? 0) < 1}
+              onClick={() => onToggleDoor(door.pos, door.dir)}
+            >
+              <span>{door.state === 'door_closed' ? `Open ${door.dir}` : `Close ${door.dir}`}</span>
+              <span className="dock-btn-sub">1 AP</span>
+            </button>
+            {door.state === 'door_closed' && (
+              <button
+                type="button"
+                className="dock-btn breach"
+                disabled={!opActive || (operator?.ap ?? 0) < breachAp}
+                title={`Breach door ${door.dir} (noise 9, staggers enemies behind)`}
+                onClick={() => onBreachDoor(door.pos, door.dir)}
+              >
+                <span>Breach {door.dir}</span>
+                <span className="dock-btn-sub">
+                  {breachAp} AP{roleDef?.breachApDiscount ? ' PTM' : ''}
+                </span>
+              </button>
+            )}
+          </div>
+        ))}
+
+        {unsearchedContainers.map((container) => (
+          <button
+            key={container.id}
+            type="button"
+            className="dock-btn"
+            disabled={!opActive || (operator?.ap ?? 0) < 3}
+            onClick={() => onSearchContainer(container.id)}
+          >
+            <span>Search {container.label}</span>
+            <span className="dock-btn-sub">3 AP</span>
+          </button>
+        ))}
+
+        {canSwitch && (
+          <button
+            type="button"
+            className="dock-btn active"
+            disabled={!opActive || (operator?.ap ?? 0) < 2}
+            onClick={onActivatePowerSwitch}
+          >
+            <span>Power Switch</span>
+            <span className="dock-btn-sub">2 AP · UNLOCK EXTRACT</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`dock-btn${showMedPicker ? ' active' : ''}`}
+          disabled={!opActive || carriedMeds.length === 0}
+          onClick={() => setShowMedPicker((open) => !open)}
+        >
+          <span>Use Med ({carriedMeds.length})</span>
+          <span className="dock-btn-sub">
+            {selectedMedLimb ? `TARGET: ${selectedMedLimb}` : 'AUTO LIMB'}
+          </span>
+        </button>
+
+        {showMedPicker && carriedMeds.length > 0 && (
+          <div className="dock-popover" aria-label="Quick med picker">
+            {carriedMeds.map((med) => {
+              const medDef = getMedDef(med.defId);
+              if (!medDef) return null;
+              const apCost = operator
+                ? Math.max(1, medDef.apCost - getRoleDef(operator.role).medApDiscount)
+                : medDef.apCost;
+              const chargesLeft = med.charges ?? medDef.charges;
+              return (
+                <button
+                  key={med.id}
+                  type="button"
+                  className="tac-btn tac-btn-sm tac-btn-emerald"
+                  disabled={!opActive || (operator?.ap ?? 0) < apCost}
+                  onClick={() => {
+                    onUseMed(med.id, selectedMedLimb ?? undefined);
+                    setShowMedPicker(false);
+                  }}
+                >
+                  {medDef.shortName} ({chargesLeft}) · {apCost} AP
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Loot & End Turn */}
+      <div className="dock-section">
+        <button
+          type="button"
+          className={`dock-btn${lootDrawerOpen ? ' active' : ''}`}
+          onClick={onToggleLootDrawer}
+        >
+          <span>Loot ({raidState.squadLoot.length})</span>
+          <span className="dock-btn-sub">
+            {(totalLootG / 1000).toFixed(1)} / {(totalCapG / 1000).toFixed(1)} kg
+          </span>
+        </button>
+        <div className="tac-bar">
+          <div
+            className={`tac-bar-fill ${
+              squadWeightRawPct > 100 ? 'crimson' : squadWeightRawPct > 70 ? 'amber' : 'cyan'
+            }`}
+            style={{ width: `${Math.min(100, squadWeightRawPct)}%` }}
+          />
+        </div>
+
+        <button
+          type="button"
+          className={`tac-btn tac-btn-lg ${
+            confirmEndTurn ? 'tac-btn-danger' : 'tac-btn-primary'
+          }`}
+          style={{ width: '100%', marginTop: 4 }}
+          disabled={disabled || raidState.raidOver}
+          onClick={handleEndTurnClick}
+        >
+          {confirmEndTurn
+            ? `Confirm End? (${remainingSquadAp} AP)`
+            : 'End Turn'}
+        </button>
+        {confirmEndTurn && (
+          <button
+            type="button"
+            className="tac-btn tac-btn-sm tac-btn-ghost"
+            onClick={() => setConfirmEndTurn(false)}
+          >
+            Cancel
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+};

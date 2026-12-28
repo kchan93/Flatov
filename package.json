@@ -1,0 +1,14 @@
+{
+  "name": "flatov",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @flatov/web dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r --if-present test",
+    "test:node": "pnpm --filter @flatov/sim test:node",
+    "check:boundaries": "pnpm --filter @flatov/sim check:boundaries",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

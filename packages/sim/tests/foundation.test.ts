@@ -1,0 +1,363 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ALL_ITEM_DEFS,
+  AMMO_DEFS,
+  ARMOR_DEFS,
+  BASE_CARRY_CAPACITY_G,
+  BASE_MAX_AP,
+  BASE_OPERATOR_LIMBS,
+  BASE_VISION_RANGE,
+  CATALOG,
+  ENEMY_TEMPLATE_LIST,
+  MAGAZINE_DEFS,
+  MED_DEFS,
+  MOD_DEFS,
+  OPERATOR_ROLE_LIST,
+  VALUABLE_DEFS,
+  WEAPON_DEFS,
+  XP_LEVEL_THRESHOLDS,
+  canonicalStringify,
+  createBaseLimbs,
+  createRng,
+  fnv1a32,
+  getAmmoDef,
+  getArmorDef,
+  getItemDef,
+  getLevelBonuses,
+  getLevelFromXp,
+  getMagDef,
+  getMedDef,
+  getModDef,
+  getOperatorMaxAp,
+  getOperatorMaxCarryCapacityG,
+  getRoleDef,
+  getValuableDef,
+  getWeaponDef,
+  hashRaidState,
+  hashState,
+  isAmmoCompatibleWithWeapon,
+  isMagCompatibleWithWeapon,
+  isModCompatibleWithWeapon,
+  listCatalogByCategory,
+  nextRange,
+  nextUint32,
+  rollBp,
+  splitmix32,
+} from '../src/index';
+import type { RaidState, Tile } from '../src/index';
+
+describe('deterministic PRNG', () => {
+  it('computes stable unsigned 32-bit FNV-1a hashes', () => {
+    expect(fnv1a32('')).toBe(0x811c9dc5);
+    expect(fnv1a32('foobar')).toBe(0xbf9cf968);
+    expect(fnv1a32('flatov-raid-01')).toBe(fnv1a32('flatov-raid-01'));
+    expect(fnv1a32('flatov-raid-01')).not.toBe(fnv1a32('flatov-raid-02'));
+    expect(Number.isInteger(fnv1a32('utf8-✓-test'))).toBe(true);
+    expect(fnv1a32('utf8-✓-test')).toBeGreaterThanOrEqual(0);
+    expect(fnv1a32('utf8-✓-test')).toBeLessThanOrEqual(0xffffffff);
+  });
+
+  it('produces deterministic uint32 streams from splitmix32', () => {
+    const a = splitmix32(123456);
+    const b = splitmix32(123456);
+    const c = splitmix32(123457);
+    const seqA = [a(), a(), a(), a()];
+    const seqB = [b(), b(), b(), b()];
+    const seqC = [c(), c(), c(), c()];
+    expect(seqA).toEqual(seqB);
+    expect(seqA).not.toEqual(seqC);
+    for (const v of seqA) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(0xffffffff);
+    }
+  });
+
+  it('guarantees non-all-zero xoshiro128** state and pure immutable transitions', () => {
+    const seeds = ['', '0', 'flatov', 'alpha-1', 'omega-999'];
+    for (const seed of seeds) {
+      const state = createRng(seed);
+      expect(state).toHaveLength(4);
+      expect(state[0] | state[1] | state[2] | state[3]).not.toBe(0);
+    }
+
+    const initial = createRng('determinism-seed');
+    const snapshot = [...initial];
+    const r1 = nextUint32(initial);
+    const r2 = nextUint32(r1.next);
+    const replay1 = nextUint32(initial);
+    const replay2 = nextUint32(replay1.next);
+
+    expect([...initial]).toEqual(snapshot);
+    expect(r1).toEqual(replay1);
+    expect(r2).toEqual(replay2);
+
+    // Even if passed an invalid zero state directly, nextUint32 recovers cleanly.
+    const zeroRecovered = nextUint32([0, 0, 0, 0]);
+    expect(zeroRecovered.next[0] | zeroRecovered.next[1] | zeroRecovered.next[2] | zeroRecovered.next[3]).not.toBe(0);
+  });
+
+  it('keeps nextRange strictly within inclusive bounds', () => {
+    let rng = createRng('range-bounds');
+    for (let i = 0; i < 500; i++) {
+      const res = nextRange(rng, 3, 9);
+      expect(res.value).toBeGreaterThanOrEqual(3);
+      expect(res.value).toBeLessThanOrEqual(9);
+      expect(Number.isInteger(res.value)).toBe(true);
+      rng = res.next;
+    }
+
+    const single = nextRange(rng, 7, 7);
+    expect(single.value).toBe(7);
+    expect(() => nextRange(rng, 10, 5)).toThrow(RangeError);
+  });
+
+  it('handles rollBp exact extremes and range invariants', () => {
+    let rng = createRng('bp-extremes');
+    for (let i = 0; i < 250; i++) {
+      const zero = rollBp(rng, 0);
+      expect(zero.hit).toBe(false);
+      expect(zero.roll).toBeGreaterThanOrEqual(0);
+      expect(zero.roll).toBeLessThanOrEqual(9999);
+      rng = zero.next;
+
+      const full = rollBp(rng, 10000);
+      expect(full.hit).toBe(true);
+      expect(full.roll).toBeGreaterThanOrEqual(0);
+      expect(full.roll).toBeLessThanOrEqual(9999);
+      rng = full.next;
+    }
+  });
+});
+
+describe('catalog integrity', () => {
+  it('contains exact locked counts and unique IDs', () => {
+    expect(WEAPON_DEFS).toHaveLength(4);
+    expect(AMMO_DEFS).toHaveLength(8);
+    expect(MAGAZINE_DEFS).toHaveLength(4);
+    expect(MOD_DEFS).toHaveLength(4);
+    expect(ARMOR_DEFS).toHaveLength(6); // 3 vests + 3 helmets
+    expect(MED_DEFS).toHaveLength(4);
+    expect(VALUABLE_DEFS).toHaveLength(10);
+
+    const ids = ALL_ITEM_DEFS.map((d) => d.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(Object.keys(CATALOG)).toHaveLength(ALL_ITEM_DEFS.length);
+    expect(listCatalogByCategory('weapon')).toHaveLength(4);
+    expect(listCatalogByCategory('armor')).toHaveLength(3);
+    expect(listCatalogByCategory('helmet')).toHaveLength(3);
+    expect(listCatalogByCategory('valuable')).toHaveLength(10);
+  });
+
+  it('validates positive weights and integer prices across all items', () => {
+    for (const def of ALL_ITEM_DEFS) {
+      expect(getItemDef(def.id)).toBe(def);
+      expect(def.weightG).toBeGreaterThan(0);
+      expect(Number.isInteger(def.weightG)).toBe(true);
+      expect(def.valueCredits).toBeGreaterThan(0);
+      expect(Number.isInteger(def.valueCredits)).toBe(true);
+    }
+  });
+
+  it('ensures every weapon has compatible FMJ/AP ammo, compatible mags, and valid mods', () => {
+    for (const weapon of WEAPON_DEFS) {
+      expect(getWeaponDef(weapon.id)).toBe(weapon);
+      const compatibleAmmo = AMMO_DEFS.filter((a) => isAmmoCompatibleWithWeapon(a.id, weapon.id));
+      expect(compatibleAmmo.some((a) => a.grade === 'fmj')).toBe(true);
+      expect(compatibleAmmo.some((a) => a.grade === 'ap')).toBe(true);
+      for (const fmj of compatibleAmmo.filter((a) => a.grade === 'fmj')) {
+        expect(fmj.penPower).toBeGreaterThanOrEqual(15);
+        expect(fmj.penPower).toBeLessThanOrEqual(20);
+      }
+      for (const ap of compatibleAmmo.filter((a) => a.grade === 'ap')) {
+        expect(ap.penPower).toBeGreaterThanOrEqual(32);
+        expect(ap.penPower).toBeLessThanOrEqual(42);
+      }
+
+      expect(weapon.compatibleMagDefIds.length).toBeGreaterThanOrEqual(1);
+      for (const magId of weapon.compatibleMagDefIds) {
+        const mag = getMagDef(magId);
+        expect(mag).toBeDefined();
+        expect(mag?.capacity).toBe(weapon.magCapacity);
+        expect(isMagCompatibleWithWeapon(magId, weapon.id)).toBe(true);
+      }
+
+      for (const modId of weapon.compatibleMods) {
+        expect(getModDef(modId)).toBeDefined();
+        expect(isModCompatibleWithWeapon(modId, weapon.id)).toBe(true);
+      }
+    }
+
+    // SR-25 is semi-auto only; Saiga-12 has 2-shell burst; 12-AP weapon economy.
+    for (const weapon of WEAPON_DEFS) {
+      expect(weapon.snapAp).toBe(3);
+      expect(weapon.aimedAp).toBe(5);
+      expect(weapon.reloadPoolAp).toBe(3);
+      expect(weapon.reloadTacticalAp).toBe(3);
+      expect(weapon.reloadFastDropAp).toBe(2);
+      if (weapon.id === 'wpn_sr25') {
+        expect(weapon.burstCount).toBe(0);
+        expect(weapon.burstAp).toBe(0);
+      } else {
+        expect(weapon.burstAp).toBe(6);
+      }
+    }
+    expect(getWeaponDef('wpn_mp5k')?.noiseRadius).toBe(12);
+    expect(getWeaponDef('wpn_ak74m')?.noiseRadius).toBe(14);
+    expect(getWeaponDef('wpn_sr25')?.noiseRadius).toBe(15);
+    expect(getWeaponDef('wpn_saiga12')?.noiseRadius).toBe(15);
+    expect(getWeaponDef('wpn_saiga12')?.burstCount).toBe(2);
+    expect(getAmmoDef('ammo_762_ap')?.penPower).toBe(42);
+    expect(getModDef('mod_suppressor')?.noiseOverride).toBe(5);
+    expect(getModDef('mod_compensator')?.burstRecoilMultBp).toBe(5000);
+    expect(getModDef('mod_red_dot')?.snapAccBonusBp).toBe(600);
+    expect(getModDef('mod_red_dot')?.aimedAccBonusBp).toBe(600);
+    expect(getModDef('mod_acog_4x')?.aimedAccBonusBp).toBe(1200);
+    expect(getModDef('mod_acog_4x')?.visionBonus).toBe(2);
+    expect(getModDef('mod_acog_4x')?.cqbPenaltyBp).toBe(500);
+    expect(getArmorDef('arm_c4_heavy')?.protectedZones).toEqual(['THORAX', 'ARMS']);
+    expect(getArmorDef('hlm_c4_altyn')?.protectedZones).toEqual(['HEAD']);
+    expect(getMedDef('med_bandage')?.apCost).toBe(2);
+    expect(getMedDef('med_splint')?.apCost).toBe(3);
+    expect(getMedDef('med_ifak')?.apCost).toBe(3);
+    expect(getMedDef('med_ifak')?.charges).toBe(2);
+    expect(getMedDef('med_ifak')?.healAmount).toBe(45);
+    expect(getMedDef('med_painkiller')?.apCost).toBe(2);
+    expect(getMedDef('med_painkiller')?.analgesiaTurns).toBe(3);
+    expect(getValuableDef('val_intel_folder')?.isContractItem).toBe(true);
+  });
+
+  it('validates role progression and enemy template references', () => {
+    expect(OPERATOR_ROLE_LIST).toHaveLength(4);
+    expect(BASE_MAX_AP).toBe(12);
+    expect(BASE_VISION_RANGE).toBe(10);
+    expect(XP_LEVEL_THRESHOLDS).toEqual([0, 150, 350, 650, 1000]);
+    expect(getLevelFromXp(0)).toBe(1);
+    expect(getLevelFromXp(150)).toBe(2);
+    expect(getLevelFromXp(350)).toBe(3);
+    expect(getLevelFromXp(650)).toBe(4);
+    expect(getLevelFromXp(1000)).toBe(5);
+    expect(getLevelFromXp(5000)).toBe(5);
+
+    expect(getLevelBonuses(5)).toEqual({
+      level: 5,
+      accuracyBonusBp: 800,
+      carryCapacityBonusG: 2000,
+      thoraxHpBonus: 12,
+      maxApBonus: 1,
+    });
+    expect(getOperatorMaxAp(4)).toBe(12);
+    expect(getOperatorMaxAp(5)).toBe(13);
+    expect(getOperatorMaxCarryCapacityG('medic', 1)).toBe(BASE_CARRY_CAPACITY_G + 4000);
+    expect(getRoleDef('pointman').breachApDiscount).toBe(1);
+    expect(getRoleDef('pointman').cqbAccBonusBp).toBe(1000);
+    expect(getRoleDef('rifleman').reloadApDiscount).toBe(1);
+    expect(getRoleDef('rifleman').burstRecoilMultBp).toBe(5000);
+    expect(getRoleDef('marksman').visionBonus).toBe(2);
+    expect(getRoleDef('marksman').aimedAccBonusBp).toBe(1000);
+    expect(getRoleDef('marksman').highGroundAccBonusBp).toBe(1000);
+    expect(getRoleDef('medic').medApDiscount).toBe(1);
+    expect(getRoleDef('medic').ifakHealMultBp).toBe(12500);
+    expect(getRoleDef('medic').carryCapacityBonusG).toBe(4000);
+    expect(createBaseLimbs(12).THORAX.maxHp).toBe(BASE_OPERATOR_LIMBS.THORAX + 12);
+
+    for (const tpl of ENEMY_TEMPLATE_LIST) {
+      const weapon = getWeaponDef(tpl.weaponDefId);
+      expect(weapon).toBeDefined();
+      if (weapon) {
+        expect(tpl.maxAp).toBeGreaterThanOrEqual(weapon.snapAp);
+        expect(tpl.maxAp).toBeGreaterThanOrEqual(weapon.aimedAp);
+        if (weapon.burstCount > 0) {
+          expect(tpl.maxAp).toBeGreaterThanOrEqual(weapon.burstAp);
+        }
+      }
+      expect(isAmmoCompatibleWithWeapon(tpl.ammoDefId, tpl.weaponDefId)).toBe(true);
+      expect(isMagCompatibleWithWeapon(tpl.magDefId, tpl.weaponDefId)).toBe(true);
+      for (const modId of tpl.modDefIds) {
+        expect(isModCompatibleWithWeapon(modId, tpl.weaponDefId)).toBe(true);
+      }
+      if (tpl.vestDefId) {
+        expect(getArmorDef(tpl.vestDefId)?.category).toBe('armor');
+      }
+      if (tpl.helmetDefId) {
+        expect(getArmorDef(tpl.helmetDefId)?.category).toBe('helmet');
+      }
+      for (const medId of tpl.medDefIds) {
+        expect(getMedDef(medId)).toBeDefined();
+      }
+      for (const lootId of tpl.guaranteedLootDefIds) {
+        expect(getItemDef(lootId)).toBeDefined();
+      }
+    }
+  });
+});
+
+describe('canonical hashing', () => {
+  it('produces identical strings and hashes regardless of object key insertion order', () => {
+    const a = { z: 1, a: { d: undefined, c: [true, false, null, -0], b: 'x' } };
+    const b = { a: { b: 'x', c: [true, false, null, 0] }, z: 1 };
+    expect(canonicalStringify(a)).toBe(canonicalStringify(b));
+    expect(hashState(a)).toBe(hashState(b));
+    expect(hashState(a)).toMatch(/^[0-9a-f]{8}$/);
+  });
+
+  it('produces stable hashRaidState across reordered RaidState keys', () => {
+    const tile: Tile = {
+      pos: { x: 0, y: 0, z: 0 },
+      walkable: true,
+      hasFloor: true,
+      surface: 'concrete',
+      edges: { N: 'open', E: 'open', S: 'open', W: 'open' },
+    };
+    const rng = createRng('hash-test');
+
+    const stateA: RaidState = {
+      raidId: 'raid-1',
+      seed: 'hash-test',
+      rulesConfig: { reloadMode: 'magazines', maxTurns: 24, holdExtractTurns: 2 },
+      turn: 1,
+      phase: 'PLAYER_TURN',
+      rng,
+      map: { width: 1, height: 1, floors: 1, tiles: [[[tile]]] },
+      operators: [],
+      enemies: [],
+      containers: [],
+      extracts: [],
+      powerSwitch: { id: 'sw-1', pos: { x: 0, y: 0, z: 0 }, activated: false },
+      fog: [[['VISIBLE']]],
+      squadLoot: [],
+      recentNoise: [],
+      activeOperatorId: null,
+      commandCount: 0,
+      nextItemSeq: 1,
+      contractItemRecovered: false,
+      raidOver: false,
+    };
+
+    const stateB: RaidState = {
+      raidOver: false,
+      contractItemRecovered: false,
+      nextItemSeq: 1,
+      commandCount: 0,
+      activeOperatorId: null,
+      recentNoise: [],
+      squadLoot: [],
+      fog: [[['VISIBLE']]],
+      powerSwitch: { activated: false, pos: { z: 0, y: 0, x: 0 }, id: 'sw-1' },
+      extracts: [],
+      containers: [],
+      enemies: [],
+      operators: [],
+      map: { tiles: [[[tile]]], floors: 1, height: 1, width: 1 },
+      rng,
+      phase: 'PLAYER_TURN',
+      turn: 1,
+      rulesConfig: { holdExtractTurns: 2, maxTurns: 24, reloadMode: 'magazines' },
+      seed: 'hash-test',
+      raidId: 'raid-1',
+      summary: undefined,
+    };
+
+    expect(hashRaidState(stateA)).toBe(hashRaidState(stateB));
+    expect(hashRaidState(stateA)).not.toBe(hashRaidState({ ...stateA, turn: 2 }));
+  });
+});

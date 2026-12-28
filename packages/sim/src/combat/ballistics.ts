@@ -1,0 +1,865 @@
+import { getArmorDef, getModDef } from '../data/catalog';
+import { ROLE_DEFS, getLevelBonuses } from '../data/roles';
+import { nextRange, rollBp } from '../rng';
+import type { RngState } from '../rng';
+import type { BasisPoints, Vec3 } from '../types/common';
+import type { AmmoDef, ArmorDef, ItemInstance, WeaponDef } from '../types/items';
+import type { CoverLevel } from '../types/map';
+import type { LimbOdds, ShotModifier } from '../types/raid';
+import { LIMB_ZONES } from '../types/unit';
+import type { FireMode, LimbState, LimbZone, UnitState } from '../types/unit';
+import { getGunshotNoiseRadius, isWeaponSuppressed } from './noise';
+
+export const MIN_HIT_CHANCE_BP: BasisPoints = 500;
+export const MAX_HIT_CHANCE_BP: BasisPoints = 9800;
+
+export const MIN_ARMOR_PEN_CHANCE_BP: BasisPoints = 500;
+export const MID_ARMOR_PEN_CHANCE_BP: BasisPoints = 5000;
+export const MAX_ARMOR_PEN_CHANCE_BP: BasisPoints = 9500;
+
+export const COVER_HIT_PENALTY_BP: Readonly<Record<CoverLevel, BasisPoints>> = Object.freeze({
+  NONE: 0,
+  HALF: -1200,
+  FULL: -2400,
+});
+
+export const COVER_LIMB_WEIGHTS: Readonly<
+  Record<CoverLevel, Readonly<Record<LimbZone, BasisPoints>>>
+> = Object.freeze({
+  NONE: Object.freeze({ HEAD: 1000, THORAX: 4500, ARMS: 2000, LEGS: 2500 }),
+  HALF: Object.freeze({ HEAD: 1800, THORAX: 5200, ARMS: 2500, LEGS: 500 }),
+  FULL: Object.freeze({ HEAD: 3500, THORAX: 2500, ARMS: 4000, LEGS: 0 }),
+});
+
+export const HIGH_GROUND_ACC_BONUS_BP: BasisPoints = 1000;
+export const ARMS_FRACTURED_ACC_PENALTY_BP: BasisPoints = -800;
+export const ARMS_BLACKED_ACC_PENALTY_BP: BasisPoints = -1500;
+export const RANGE_FALLOFF_PER_TILE_BP: BasisPoints = 400;
+export const OUT_OF_RANGE_BASE_PENALTY_BP: BasisPoints = 2000;
+export const OUT_OF_RANGE_PER_TILE_BP: BasisPoints = 1000;
+
+export const PEN_FLESH_MIN_BP: BasisPoints = 8500;
+export const PEN_FLESH_MAX_BP: BasisPoints = 10000;
+export const PEN_FLESH_AVG_BP: BasisPoints = 9250;
+export const PEN_ARMOR_WEAR_BP: BasisPoints = 6000;
+export const BLUNT_DAMAGE_BP: BasisPoints = 1500;
+export const MIN_BLUNT_DAMAGE = 2;
+
+export const BLACKED_ARMS_OVERFLOW_BP: BasisPoints = 7000;
+export const BLACKED_LEGS_OVERFLOW_BP: BasisPoints = 10000;
+
+const OVERFLOW_PRIORITY: readonly LimbZone[] = ['THORAX', 'HEAD', 'ARMS', 'LEGS'];
+
+export function isqrt(n: number): number {
+  const value = Math.max(0, Math.trunc(n));
+  if (value < 2) {
+    return value;
+  }
+  let x = value;
+  let y = Math.floor((x + 1) / 2);
+  while (y < x) {
+    x = y;
+    y = Math.floor((x + Math.floor(value / x)) / 2);
+  }
+  return x;
+}
+
+export function integerDistanceTiles(a: Vec3, b: Vec3): number {
+  const dx = Math.trunc(b.x) - Math.trunc(a.x);
+  const dy = Math.trunc(b.y) - Math.trunc(a.y);
+  const dz = Math.trunc(b.z) - Math.trunc(a.z);
+  return isqrt(dx * dx + dy * dy + dz * dz);
+}
+
+export function getCoverLimbWeights(
+  coverLevel: CoverLevel
+): Readonly<Record<LimbZone, BasisPoints>> {
+  return COVER_LIMB_WEIGHTS[coverLevel];
+}
+
+export function computeArmorPenChanceBp(
+  penPower: number,
+  armorClass: number,
+  durability: number,
+  maxDurability: number
+): BasisPoints {
+  if (armorClass <= 0) {
+    return 10000;
+  }
+  const safeDurability = Math.trunc(durability);
+  const safeMax = Math.trunc(maxDurability);
+  const effArmor =
+    safeDurability <= 0 || safeMax <= 0
+      ? 0
+      : Math.floor((Math.trunc(armorClass) * 10 * safeDurability) / safeMax);
+  const diff = Math.trunc(penPower) - effArmor;
+
+  if (diff <= -15) {
+    return MIN_ARMOR_PEN_CHANCE_BP;
+  }
+  if (diff < 0) {
+    return MIN_ARMOR_PEN_CHANCE_BP + Math.floor(((diff + 15) * 4500) / 15);
+  }
+  if (diff < 10) {
+    return MID_ARMOR_PEN_CHANCE_BP + Math.floor((diff * 4500) / 10);
+  }
+  return MAX_ARMOR_PEN_CHANCE_BP;
+}
+
+function clampHitChanceBp(bp: number): BasisPoints {
+  return Math.max(MIN_HIT_CHANCE_BP, Math.min(MAX_HIT_CHANCE_BP, Math.trunc(bp)));
+}
+
+function cloneLimbs(limbs: Record<LimbZone, LimbState>): Record<LimbZone, LimbState> {
+  return {
+    HEAD: { ...limbs.HEAD },
+    THORAX: { ...limbs.THORAX },
+    ARMS: { ...limbs.ARMS },
+    LEGS: { ...limbs.LEGS },
+  };
+}
+
+function totalLimbHp(limbs: Record<LimbZone, LimbState>): number {
+  return limbs.HEAD.hp + limbs.THORAX.hp + limbs.ARMS.hp + limbs.LEGS.hp;
+}
+
+function getProtectingArmor(
+  helmet: ItemInstance | null,
+  vest: ItemInstance | null,
+  zone: LimbZone
+): {
+  slot: 'helmet' | 'vest';
+  item: ItemInstance;
+  def: ArmorDef;
+  durability: number;
+  maxDurability: number;
+} | null {
+  const candidates: Array<{ slot: 'helmet' | 'vest'; item: ItemInstance | null }> = [
+    { slot: 'helmet', item: helmet },
+    { slot: 'vest', item: vest },
+  ];
+  for (const candidate of candidates) {
+    if (!candidate.item) {
+      continue;
+    }
+    const def = getArmorDef(candidate.item.defId);
+    if (!def || !def.protectedZones.includes(zone)) {
+      continue;
+    }
+    const maxDurability = Math.max(0, Math.trunc(candidate.item.maxDurability ?? def.maxDurability));
+    const durability = Math.max(0, Math.trunc(candidate.item.durability ?? maxDurability));
+    if (durability <= 0) {
+      continue;
+    }
+    return { slot: candidate.slot, item: candidate.item, def, durability, maxDurability };
+  }
+  return null;
+}
+
+export interface ApplyLimbDamageResult {
+  limbs: Record<LimbZone, LimbState>;
+  appliedDamage: number;
+  limbBlacked: boolean;
+  overflowDamage: number;
+  overflowByLimb: Partial<Record<LimbZone, number>>;
+  killed: boolean;
+}
+
+export function applyLimbDamage(
+  limbs: Record<LimbZone, LimbState>,
+  targetLimb: LimbZone,
+  damage: number
+): ApplyLimbDamageResult {
+  const nextLimbs = cloneLimbs(limbs);
+  const dmg = Math.max(0, Math.trunc(damage));
+  const overflowByLimb: Partial<Record<LimbZone, number>> = {};
+
+  if (dmg <= 0) {
+    return {
+      limbs: nextLimbs,
+      appliedDamage: 0,
+      limbBlacked: false,
+      overflowDamage: 0,
+      overflowByLimb,
+      killed: false,
+    };
+  }
+
+  const limb = nextLimbs[targetLimb];
+  if (!limb.blacked && limb.hp > 0) {
+    const newHp = Math.max(0, limb.hp - dmg);
+    const appliedDamage = limb.hp - newHp;
+    limb.hp = newHp;
+
+    let limbBlacked = false;
+    let killed = false;
+    if (newHp === 0) {
+      limb.blacked = true;
+      limbBlacked = true;
+      if (targetLimb === 'HEAD' || targetLimb === 'THORAX') {
+        killed = true;
+      }
+    }
+
+    return {
+      limbs: nextLimbs,
+      appliedDamage,
+      limbBlacked,
+      overflowDamage: 0,
+      overflowByLimb,
+      killed,
+    };
+  }
+
+  // Target limb is already blacked.
+  if (targetLimb === 'HEAD' || targetLimb === 'THORAX') {
+    return {
+      limbs: nextLimbs,
+      appliedDamage: 0,
+      limbBlacked: false,
+      overflowDamage: 0,
+      overflowByLimb,
+      killed: true,
+    };
+  }
+
+  const overflowRatioBp =
+    targetLimb === 'ARMS' ? BLACKED_ARMS_OVERFLOW_BP : BLACKED_LEGS_OVERFLOW_BP;
+  const spreadTotal = Math.floor((dmg * overflowRatioBp) / 10000);
+  const remaining = OVERFLOW_PRIORITY.filter(
+    (zone) => !nextLimbs[zone].blacked && nextLimbs[zone].hp > 0
+  );
+
+  if (remaining.length === 0) {
+    return {
+      limbs: nextLimbs,
+      appliedDamage: 0,
+      limbBlacked: false,
+      overflowDamage: 0,
+      overflowByLimb,
+      killed: true,
+    };
+  }
+
+  const baseShare = Math.floor(spreadTotal / remaining.length);
+  const remainder = spreadTotal - baseShare * remaining.length;
+  let killed = false;
+
+  for (let i = 0; i < remaining.length; i++) {
+    const zone = remaining[i];
+    if (zone === undefined) {
+      continue;
+    }
+    const share = baseShare + (i < remainder ? 1 : 0);
+    if (share <= 0) {
+      continue;
+    }
+    overflowByLimb[zone] = share;
+    const zLimb = nextLimbs[zone];
+    zLimb.hp = Math.max(0, zLimb.hp - share);
+    if (zLimb.hp === 0) {
+      zLimb.blacked = true;
+      if (zone === 'HEAD' || zone === 'THORAX') {
+        killed = true;
+      }
+    }
+  }
+
+  return {
+    limbs: nextLimbs,
+    appliedDamage: 0,
+    limbBlacked: false,
+    overflowDamage: spreadTotal,
+    overflowByLimb,
+    killed,
+  };
+}
+
+export interface ShotContextInput {
+  attacker: UnitState;
+  defender: UnitState;
+  weaponDef: WeaponDef;
+  ammoDef: AmmoDef;
+  mode: FireMode;
+  coverLevel: CoverLevel;
+  hasLos?: boolean;
+  /** Caps shots fired in a burst when the weapon has fewer rounds left than `burstCount`. */
+  availableRounds?: number;
+}
+
+export interface ShotBreakdown {
+  ok: boolean;
+  error?: string;
+  apCost: number;
+  shotsFired: number;
+  distanceTiles: number;
+  coverLevel: CoverLevel;
+  baseAccBp: BasisPoints;
+  hitChanceBp: BasisPoints;
+  burstRoundChancesBp: BasisPoints[];
+  burstRecoilPerRoundBp: BasisPoints;
+  limbOdds: LimbOdds[];
+  penChanceBp: BasisPoints;
+  expectedDamage: number;
+  noiseRadius: number;
+  suppressed: boolean;
+  modifiers: ShotModifier[];
+}
+
+function getFireModeMeta(
+  weaponDef: WeaponDef,
+  mode: FireMode
+): { ok: boolean; error?: string; apCost: number; shotsFired: number } {
+  if (mode === 'SNAP') {
+    return { ok: true, apCost: weaponDef.snapAp, shotsFired: 1 };
+  }
+  if (mode === 'AIMED') {
+    return { ok: true, apCost: weaponDef.aimedAp, shotsFired: 1 };
+  }
+  if (weaponDef.burstCount <= 0 || weaponDef.burstAp <= 0) {
+    return {
+      ok: false,
+      error: `${weaponDef.name} does not support burst fire.`,
+      apCost: 0,
+      shotsFired: 0,
+    };
+  }
+  return { ok: true, apCost: weaponDef.burstAp, shotsFired: weaponDef.burstCount };
+}
+
+export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
+  const { attacker, defender, weaponDef, ammoDef, mode, coverLevel } = input;
+  const hasLos = input.hasLos ?? true;
+  const distanceTiles = integerDistanceTiles(attacker.pos, defender.pos);
+  const noiseRadius = getGunshotNoiseRadius(weaponDef, attacker.loadout.weapon);
+  const suppressed = isWeaponSuppressed(attacker.loadout.weapon);
+  const modeMeta = getFireModeMeta(weaponDef, mode);
+  const weights = getCoverLimbWeights(coverLevel);
+
+  const limbOdds: LimbOdds[] = [];
+  let weightedPenSum = 0;
+  let expectedHitDamageSum = 0;
+
+  for (const zone of LIMB_ZONES) {
+    const chanceBp = weights[zone];
+    const armor = getProtectingArmor(defender.loadout.helmet, defender.loadout.vest, zone);
+    let armorClass = 0;
+    let penChanceBp = 10000;
+    let expectedFleshDamage = ammoDef.fleshDamage;
+    let expectedBluntDamage = 0;
+
+    if (armor) {
+      armorClass = armor.def.armorClass;
+      penChanceBp = computeArmorPenChanceBp(
+        ammoDef.penPower,
+        armor.def.armorClass,
+        armor.durability,
+        armor.maxDurability
+      );
+      expectedFleshDamage = Math.max(
+        1,
+        Math.floor((ammoDef.fleshDamage * PEN_FLESH_AVG_BP) / 10000)
+      );
+      expectedBluntDamage = Math.max(
+        MIN_BLUNT_DAMAGE,
+        Math.floor((ammoDef.fleshDamage * BLUNT_DAMAGE_BP) / 10000)
+      );
+    }
+
+    limbOdds.push({
+      limb: zone,
+      chanceBp,
+      armorClass,
+      penChanceBp,
+      expectedFleshDamage,
+      expectedBluntDamage,
+    });
+
+    weightedPenSum += chanceBp * penChanceBp;
+    const expectedZoneDamageBp =
+      penChanceBp * expectedFleshDamage + (10000 - penChanceBp) * expectedBluntDamage;
+    expectedHitDamageSum += chanceBp * expectedZoneDamageBp;
+  }
+
+  const avgPenChanceBp = Math.floor(weightedPenSum / 10000);
+  // Scaled by 10000^2 (zoneWeight * penWeight).
+  const expectedDamagePerHitScaled = expectedHitDamageSum;
+
+  const modifiers: ShotModifier[] = [];
+  let rawAccBp = weaponDef.baseAccBp;
+
+  if (mode === 'AIMED' && weaponDef.aimedAccBonusBp !== 0) {
+    rawAccBp += weaponDef.aimedAccBonusBp;
+    modifiers.push({ label: 'Aimed', bp: weaponDef.aimedAccBonusBp });
+  }
+
+  // Distance falloff beyond optimalRangeTiles and hard penalty beyond rangeTiles.
+  if (distanceTiles > weaponDef.optimalRangeTiles) {
+    const withinRangeOver =
+      Math.min(distanceTiles, weaponDef.rangeTiles) - weaponDef.optimalRangeTiles;
+    const rangeFalloff = -withinRangeOver * RANGE_FALLOFF_PER_TILE_BP;
+    if (rangeFalloff !== 0) {
+      rawAccBp += rangeFalloff;
+      modifiers.push({ label: 'Range falloff', bp: rangeFalloff });
+    }
+    if (distanceTiles > weaponDef.rangeTiles) {
+      const extraOver = distanceTiles - weaponDef.rangeTiles;
+      const outPenalty = -(OUT_OF_RANGE_BASE_PENALTY_BP + extraOver * OUT_OF_RANGE_PER_TILE_BP);
+      rawAccBp += outPenalty;
+      modifiers.push({ label: 'Beyond max range', bp: outPenalty });
+    }
+  }
+
+  // Optic mods.
+  const opticItem = attacker.loadout.weapon?.attachedMods?.optic;
+  const opticMod = opticItem ? getModDef(opticItem.defId) : undefined;
+  if (opticMod) {
+    if (mode === 'SNAP' && opticMod.snapAccBonusBp) {
+      rawAccBp += opticMod.snapAccBonusBp;
+      modifiers.push({ label: opticMod.shortName, bp: opticMod.snapAccBonusBp });
+    } else if (mode === 'AIMED' && opticMod.aimedAccBonusBp) {
+      rawAccBp += opticMod.aimedAccBonusBp;
+      modifiers.push({ label: opticMod.shortName, bp: opticMod.aimedAccBonusBp });
+    }
+    if (
+      opticMod.cqbPenaltyBp &&
+      opticMod.cqbMaxTiles !== undefined &&
+      distanceTiles <= opticMod.cqbMaxTiles
+    ) {
+      rawAccBp -= opticMod.cqbPenaltyBp;
+      modifiers.push({ label: `${opticMod.shortName} CQB`, bp: -opticMod.cqbPenaltyBp });
+    }
+  }
+
+  // Role passives.
+  const roleDef = attacker.role ? ROLE_DEFS[attacker.role] : undefined;
+  if (roleDef) {
+    if (roleDef.accuracyBonusBp !== 0) {
+      rawAccBp += roleDef.accuracyBonusBp;
+      modifiers.push({ label: roleDef.name, bp: roleDef.accuracyBonusBp });
+    }
+    if (roleDef.cqbAccBonusBp !== 0 && distanceTiles <= 5) {
+      rawAccBp += roleDef.cqbAccBonusBp;
+      modifiers.push({ label: `${roleDef.name} CQB`, bp: roleDef.cqbAccBonusBp });
+    }
+    if (mode === 'AIMED' && roleDef.aimedAccBonusBp !== 0) {
+      rawAccBp += roleDef.aimedAccBonusBp;
+      modifiers.push({ label: `${roleDef.name} Aimed`, bp: roleDef.aimedAccBonusBp });
+    }
+  }
+
+  // Level bonus.
+  const levelAccBonus = getLevelBonuses(attacker.level).accuracyBonusBp;
+  if (levelAccBonus !== 0) {
+    rawAccBp += levelAccBonus;
+    modifiers.push({ label: `Lv ${attacker.level}`, bp: levelAccBonus });
+  }
+
+  // Enemy template accuracy bonus.
+  if (
+    'accuracyBonusBp' in attacker &&
+    attacker.accuracyBonusBp !== undefined &&
+    attacker.accuracyBonusBp !== 0
+  ) {
+    rawAccBp += attacker.accuracyBonusBp;
+    modifiers.push({ label: 'Unit skill', bp: attacker.accuracyBonusBp });
+  }
+
+  // High ground general bonus (+ Marksman passive).
+  if (attacker.pos.z > defender.pos.z) {
+    rawAccBp += HIGH_GROUND_ACC_BONUS_BP;
+    modifiers.push({ label: 'High ground', bp: HIGH_GROUND_ACC_BONUS_BP });
+    if (roleDef && roleDef.highGroundAccBonusBp !== 0) {
+      rawAccBp += roleDef.highGroundAccBonusBp;
+      modifiers.push({
+        label: `${roleDef.name} High ground`,
+        bp: roleDef.highGroundAccBonusBp,
+      });
+    }
+  }
+
+  // Cover penalty.
+  const coverPenalty = COVER_HIT_PENALTY_BP[coverLevel];
+  if (coverPenalty !== 0) {
+    rawAccBp += coverPenalty;
+    modifiers.push({ label: `${coverLevel} cover`, bp: coverPenalty });
+  }
+
+  // Arm injury penalties (suppressed by analgesia).
+  if (Math.trunc(attacker.analgesiaTurns) <= 0) {
+    if (attacker.limbs.ARMS.blacked) {
+      rawAccBp += ARMS_BLACKED_ACC_PENALTY_BP;
+      modifiers.push({ label: 'Blacked arms', bp: ARMS_BLACKED_ACC_PENALTY_BP });
+    } else if (attacker.limbs.ARMS.fractured) {
+      rawAccBp += ARMS_FRACTURED_ACC_PENALTY_BP;
+      modifiers.push({ label: 'Fractured arms', bp: ARMS_FRACTURED_ACC_PENALTY_BP });
+    }
+  }
+
+  // Burst recoil multiplier (muzzle compensator * Rifleman passive).
+  let burstRecoilMultBp = 10000;
+  const muzzleItem = attacker.loadout.weapon?.attachedMods?.muzzle;
+  const muzzleMod = muzzleItem ? getModDef(muzzleItem.defId) : undefined;
+  if (muzzleMod && muzzleMod.burstRecoilMultBp !== undefined) {
+    burstRecoilMultBp = Math.floor((burstRecoilMultBp * muzzleMod.burstRecoilMultBp) / 10000);
+  }
+  if (roleDef && roleDef.burstRecoilMultBp !== 10000) {
+    burstRecoilMultBp = Math.floor((burstRecoilMultBp * roleDef.burstRecoilMultBp) / 10000);
+  }
+  const burstRecoilPerRoundBp =
+    mode === 'BURST'
+      ? Math.floor((weaponDef.burstRecoilBp * burstRecoilMultBp) / 10000)
+      : 0;
+
+  if (!modeMeta.ok) {
+    return {
+      ok: false,
+      error: modeMeta.error,
+      apCost: 0,
+      shotsFired: 0,
+      distanceTiles,
+      coverLevel,
+      baseAccBp: weaponDef.baseAccBp,
+      hitChanceBp: clampHitChanceBp(rawAccBp),
+      burstRoundChancesBp: [],
+      burstRecoilPerRoundBp,
+      limbOdds,
+      penChanceBp: avgPenChanceBp,
+      expectedDamage: 0,
+      noiseRadius,
+      suppressed,
+      modifiers,
+    };
+  }
+
+  const shotsFired =
+    input.availableRounds !== undefined
+      ? Math.min(modeMeta.shotsFired, Math.max(0, Math.trunc(input.availableRounds)))
+      : modeMeta.shotsFired;
+
+  const burstRoundChancesBp: BasisPoints[] = [];
+  let expectedDamageScaledSum = 0;
+
+  for (let roundIdx = 0; roundIdx < shotsFired; roundIdx++) {
+    const recoilPenalty = mode === 'BURST' ? burstRecoilPerRoundBp * roundIdx : 0;
+    const roundHitChance = clampHitChanceBp(rawAccBp - recoilPenalty);
+    burstRoundChancesBp.push(roundHitChance);
+    expectedDamageScaledSum += roundHitChance * expectedDamagePerHitScaled;
+  }
+
+  const hitChanceBp =
+    burstRoundChancesBp[0] !== undefined ? burstRoundChancesBp[0] : clampHitChanceBp(rawAccBp);
+
+  // `expectedDamageScaledSum` is scaled by 10000^3 (roundHit * zoneWeight * penWeight).
+  // Max for a 3-round burst is ~2.06e14 << Number.MAX_SAFE_INTEGER (9.007e15).
+  const expectedDamage = Math.floor(expectedDamageScaledSum / 1_000_000_000_000);
+
+  if (!hasLos) {
+    return {
+      ok: false,
+      error: 'No line of sight to target.',
+      apCost: modeMeta.apCost,
+      shotsFired,
+      distanceTiles,
+      coverLevel,
+      baseAccBp: weaponDef.baseAccBp,
+      hitChanceBp,
+      burstRoundChancesBp,
+      burstRecoilPerRoundBp,
+      limbOdds,
+      penChanceBp: avgPenChanceBp,
+      expectedDamage,
+      noiseRadius,
+      suppressed,
+      modifiers,
+    };
+  }
+
+  if (shotsFired <= 0) {
+    return {
+      ok: false,
+      error: 'No ammunition loaded.',
+      apCost: modeMeta.apCost,
+      shotsFired: 0,
+      distanceTiles,
+      coverLevel,
+      baseAccBp: weaponDef.baseAccBp,
+      hitChanceBp,
+      burstRoundChancesBp: [],
+      burstRecoilPerRoundBp,
+      limbOdds,
+      penChanceBp: avgPenChanceBp,
+      expectedDamage: 0,
+      noiseRadius,
+      suppressed,
+      modifiers,
+    };
+  }
+
+  return {
+    ok: true,
+    apCost: modeMeta.apCost,
+    shotsFired,
+    distanceTiles,
+    coverLevel,
+    baseAccBp: weaponDef.baseAccBp,
+    hitChanceBp,
+    burstRoundChancesBp,
+    burstRecoilPerRoundBp,
+    limbOdds,
+    penChanceBp: avgPenChanceBp,
+    expectedDamage,
+    noiseRadius,
+    suppressed,
+    modifiers,
+  };
+}
+
+function rollHitLimb(
+  rng: RngState,
+  coverLevel: CoverLevel
+): { limb: LimbZone; roll: number; next: RngState } {
+  const weights = getCoverLimbWeights(coverLevel);
+  const { value: roll, next } = nextRange(rng, 0, 9999);
+  let cumulative = 0;
+  for (const zone of LIMB_ZONES) {
+    cumulative += weights[zone];
+    if (roll < cumulative) {
+      return { limb: zone, roll, next };
+    }
+  }
+  return { limb: 'ARMS', roll, next };
+}
+
+export interface ShotRoundResult {
+  roundIndex: number;
+  hit: boolean;
+  roll: number;
+  hitChanceBp: BasisPoints;
+  coverLevel: CoverLevel;
+  limb?: LimbZone;
+  armorPenetrated?: boolean;
+  armorClass?: number;
+  armorDurabilityAfter?: number;
+  fleshDamage: number;
+  bluntDamage: number;
+  bleedApplied: boolean;
+  fractureApplied: boolean;
+  limbBlacked: boolean;
+  overflowDamage: number;
+  targetKilled: boolean;
+  targetHpAfter: number;
+}
+
+export interface ResolveShotInput extends ShotContextInput {
+  rng: RngState;
+}
+
+export interface ResolveShotResult {
+  ok: boolean;
+  error?: string;
+  roundsFired: number;
+  rounds: ShotRoundResult[];
+  limbs: Record<LimbZone, LimbState>;
+  helmet: ItemInstance | null;
+  vest: ItemInstance | null;
+  killed: boolean;
+  noiseRadius: number;
+  suppressed: boolean;
+  apCost: number;
+  breakdown: ShotBreakdown;
+  nextRng: RngState;
+}
+
+export function resolveShot(input: ResolveShotInput): ResolveShotResult {
+  const breakdown = computeShotBreakdown(input);
+  let nextRng = input.rng;
+  let defenderLimbs = cloneLimbs(input.defender.limbs);
+  let defenderHelmet = input.defender.loadout.helmet ? { ...input.defender.loadout.helmet } : null;
+  let defenderVest = input.defender.loadout.vest ? { ...input.defender.loadout.vest } : null;
+
+  if (!breakdown.ok) {
+    return {
+      ok: false,
+      error: breakdown.error,
+      roundsFired: 0,
+      rounds: [],
+      limbs: defenderLimbs,
+      helmet: defenderHelmet,
+      vest: defenderVest,
+      killed: false,
+      noiseRadius: breakdown.noiseRadius,
+      suppressed: breakdown.suppressed,
+      apCost: breakdown.apCost,
+      breakdown,
+      nextRng,
+    };
+  }
+
+  const rounds: ShotRoundResult[] = [];
+  let killed = false;
+
+  for (let roundIndex = 0; roundIndex < breakdown.shotsFired; roundIndex++) {
+    if (killed) {
+      break;
+    }
+
+    const hitChanceBp = breakdown.burstRoundChancesBp[roundIndex] ?? breakdown.hitChanceBp;
+    const hitRoll = rollBp(nextRng, hitChanceBp);
+    nextRng = hitRoll.next;
+
+    if (!hitRoll.hit) {
+      rounds.push({
+        roundIndex,
+        hit: false,
+        roll: hitRoll.roll,
+        hitChanceBp,
+        coverLevel: input.coverLevel,
+        fleshDamage: 0,
+        bluntDamage: 0,
+        bleedApplied: false,
+        fractureApplied: false,
+        limbBlacked: false,
+        overflowDamage: 0,
+        targetKilled: false,
+        targetHpAfter: totalLimbHp(defenderLimbs),
+      });
+      continue;
+    }
+
+    const limbRoll = rollHitLimb(nextRng, input.coverLevel);
+    nextRng = limbRoll.next;
+    const targetLimb = limbRoll.limb;
+    const wasAlreadyBlacked = defenderLimbs[targetLimb].blacked;
+    const armor = getProtectingArmor(defenderHelmet, defenderVest, targetLimb);
+
+    let armorPenetrated: boolean | undefined;
+    let armorClass: number | undefined;
+    let armorDurabilityAfter: number | undefined;
+    let fleshDamage = 0;
+    let bluntDamage = 0;
+    let bleedApplied = false;
+    let fractureApplied = false;
+    let damageToApply = 0;
+
+    if (armor) {
+      armorClass = armor.def.armorClass;
+      const penChanceBp = computeArmorPenChanceBp(
+        input.ammoDef.penPower,
+        armor.def.armorClass,
+        armor.durability,
+        armor.maxDurability
+      );
+      const penRoll = rollBp(nextRng, penChanceBp);
+      nextRng = penRoll.next;
+
+      if (penRoll.hit) {
+        armorPenetrated = true;
+        const armorWear = Math.floor((input.ammoDef.armorDamage * PEN_ARMOR_WEAR_BP) / 10000);
+        armorDurabilityAfter = Math.max(0, armor.durability - armorWear);
+
+        const dmgMultRoll = nextRange(nextRng, PEN_FLESH_MIN_BP, PEN_FLESH_MAX_BP);
+        nextRng = dmgMultRoll.next;
+        fleshDamage = Math.max(
+          1,
+          Math.floor((input.ammoDef.fleshDamage * dmgMultRoll.value) / 10000)
+        );
+        damageToApply = fleshDamage;
+      } else {
+        armorPenetrated = false;
+        armorDurabilityAfter = Math.max(0, armor.durability - input.ammoDef.armorDamage);
+        bluntDamage = Math.max(
+          MIN_BLUNT_DAMAGE,
+          Math.floor((input.ammoDef.fleshDamage * BLUNT_DAMAGE_BP) / 10000)
+        );
+        damageToApply = bluntDamage;
+      }
+
+      const updatedArmor: ItemInstance = {
+        ...armor.item,
+        durability: armorDurabilityAfter,
+        maxDurability: armor.maxDurability,
+      };
+      if (armor.slot === 'helmet') {
+        defenderHelmet = updatedArmor;
+      } else {
+        defenderVest = updatedArmor;
+      }
+    } else {
+      fleshDamage = input.ammoDef.fleshDamage;
+      damageToApply = fleshDamage;
+    }
+
+    const dmgResult = applyLimbDamage(defenderLimbs, targetLimb, damageToApply);
+    defenderLimbs = dmgResult.limbs;
+    killed = dmgResult.killed;
+
+    if (!killed && !wasAlreadyBlacked) {
+      if (armorPenetrated === false) {
+        const quarteredFractureBp = Math.floor(input.ammoDef.fractureChanceBp / 4);
+        const fractureRoll = rollBp(nextRng, quarteredFractureBp);
+        nextRng = fractureRoll.next;
+        if (fractureRoll.hit) {
+          defenderLimbs[targetLimb].fractured = true;
+          fractureApplied = true;
+        }
+      } else {
+        const bleedRoll = rollBp(nextRng, input.ammoDef.bleedChanceBp);
+        nextRng = bleedRoll.next;
+        if (bleedRoll.hit) {
+          defenderLimbs[targetLimb].bleeding = true;
+          bleedApplied = true;
+        }
+
+        const fractureRoll = rollBp(nextRng, input.ammoDef.fractureChanceBp);
+        nextRng = fractureRoll.next;
+        if (fractureRoll.hit) {
+          defenderLimbs[targetLimb].fractured = true;
+          fractureApplied = true;
+        }
+      }
+    }
+
+    const roundResult: ShotRoundResult = {
+      roundIndex,
+      hit: true,
+      roll: hitRoll.roll,
+      hitChanceBp,
+      coverLevel: input.coverLevel,
+      limb: targetLimb,
+      fleshDamage,
+      bluntDamage,
+      bleedApplied,
+      fractureApplied,
+      limbBlacked: dmgResult.limbBlacked,
+      overflowDamage: dmgResult.overflowDamage,
+      targetKilled: killed,
+      targetHpAfter: totalLimbHp(defenderLimbs),
+    };
+    if (armorPenetrated !== undefined) {
+      roundResult.armorPenetrated = armorPenetrated;
+    }
+    if (armorClass !== undefined) {
+      roundResult.armorClass = armorClass;
+    }
+    if (armorDurabilityAfter !== undefined) {
+      roundResult.armorDurabilityAfter = armorDurabilityAfter;
+    }
+    rounds.push(roundResult);
+  }
+
+  return {
+    ok: true,
+    roundsFired: rounds.length,
+    rounds,
+    limbs: defenderLimbs,
+    helmet: defenderHelmet,
+    vest: defenderVest,
+    killed,
+    noiseRadius: breakdown.noiseRadius,
+    suppressed: breakdown.suppressed,
+    apCost: breakdown.apCost,
+    breakdown,
+    nextRng,
+  };
+}
