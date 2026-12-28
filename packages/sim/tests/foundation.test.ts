@@ -3,6 +3,7 @@ import {
   ALL_ITEM_DEFS,
   AMMO_DEFS,
   ARMOR_DEFS,
+  BACKPACK_DEFS,
   BASE_CARRY_CAPACITY_G,
   BASE_MAX_AP,
   BASE_OPERATOR_LIMBS,
@@ -13,6 +14,7 @@ import {
   MED_DEFS,
   MOD_DEFS,
   OPERATOR_ROLE_LIST,
+  RIG_DEFS,
   VALUABLE_DEFS,
   WEAPON_DEFS,
   XP_LEVEL_THRESHOLDS,
@@ -22,6 +24,7 @@ import {
   fnv1a32,
   getAmmoDef,
   getArmorDef,
+  getBackpackDef,
   getItemDef,
   getLevelBonuses,
   getLevelFromXp,
@@ -30,6 +33,7 @@ import {
   getModDef,
   getOperatorMaxAp,
   getOperatorMaxCarryCapacityG,
+  getRigDef,
   getRoleDef,
   getValuableDef,
   getWeaponDef,
@@ -136,6 +140,8 @@ describe('catalog integrity', () => {
     expect(MAGAZINE_DEFS).toHaveLength(4);
     expect(MOD_DEFS).toHaveLength(4);
     expect(ARMOR_DEFS).toHaveLength(6); // 3 vests + 3 helmets
+    expect(RIG_DEFS).toHaveLength(3);
+    expect(BACKPACK_DEFS).toHaveLength(3);
     expect(MED_DEFS).toHaveLength(4);
     expect(VALUABLE_DEFS).toHaveLength(10);
 
@@ -145,16 +151,28 @@ describe('catalog integrity', () => {
     expect(listCatalogByCategory('weapon')).toHaveLength(4);
     expect(listCatalogByCategory('armor')).toHaveLength(3);
     expect(listCatalogByCategory('helmet')).toHaveLength(3);
+    expect(listCatalogByCategory('rig')).toHaveLength(3);
+    expect(listCatalogByCategory('backpack')).toHaveLength(3);
     expect(listCatalogByCategory('valuable')).toHaveLength(10);
   });
 
-  it('validates positive weights and integer prices across all items', () => {
+  it('validates positive weights, slot sizes, and integer prices across all items', () => {
     for (const def of ALL_ITEM_DEFS) {
       expect(getItemDef(def.id)).toBe(def);
       expect(def.weightG).toBeGreaterThan(0);
       expect(Number.isInteger(def.weightG)).toBe(true);
       expect(def.valueCredits).toBeGreaterThan(0);
       expect(Number.isInteger(def.valueCredits)).toBe(true);
+      expect(def.slotSize).toBeGreaterThanOrEqual(1);
+      expect(Number.isInteger(def.slotSize)).toBe(true);
+    }
+    for (const rig of RIG_DEFS) {
+      expect(getRigDef(rig.id)).toBe(rig);
+      expect(rig.rigSlots).toBeGreaterThan(0);
+    }
+    for (const pack of BACKPACK_DEFS) {
+      expect(getBackpackDef(pack.id)).toBe(pack);
+      expect(pack.backpackSlots).toBeGreaterThan(0);
     }
   });
 

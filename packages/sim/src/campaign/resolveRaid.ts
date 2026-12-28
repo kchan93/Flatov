@@ -68,6 +68,8 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
     track(op.loadout.weapon);
     track(op.loadout.helmet);
     track(op.loadout.vest);
+    track(op.loadout.rig);
+    track(op.loadout.backpack);
     for (const item of op.loadout.meds) {
       track(item);
     }
@@ -221,6 +223,8 @@ export function applyRaidResult(
         weapon: null,
         helmet: null,
         vest: null,
+        rig: null,
+        backpack: null,
         meds: [],
         ammoPool: [],
         rigMags: [],

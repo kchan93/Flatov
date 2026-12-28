@@ -246,7 +246,10 @@ export class RaidAnimator {
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
       case 'MAG_PACKED':
+      case 'MAG_UNLOADED':
         return 140;
+      case 'RAID_ITEM_EQUIPPED':
+        return 120;
       case 'MED_USED':
         return 220;
       case 'BLEED_TICK':
@@ -369,7 +372,8 @@ export class RaidAnimator {
       case 'RELOAD_POOL_DONE':
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
-      case 'MAG_PACKED': {
+      case 'MAG_PACKED':
+      case 'MAG_UNLOADED': {
         const pt = this.getUnitScreen(ev.unitId);
         if (pt) {
           const text =
@@ -377,8 +381,17 @@ export class RaidAnimator {
               ? 'DROP MAG'
               : ev.type === 'MAG_PACKED'
                 ? 'MAG PACKED'
-                : 'RELOAD';
+                : ev.type === 'MAG_UNLOADED'
+                  ? 'UNLOADED'
+                  : 'RELOAD';
           this.spawnPopup(pt.sx, pt.sy - 34, text, PALETTE.overlay.reachable, 640);
+        }
+        break;
+      }
+      case 'RAID_ITEM_EQUIPPED': {
+        const pt = this.getUnitScreen(ev.unitId);
+        if (pt) {
+          this.spawnPopup(pt.sx, pt.sy - 34, 'EQUIPPED', PALETTE.overlay.extractOpen, 620);
         }
         break;
       }

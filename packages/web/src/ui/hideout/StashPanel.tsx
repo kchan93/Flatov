@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AMMO_DEFS,
   getAmmoDef,
   getArmorDef,
+  getBackpackDef,
   getItemDef,
+  getItemInstanceWeightG,
+  getItemSlotSize,
   getMagDef,
   getMedDef,
   getModDef,
+  getOperatorRigSpace,
+  getRigDef,
   getRoleDef,
   getValuableDef,
   getWeaponDef,
@@ -14,6 +20,7 @@ import type {
   EntityId,
   EquipmentSlot,
   ItemCategory,
+  ItemDefId,
   ItemInstance,
   ItemInstanceId,
   LoadoutBucket,
@@ -24,6 +31,8 @@ export type StashFilter =
   | 'all'
   | 'weapons'
   | 'armor'
+  | 'rigs'
+  | 'backpacks'
   | 'ammo'
   | 'mags'
   | 'mods'
@@ -36,7 +45,19 @@ export interface StashPanelProps {
   selectedOperatorId: EntityId;
   onSelectOperator: (operatorId: EntityId) => void;
   onEquipItem: (operatorId: EntityId, itemId: ItemInstanceId, slot: EquipmentSlot) => void;
-  onMoveToOperator: (operatorId: EntityId, itemId: ItemInstanceId, bucket: LoadoutBucket, quantity?: number) => void;
+  onMoveToOperator: (
+    operatorId: EntityId,
+    itemId: ItemInstanceId,
+    bucket: LoadoutBucket,
+    quantity?: number
+  ) => void;
+  onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
+  onLoadMag: (
+    magItemId: ItemInstanceId,
+    ammoDefId: ItemDefId,
+    operatorId?: EntityId,
+    count?: number
+  ) => void;
   onQuickUseMed?: (itemId: ItemInstanceId, operatorId: EntityId) => void;
 }
 
@@ -44,6 +65,8 @@ const FILTER_OPTIONS: readonly { id: StashFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'weapons', label: 'Weapons' },
   { id: 'armor', label: 'Armor' },
+  { id: 'rigs', label: 'Rigs' },
+  { id: 'backpacks', label: 'Packs' },
   { id: 'ammo', label: 'Ammo' },
   { id: 'mags', label: 'Mags' },
   { id: 'mods', label: 'Mods' },
@@ -55,6 +78,8 @@ function matchesFilter(category: ItemCategory, filter: StashFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'weapons') return category === 'weapon';
   if (filter === 'armor') return category === 'armor' || category === 'helmet';
+  if (filter === 'rigs') return category === 'rig';
+  if (filter === 'backpacks') return category === 'backpack';
   if (filter === 'ammo') return category === 'ammo';
   if (filter === 'mags') return category === 'magazine';
   if (filter === 'mods') return category === 'mod';
@@ -70,16 +95,15 @@ function getCategoryTag(category: ItemCategory): string {
     case 'mod': return 'MOD';
     case 'armor': return 'VEST';
     case 'helmet': return 'HELM';
+    case 'rig': return 'RIG';
+    case 'backpack': return 'PACK';
     case 'med': return 'MED';
     case 'valuable': return 'VAL';
   }
 }
 
 function formatWeightKg(item: ItemInstance): string {
-  const def = getItemDef(item.defId);
-  if (!def) return '0.0 kg';
-  const mult = def.category === 'ammo' || def.category === 'valuable' ? Math.max(1, item.quantity ?? 1) : 1;
-  return `${((def.weightG * mult) / 1000).toFixed(2)} kg`;
+  return `${(getItemInstanceWeightG(item) / 1000).toFixed(2)} kg`;
 }
 
 function isOperatorInjured(op: OperatorRosterEntry): boolean {
@@ -89,6 +113,14 @@ function isOperatorInjured(op: OperatorRosterEntry): boolean {
   });
 }
 
+function getStashAmmoCount(stash: readonly ItemInstance[], ammoDefId: ItemDefId): number {
+  let total = 0;
+  for (const s of stash) {
+    if (s.defId === ammoDefId) total += Math.max(0, Math.trunc(s.quantity ?? 0));
+  }
+  return total;
+}
+
 export const StashPanel: React.FC<StashPanelProps> = ({
   stash,
   roster,
@@ -96,10 +128,13 @@ export const StashPanel: React.FC<StashPanelProps> = ({
   onSelectOperator,
   onEquipItem,
   onMoveToOperator,
+  onUnloadMag,
+  onLoadMag,
   onQuickUseMed,
 }) => {
   const [filter, setFilter] = useState<StashFilter>('all');
   const [selectedItemId, setSelectedItemId] = useState<ItemInstanceId | null>(null);
+  const [selectedMagAmmoId, setSelectedMagAmmoId] = useState<ItemDefId>('');
 
   const filteredItems = useMemo(() => {
     return stash.filter((item) => {
@@ -113,6 +148,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
   const selectedDef = selectedItem ? getItemDef(selectedItem.defId) : undefined;
   const selectedOp =
     roster.find((op) => op.id === selectedOperatorId) ?? roster[0] ?? null;
+  const selectedOpRigSpace = selectedOp ? getOperatorRigSpace(selectedOp.loadout) : null;
 
   const renderDetailStats = (item: ItemInstance) => {
     const wpn = getWeaponDef(item.defId);
@@ -134,10 +170,60 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             </span>
           </div>
           <div className="stat-kv">
-            <span className="stat-kv-label">Range / Noise</span>
-            <span className="stat-kv-val">
-              {wpn.rangeTiles}t / {wpn.noiseRadius}t
+            <span className="stat-kv-label">Size</span>
+            <span className="stat-kv-val">{wpn.slotSize} slots</span>
+          </div>
+        </div>
+      );
+    }
+
+    const rig = getRigDef(item.defId);
+    if (rig) {
+      return (
+        <div className="stat-kv-grid">
+          <div className="stat-kv">
+            <span className="stat-kv-label">Rig Slots</span>
+            <span className="stat-kv-val text-cyan">+{rig.rigSlots} slots</span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Carry Bonus</span>
+            <span className="stat-kv-val text-emerald">
+              +{(rig.carryBonusG / 1000).toFixed(0)} kg
             </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Item Size</span>
+            <span className="stat-kv-val">{rig.slotSize} slots</span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Weight</span>
+            <span className="stat-kv-val">{formatWeightKg(item)}</span>
+          </div>
+        </div>
+      );
+    }
+
+    const pack = getBackpackDef(item.defId);
+    if (pack) {
+      return (
+        <div className="stat-kv-grid">
+          <div className="stat-kv">
+            <span className="stat-kv-label">Loot Slots</span>
+            <span className="stat-kv-val text-emerald">+{pack.backpackSlots} slots</span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Carry Bonus</span>
+            <span className="stat-kv-val text-cyan">
+              +{(pack.carryBonusG / 1000).toFixed(0)} kg
+            </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Item Size</span>
+            <span className="stat-kv-val">{pack.slotSize} slots</span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Weight</span>
+            <span className="stat-kv-val">{formatWeightKg(item)}</span>
           </div>
         </div>
       );
@@ -221,8 +307,8 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             <span className="stat-kv-val">{mod.slot.toUpperCase()}</span>
           </div>
           <div className="stat-kv">
-            <span className="stat-kv-label">Weight</span>
-            <span className="stat-kv-val">{formatWeightKg(item)}</span>
+            <span className="stat-kv-label">Size</span>
+            <span className="stat-kv-val">{mod.slotSize} slots</span>
           </div>
         </div>
       );
@@ -279,6 +365,73 @@ export const StashPanel: React.FC<StashPanelProps> = ({
     return null;
   };
 
+  const renderStashMagControls = (item: ItemInstance) => {
+    const magDef = getMagDef(item.defId);
+    if (!magDef) return null;
+    const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+    const loadedAmmoDef = item.loadedAmmoDefId ? getAmmoDef(item.loadedAmmoDefId) : undefined;
+    const compatDefs = AMMO_DEFS.filter(
+      (a) => a.caliber === magDef.caliber && getStashAmmoCount(stash, a.id) > 0
+    );
+    const chosenAmmoId =
+      selectedMagAmmoId && compatDefs.some((a) => a.id === selectedMagAmmoId)
+        ? selectedMagAmmoId
+        : compatDefs[0]?.id ?? '';
+
+    return (
+      <div className="bucket-list">
+        {loadedCount > 0 && (
+          <button
+            type="button"
+            className="tac-btn tac-btn-danger"
+            onClick={() => onUnloadMag(item.id)}
+          >
+            Unload → Stash ({loadedCount} {loadedAmmoDef?.grade.toUpperCase() ?? ''})
+          </button>
+        )}
+        {loadedCount > 0 && loadedCount < magDef.capacity && item.loadedAmmoDefId && (
+          <button
+            type="button"
+            className="tac-btn tac-btn-emerald"
+            disabled={getStashAmmoCount(stash, item.loadedAmmoDefId) <= 0}
+            onClick={() => onLoadMag(item.id, item.loadedAmmoDefId!)}
+          >
+            Top Up {loadedAmmoDef?.shortName ?? ''}
+          </button>
+        )}
+        {loadedCount === 0 && (
+          <div className="mag-controls-row">
+            <select
+              className="tac-select"
+              aria-label="Ammo type to load into stash magazine"
+              value={chosenAmmoId}
+              disabled={compatDefs.length === 0}
+              onChange={(e) => setSelectedMagAmmoId(e.target.value)}
+            >
+              {compatDefs.length === 0 ? (
+                <option value="">No {magDef.caliber} in stash</option>
+              ) : (
+                compatDefs.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.shortName} ({getStashAmmoCount(stash, a.id)}) · P{a.penPower}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              className="tac-btn tac-btn-emerald"
+              disabled={!chosenAmmoId}
+              onClick={() => onLoadMag(item.id, chosenAmmoId)}
+            >
+              Load Mag
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <section aria-label="Hideout stash">
       <div className="stash-toolbar">
@@ -304,11 +457,14 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             value={selectedOp?.id ?? ''}
             onChange={(e) => onSelectOperator(e.target.value)}
           >
-            {roster.map((op) => (
-              <option key={op.id} value={op.id}>
-                {op.name} ({getRoleDef(op.role).shortName})
-              </option>
-            ))}
+            {roster.map((op) => {
+              const sp = getOperatorRigSpace(op.loadout);
+              return (
+                <option key={op.id} value={op.id}>
+                  {op.name} ({getRoleDef(op.role).shortName}) · Rig {sp.usedSlots}/{sp.maxSlots}
+                </option>
+              );
+            })}
           </select>
         </div>
       </div>
@@ -323,9 +479,14 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                 const def = getItemDef(item.defId);
                 if (!def) return null;
                 const valDef = getValuableDef(item.defId);
+                const rigDef = getRigDef(item.defId);
+                const packDef = getBackpackDef(item.defId);
                 const isSelected = selectedItem?.id === item.id;
                 const qty = item.quantity;
                 const magCount = item.loadedCount;
+                const loadedAmmo = item.loadedAmmoDefId
+                  ? getAmmoDef(item.loadedAmmoDefId)
+                  : undefined;
 
                 return (
                   <button
@@ -336,6 +497,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                   >
                     <div className="item-tile-top">
                       <span className="tac-pill tac-pill-muted">{getCategoryTag(def.category)}</span>
+                      <span className="slot-badge mono">{getItemSlotSize(item)}s</span>
                       {valDef?.isContractItem && (
                         <span className="tac-pill tac-pill-amber">CONTRACT</span>
                       )}
@@ -347,11 +509,22 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                       {def.category === 'magazine' && (
                         <span className="mono text-cyan" style={{ fontSize: 11 }}>
                           {magCount ?? 0}/{def.capacity}
+                          {loadedAmmo ? ` ${loadedAmmo.grade.toUpperCase()}` : ''}
                         </span>
                       )}
                       {def.category === 'med' && (
                         <span className="mono text-emerald" style={{ fontSize: 11 }}>
                           {item.charges ?? def.charges}/{def.charges}
+                        </span>
+                      )}
+                      {rigDef && (
+                        <span className="mono text-cyan" style={{ fontSize: 11 }}>
+                          +{rigDef.rigSlots}s
+                        </span>
+                      )}
+                      {packDef && (
+                        <span className="mono text-emerald" style={{ fontSize: 11 }}>
+                          +{packDef.backpackSlots}s
                         </span>
                       )}
                     </div>
@@ -376,7 +549,12 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             <>
               <div>
                 <div className="slot-header">
-                  <span className="tac-pill tac-pill-muted">{getCategoryTag(selectedDef.category)}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="tac-pill tac-pill-muted">
+                      {getCategoryTag(selectedDef.category)}
+                    </span>
+                    <span className="slot-badge mono">{getItemSlotSize(selectedItem)}s</span>
+                  </div>
                   <span className="mono dim" style={{ fontSize: 11 }}>
                     {formatWeightKg(selectedItem)}
                   </span>
@@ -388,6 +566,8 @@ export const StashPanel: React.FC<StashPanelProps> = ({
               </div>
 
               {renderDetailStats(selectedItem)}
+
+              {selectedDef.category === 'magazine' && renderStashMagControls(selectedItem)}
 
               {selectedOp && (
                 <div className="bucket-list">
@@ -418,13 +598,31 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                       Equip Vest → {selectedOp.name}
                     </button>
                   )}
+                  {selectedDef.category === 'rig' && (
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-primary"
+                      onClick={() => onEquipItem(selectedOp.id, selectedItem.id, 'rig')}
+                    >
+                      Equip Rig → {selectedOp.name}
+                    </button>
+                  )}
+                  {selectedDef.category === 'backpack' && (
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-primary"
+                      onClick={() => onEquipItem(selectedOp.id, selectedItem.id, 'backpack')}
+                    >
+                      Equip Pack → {selectedOp.name}
+                    </button>
+                  )}
                   {selectedDef.category === 'ammo' && (
                     <button
                       type="button"
                       className="tac-btn tac-btn-primary"
                       onClick={() => onMoveToOperator(selectedOp.id, selectedItem.id, 'ammoPool')}
                     >
-                      Move to {selectedOp.name} Ammo Pool
+                      Move to {selectedOp.name} Rig ({selectedOpRigSpace?.usedSlots}/{selectedOpRigSpace?.maxSlots})
                     </button>
                   )}
                   {selectedDef.category === 'magazine' && (
@@ -433,7 +631,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                       className="tac-btn tac-btn-primary"
                       onClick={() => onMoveToOperator(selectedOp.id, selectedItem.id, 'rigMags')}
                     >
-                      Move to {selectedOp.name} Rig Mags
+                      Move to {selectedOp.name} Rig ({selectedOpRigSpace?.usedSlots}/{selectedOpRigSpace?.maxSlots})
                     </button>
                   )}
                   {selectedDef.category === 'med' && (
@@ -443,7 +641,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                         className="tac-btn tac-btn-primary"
                         onClick={() => onMoveToOperator(selectedOp.id, selectedItem.id, 'meds')}
                       >
-                        Equip Med → {selectedOp.name}
+                        Move to {selectedOp.name} Rig ({selectedOpRigSpace?.usedSlots}/{selectedOpRigSpace?.maxSlots})
                       </button>
                       {onQuickUseMed && isOperatorInjured(selectedOp) && (
                         <button

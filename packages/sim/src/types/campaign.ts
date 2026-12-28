@@ -91,7 +91,7 @@ export interface CampaignState {
   nextRaidSeq: number;
 }
 
-export type EquipmentSlot = 'weapon' | 'helmet' | 'vest';
+export type EquipmentSlot = 'weapon' | 'helmet' | 'vest' | 'rig' | 'backpack';
 export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags';
 
 export type CampaignCommand =
@@ -139,6 +139,18 @@ export type CampaignCommand =
   | {
       type: 'AUTO_PACK_MAGS';
       operatorId?: EntityId;
+    }
+  | {
+      type: 'UNLOAD_MAG';
+      magItemId: ItemInstanceId;
+      operatorId?: EntityId;
+    }
+  | {
+      type: 'LOAD_MAG';
+      magItemId: ItemInstanceId;
+      ammoDefId: ItemDefId;
+      operatorId?: EntityId;
+      count?: number;
     }
   | {
       type: 'SET_RAID_SEED';

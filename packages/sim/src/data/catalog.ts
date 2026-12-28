@@ -2,11 +2,13 @@ import type { ItemDefId } from '../types/common';
 import type {
   AmmoDef,
   ArmorDef,
+  BackpackDef,
   ItemCategory,
   ItemDef,
   MagazineDef,
   MedDef,
   ModDef,
+  RigDef,
   ValuableDef,
   WeaponDef,
 } from '../types/items';
@@ -37,6 +39,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
     reloadFastDropAp: 2,
     weightG: 2000,
     valueCredits: 1200,
+    slotSize: 3,
     description: 'Compact 9x19mm SMG built for room clearing and controlled 3-round bursts.',
   },
   {
@@ -64,6 +67,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
     reloadFastDropAp: 2,
     weightG: 3400,
     valueCredits: 1800,
+    slotSize: 4,
     description: 'Versatile 5.45x39mm service rifle with strong midrange precision and reliability.',
   },
   {
@@ -91,6 +95,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
     reloadFastDropAp: 2,
     weightG: 4200,
     valueCredits: 3200,
+    slotSize: 5,
     description: 'Semi-automatic 7.62x51mm designated marksman rifle. No burst mode.',
   },
   {
@@ -118,6 +123,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
     reloadFastDropAp: 2,
     weightG: 3600,
     valueCredits: 1600,
+    slotSize: 4,
     description: 'Magazine-fed 12ga tactical shotgun with devastating 2-shell bursts at CQB range.',
   },
 ];
@@ -140,6 +146,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 120,
     weightG: 12,
     valueCredits: 8,
+    slotSize: 1,
     description: 'Standard ball ammo; high flesh damage against unarmored targets.',
   },
   {
@@ -159,6 +166,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 120,
     weightG: 12,
     valueCredits: 22,
+    slotSize: 1,
     description: 'Hardened-core 9x19mm rounds capable of defeating Class 3 armor.',
   },
   {
@@ -178,6 +186,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 120,
     weightG: 11,
     valueCredits: 12,
+    slotSize: 1,
     description: 'Lead-core 5.45x39mm rounds with high stopping power vs soft targets.',
   },
   {
@@ -197,6 +206,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 120,
     weightG: 11,
     valueCredits: 32,
+    slotSize: 1,
     description: 'Tungsten-core rifle round built to pierce Class 3-4 tactical plates.',
   },
   {
@@ -216,6 +226,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 60,
     weightG: 24,
     valueCredits: 25,
+    slotSize: 1,
     description: 'Heavy full-metal-jacket rifle cartridge delivering severe tissue trauma.',
   },
   {
@@ -235,6 +246,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 60,
     weightG: 24,
     valueCredits: 60,
+    slotSize: 1,
     description: 'Armor-piercing 7.62x51mm match ammo designed to crack Class 4 armor.',
   },
   {
@@ -254,6 +266,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 48,
     weightG: 45,
     valueCredits: 14,
+    slotSize: 1,
     description: 'Heavy buckshot spread that shreds unarmored limbs and induces heavy bleeding.',
   },
   {
@@ -273,6 +286,7 @@ export const AMMO_DEFS: readonly AmmoDef[] = [
     maxStack: 48,
     weightG: 48,
     valueCredits: 38,
+    slotSize: 1,
     description: 'Sabot armor-piercing slug delivering crushing blunt and penetration force.',
   },
 ];
@@ -288,6 +302,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     compatibleWeaponDefIds: ['wpn_mp5k'],
     weightG: 180,
     valueCredits: 160,
+    slotSize: 2,
     description: 'Detachable 24-round curved magazine for the MP5-K.',
   },
   {
@@ -300,6 +315,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     compatibleWeaponDefIds: ['wpn_ak74m'],
     weightG: 230,
     valueCredits: 220,
+    slotSize: 2,
     description: 'Polymer 30-round magazine for the AK-74M.',
   },
   {
@@ -312,6 +328,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     compatibleWeaponDefIds: ['wpn_sr25'],
     weightG: 190,
     valueCredits: 280,
+    slotSize: 1,
     description: 'Precision steel 10-round box magazine for the SR-25.',
   },
   {
@@ -324,6 +341,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     compatibleWeaponDefIds: ['wpn_saiga12'],
     weightG: 320,
     valueCredits: 240,
+    slotSize: 2,
     description: 'Heavy polymer 8-shell box magazine for the Saiga-12.',
   },
 ];
@@ -338,6 +356,7 @@ export const MOD_DEFS: readonly ModDef[] = [
     noiseOverride: 5,
     weightG: 380,
     valueCredits: 950,
+    slotSize: 2,
     description: 'Hideout-fitted muzzle suppressor. Drops gunshot noise radius to 5 tiles.',
   },
   {
@@ -349,6 +368,7 @@ export const MOD_DEFS: readonly ModDef[] = [
     burstRecoilMultBp: 5000,
     weightG: 140,
     valueCredits: 600,
+    slotSize: 1,
     description: 'Hideout-fitted muzzle brake. Cuts burst recoil penalty in half.',
   },
   {
@@ -361,6 +381,7 @@ export const MOD_DEFS: readonly ModDef[] = [
     aimedAccBonusBp: 600,
     weightG: 210,
     valueCredits: 700,
+    slotSize: 1,
     description: 'Hideout-fitted reflex optic. Grants +6% accuracy on Snap and Aimed shots.',
   },
   {
@@ -375,6 +396,7 @@ export const MOD_DEFS: readonly ModDef[] = [
     cqbMaxTiles: 3,
     weightG: 420,
     valueCredits: 1350,
+    slotSize: 2,
     description: 'Hideout-fitted 4x optic. +12% Aimed accuracy, +2 vision, -5% accuracy at <=3 tiles.',
   },
 ];
@@ -390,6 +412,7 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['THORAX', 'ARMS'],
     weightG: 2800,
     valueCredits: 800,
+    slotSize: 3,
     description: 'Lightweight soft armor defending thorax and arms against FMJ threats.',
   },
   {
@@ -402,6 +425,7 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['THORAX', 'ARMS'],
     weightG: 4800,
     valueCredits: 1800,
+    slotSize: 4,
     description: 'Standard steel-plate carrier protecting thorax and arms.',
   },
   {
@@ -414,6 +438,7 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['THORAX', 'ARMS'],
     weightG: 7200,
     valueCredits: 3600,
+    slotSize: 4,
     description: 'Heavy ceramic assault vest built to absorb AP rifle fire.',
   },
   {
@@ -426,6 +451,7 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['HEAD'],
     weightG: 1100,
     valueCredits: 550,
+    slotSize: 2,
     description: 'Surplus ballistic helmet protecting against low-penetration headshots.',
   },
   {
@@ -438,6 +464,7 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['HEAD'],
     weightG: 1450,
     valueCredits: 1200,
+    slotSize: 2,
     description: 'Modern composite combat helmet with reliable Class 3 protection.',
   },
   {
@@ -450,7 +477,86 @@ export const ARMOR_DEFS: readonly ArmorDef[] = [
     protectedZones: ['HEAD'],
     weightG: 2400,
     valueCredits: 2600,
+    slotSize: 2,
     description: 'Heavy titanium assault helmet shielding the head from high-grade threats.',
+  },
+];
+
+export const RIG_DEFS: readonly RigDef[] = [
+  {
+    id: 'rig_scav_vest',
+    name: 'Scav Chest Rig',
+    shortName: 'Scav Rig',
+    category: 'rig',
+    rigSlots: 6,
+    carryBonusG: 1000,
+    weightG: 650,
+    valueCredits: 450,
+    slotSize: 3,
+    description: 'Simple canvas chest rig adding +6 quick-access slots and +1 kg carry capacity.',
+  },
+  {
+    id: 'rig_commando',
+    name: 'Commando Chest Rig',
+    shortName: 'Commando Rig',
+    category: 'rig',
+    rigSlots: 10,
+    carryBonusG: 2000,
+    weightG: 1100,
+    valueCredits: 1150,
+    slotSize: 4,
+    description: 'Balanced modular rig adding +10 quick-access slots and +2 kg carry capacity.',
+  },
+  {
+    id: 'rig_assault',
+    name: 'Tactical Assault Rig',
+    shortName: 'Assault Rig',
+    category: 'rig',
+    rigSlots: 16,
+    carryBonusG: 4000,
+    weightG: 1650,
+    valueCredits: 2200,
+    slotSize: 5,
+    description: 'Heavy load-bearing rig adding +16 quick-access slots and +4 kg carry capacity.',
+  },
+];
+
+export const BACKPACK_DEFS: readonly BackpackDef[] = [
+  {
+    id: 'pack_sling',
+    name: 'Tactical Sling Pack',
+    shortName: 'Sling Pack',
+    category: 'backpack',
+    backpackSlots: 6,
+    carryBonusG: 3000,
+    weightG: 500,
+    valueCredits: 400,
+    slotSize: 2,
+    description: 'Compact sling bag adding +6 backpack loot slots and +3 kg carry capacity.',
+  },
+  {
+    id: 'pack_daypack',
+    name: 'Berkut Daypack',
+    shortName: 'Daypack',
+    category: 'backpack',
+    backpackSlots: 12,
+    carryBonusG: 6000,
+    weightG: 1000,
+    valueCredits: 1100,
+    slotSize: 3,
+    description: 'Reliable field pack adding +12 backpack loot slots and +6 kg carry capacity.',
+  },
+  {
+    id: 'pack_raid',
+    name: 'Attack-2 Raid Pack',
+    shortName: 'Raid Pack',
+    category: 'backpack',
+    backpackSlots: 20,
+    carryBonusG: 12000,
+    weightG: 1900,
+    valueCredits: 2400,
+    slotSize: 4,
+    description: 'Large expedition rucksack adding +20 backpack loot slots and +12 kg carry capacity.',
   },
 ];
 
@@ -469,6 +575,7 @@ export const MED_DEFS: readonly MedDef[] = [
     analgesiaTurns: 0,
     weightG: 100,
     valueCredits: 150,
+    slotSize: 1,
     description: 'Stops bleeding on a target limb (2 AP).',
   },
   {
@@ -485,6 +592,7 @@ export const MED_DEFS: readonly MedDef[] = [
     analgesiaTurns: 0,
     weightG: 200,
     valueCredits: 260,
+    slotSize: 1,
     description: 'Stabilizes a fractured limb, clearing its penalty (3 AP).',
   },
   {
@@ -501,6 +609,7 @@ export const MED_DEFS: readonly MedDef[] = [
     analgesiaTurns: 0,
     weightG: 400,
     valueCredits: 650,
+    slotSize: 2,
     description: '2-charge trauma kit. Restores 45 HP and stops bleeding (3 AP per charge).',
   },
   {
@@ -517,6 +626,7 @@ export const MED_DEFS: readonly MedDef[] = [
     analgesiaTurns: 3,
     weightG: 80,
     valueCredits: 300,
+    slotSize: 1,
     description: 'Grants 3 turns of analgesia, suppressing fracture/blacked penalties (2 AP).',
   },
 ];
@@ -531,6 +641,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 250,
     valueCredits: 220,
+    slotSize: 1,
     description: 'High-grade steel fasteners salvaged from the yard.',
   },
   {
@@ -542,6 +653,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 750,
     valueCredits: 620,
+    slotSize: 2,
     description: 'Unopened pharmaceutical crate prized by hideout traders.',
   },
   {
@@ -553,6 +665,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 50,
     valueCredits: 750,
+    slotSize: 1,
     description: 'Identification tags recovered from hostile contractors.',
   },
   {
@@ -564,6 +677,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 900,
     valueCredits: 900,
+    slotSize: 2,
     description: 'Short-range encrypted transceiver with intact battery pack.',
   },
   {
@@ -575,6 +689,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 650,
     valueCredits: 1100,
+    slotSize: 2,
     description: 'Clean rangefinder glass recovered from depot storage.',
   },
   {
@@ -586,6 +701,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 200,
     valueCredits: 1950,
+    slotSize: 1,
     description: 'Luxury mechanical wristwatch kept inside an office safe.',
   },
   {
@@ -597,6 +713,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 300,
     valueCredits: 2400,
+    slotSize: 1,
     description: 'Hardened solid-state drive holding depot logistics manifests.',
   },
   {
@@ -608,6 +725,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 1400,
     valueCredits: 3600,
+    slotSize: 3,
     description: 'High-value compute accelerator stripped from facility racks.',
   },
   {
@@ -619,6 +737,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: false,
     weightG: 40,
     valueCredits: 4200,
+    slotSize: 1,
     description: 'Executive clearance card carried by the depot commander.',
   },
   {
@@ -630,6 +749,7 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     isContractItem: true,
     weightG: 350,
     valueCredits: 3000,
+    slotSize: 2,
     description: 'Contract objective dossier containing Flatov sector transit codes.',
   },
 ];
@@ -640,6 +760,8 @@ export const ALL_ITEM_DEFS: readonly ItemDef[] = [
   ...MAGAZINE_DEFS,
   ...MOD_DEFS,
   ...ARMOR_DEFS,
+  ...RIG_DEFS,
+  ...BACKPACK_DEFS,
   ...MED_DEFS,
   ...VALUABLE_DEFS,
 ];
@@ -678,6 +800,16 @@ export function getModDef(defId: ItemDefId): ModDef | undefined {
 export function getArmorDef(defId: ItemDefId): ArmorDef | undefined {
   const def = CATALOG[defId];
   return def && (def.category === 'armor' || def.category === 'helmet') ? def : undefined;
+}
+
+export function getRigDef(defId: ItemDefId): RigDef | undefined {
+  const def = CATALOG[defId];
+  return def && def.category === 'rig' ? def : undefined;
+}
+
+export function getBackpackDef(defId: ItemDefId): BackpackDef | undefined {
+  const def = CATALOG[defId];
+  return def && def.category === 'backpack' ? def : undefined;
 }
 
 export function getMedDef(defId: ItemDefId): MedDef | undefined {

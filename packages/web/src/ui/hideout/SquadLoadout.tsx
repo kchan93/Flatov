@@ -1,13 +1,22 @@
 import React, { useState } from 'react';
 import {
+  AMMO_DEFS,
+  BASE_LOOT_POUCH_SLOTS,
+  BASE_POCKET_SLOTS,
   XP_LEVEL_THRESHOLDS,
   getAmmoDef,
   getArmorDef,
-  getItemDef,
+  getBackpackCapacitySlots,
+  getBackpackDef,
+  getItemInstanceWeightG,
+  getItemSlotSize,
+  getLoadoutWeightG,
   getMagDef,
   getMedDef,
   getModDef,
   getOperatorMaxCarryCapacityG,
+  getOperatorRigSpace,
+  getRigDef,
   getRoleDef,
   getWeaponDef,
 } from '@flatov/sim';
@@ -15,6 +24,7 @@ import type {
   CampaignState,
   EntityId,
   EquipmentSlot,
+  ItemDefId,
   ItemInstance,
   ItemInstanceId,
   LoadoutBucket,
@@ -31,37 +41,18 @@ export interface SquadLoadoutProps {
   onSelectOperator: (operatorId: EntityId) => void;
   onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
+  onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
+  onLoadMag: (
+    magItemId: ItemInstanceId,
+    ammoDefId: ItemDefId,
+    operatorId?: EntityId,
+    count?: number
+  ) => void;
+  onEquipItem: (operatorId: EntityId, itemId: ItemInstanceId, slot: EquipmentSlot) => void;
   onUnequipItem: (operatorId: EntityId, slot: EquipmentSlot) => void;
   onMoveItemToStash: (operatorId: EntityId, itemId: ItemInstanceId, bucket: LoadoutBucket) => void;
   onAttachMod: (operatorId: EntityId, modItemId: ItemInstanceId, weaponItemId: ItemInstanceId) => void;
   onDetachMod: (operatorId: EntityId, slot: ModSlot, weaponItemId: ItemInstanceId) => void;
-}
-
-function itemWeightG(item: ItemInstance): number {
-  const def = getItemDef(item.defId);
-  if (!def) return 0;
-  let total =
-    def.category === 'ammo' || def.category === 'valuable'
-      ? def.weightG * Math.max(1, item.quantity ?? 1)
-      : def.weightG;
-  if (item.attachedMods?.muzzle) total += itemWeightG(item.attachedMods.muzzle);
-  if (item.attachedMods?.optic) total += itemWeightG(item.attachedMods.optic);
-  if (def.category === 'magazine' && (item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
-    const ammoDef = getAmmoDef(item.loadedAmmoDefId);
-    if (ammoDef) total += ammoDef.weightG * (item.loadedCount ?? 0);
-  }
-  return total;
-}
-
-function operatorLoadoutWeightG(entry: OperatorRosterEntry): number {
-  let total = 0;
-  if (entry.loadout.weapon) total += itemWeightG(entry.loadout.weapon);
-  if (entry.loadout.helmet) total += itemWeightG(entry.loadout.helmet);
-  if (entry.loadout.vest) total += itemWeightG(entry.loadout.vest);
-  for (const m of entry.loadout.meds) total += itemWeightG(m);
-  for (const a of entry.loadout.ammoPool) total += itemWeightG(a);
-  for (const mag of entry.loadout.rigMags) total += itemWeightG(mag);
-  return total;
 }
 
 function xpProgressPct(xp: number, level: number): number {
@@ -72,18 +63,37 @@ function xpProgressPct(xp: number, level: number): number {
   return Math.max(0, Math.min(100, ((xp - floorXp) / Math.max(1, nextXp - floorXp)) * 100));
 }
 
+function getAvailableAmmoCount(
+  op: OperatorRosterEntry,
+  stash: readonly ItemInstance[],
+  ammoDefId: ItemDefId
+): number {
+  let total = 0;
+  for (const s of op.loadout.ammoPool) {
+    if (s.defId === ammoDefId) total += Math.max(0, Math.trunc(s.quantity ?? 0));
+  }
+  for (const s of stash) {
+    if (s.defId === ammoDefId) total += Math.max(0, Math.trunc(s.quantity ?? 0));
+  }
+  return total;
+}
+
 export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   campaign,
   selectedOperatorId,
   onSelectOperator,
   onSetReloadMode,
   onAutoPackMags,
+  onUnloadMag,
+  onLoadMag,
+  onEquipItem,
   onUnequipItem,
   onMoveItemToStash,
   onAttachMod,
   onDetachMod,
 }) => {
   const [modDrawerOpen, setModDrawerOpen] = useState(false);
+  const [selectedAmmoByMagId, setSelectedAmmoByMagId] = useState<Record<string, ItemDefId>>({});
 
   const selectedOp =
     campaign.roster.find((op) => op.id === selectedOperatorId) ?? campaign.roster[0];
@@ -93,11 +103,23 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   }
 
   const roleDef = getRoleDef(selectedOp.role);
-  const weightG = operatorLoadoutWeightG(selectedOp);
-  const maxWeightG = getOperatorMaxCarryCapacityG(selectedOp.role, selectedOp.level);
+  const weightG = getLoadoutWeightG(
+    selectedOp.loadout,
+    campaign.reloadMode === 'pool' ? selectedOp.poolLoadedAmmoDefId : undefined,
+    campaign.reloadMode === 'pool' ? selectedOp.poolLoadedCount : 0
+  );
+  const maxWeightG = getOperatorMaxCarryCapacityG(
+    selectedOp.role,
+    selectedOp.level,
+    selectedOp.loadout
+  );
   const weightPct = maxWeightG > 0 ? (weightG / maxWeightG) * 100 : 0;
   const weightTier = weightPct > 100 ? 'OVERWEIGHT' : weightPct > 70 ? 'HEAVY' : 'NORMAL';
   const weightColor = weightPct > 100 ? 'crimson' : weightPct > 70 ? 'amber' : 'emerald';
+
+  const rigSpace = getOperatorRigSpace(selectedOp.loadout);
+  const rigPct = rigSpace.maxSlots > 0 ? (rigSpace.usedSlots / rigSpace.maxSlots) * 100 : 0;
+  const packSlots = getBackpackCapacitySlots(selectedOp.loadout);
 
   const weapon = selectedOp.loadout.weapon;
   const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
@@ -112,6 +134,13 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   const helmetDef = helmet ? getArmorDef(helmet.defId) : undefined;
   const vest = selectedOp.loadout.vest;
   const vestDef = vest ? getArmorDef(vest.defId) : undefined;
+  const rig = selectedOp.loadout.rig;
+  const rigDef = rig ? getRigDef(rig.defId) : undefined;
+  const backpack = selectedOp.loadout.backpack;
+  const backpackDef = backpack ? getBackpackDef(backpack.defId) : undefined;
+
+  const stashRigs = campaign.stash.filter((item) => getRigDef(item.defId) !== undefined);
+  const stashPacks = campaign.stash.filter((item) => getBackpackDef(item.defId) !== undefined);
 
   return (
     <section aria-label="Squad loadout management">
@@ -140,7 +169,7 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
           <span className="reload-tooltip">
             {campaign.reloadMode === 'pool'
               ? 'Simplified Pool: reload directly from loose carried rounds by ammo grade. Faster to manage.'
-              : 'Physical Magazines: track individual rig mags, tactical vs fast-drop reloads, and pack loose ammo.'}
+              : 'Physical Magazines: track individual rig mags, unload/load chosen ammo, and use tac vs fast-drop reloads.'}
           </span>
         </div>
 
@@ -161,6 +190,8 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
           const rDef = getRoleDef(op.role);
           const isSelected = op.id === selectedOp.id;
           const opPct = xpProgressPct(op.xp, op.level);
+          const opRig = getOperatorRigSpace(op.loadout);
+          const opPackMax = getBackpackCapacitySlots(op.loadout);
           return (
             <button
               key={op.id}
@@ -176,7 +207,9 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   <span className="op-name">{op.name}</span>
                   <span className="tac-pill tac-pill-muted">{rDef.shortName}</span>
                 </div>
-                <div className="slot-item-sub">{rDef.name}</div>
+                <div className="slot-item-sub mono">
+                  Rig {opRig.usedSlots}/{opRig.maxSlots} · Pack {opPackMax}s
+                </div>
                 <div className="weight-meter-row">
                   <span className="mono text-amber" style={{ fontSize: 10 }}>
                     Lv {op.level}
@@ -197,7 +230,7 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
       {/* Active Operator Loadout Detail */}
       <div className="loadout-grid">
         <div className="loadout-column">
-          {/* Weight & Role Header */}
+          {/* Weight & Capacity Header */}
           <div className="slot-card tac-panel">
             <div className="slot-header">
               <div>
@@ -236,13 +269,26 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   style={{ width: `${Math.min(100, weightPct)}%` }}
                 />
               </div>
-              <div className="slot-item-sub">
-                {weightTier === 'OVERWEIGHT'
-                  ? '-4 AP & sprint disabled (>100%). Drop weight or move items to stash.'
-                  : weightTier === 'HEAVY'
-                    ? '-2 AP penalty (71–100% capacity).'
-                    : 'No encumbrance penalty (≤70% capacity).'}
+            </div>
+
+            <div className="capacity-pills">
+              <div className="weight-meter" style={{ flex: 1, minWidth: 140 }}>
+                <div className="weight-meter-row">
+                  <span className="dim">Rig + Pockets</span>
+                  <span className="mono">
+                    {rigSpace.usedSlots}/{rigSpace.maxSlots} slots
+                  </span>
+                </div>
+                <div className="tac-bar">
+                  <div
+                    className={`tac-bar-fill ${rigPct > 95 ? 'amber' : 'cyan'}`}
+                    style={{ width: `${Math.min(100, rigPct)}%` }}
+                  />
+                </div>
               </div>
+              <span className="tac-pill tac-pill-emerald mono">
+                Backpack: {packSlots} loot slots
+              </span>
             </div>
           </div>
 
@@ -279,11 +325,13 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                     <span className="slot-item-sub mono">
                       {weaponDef.caliber} · {weaponDef.magCapacity}rd · Noise{' '}
                       {muzzleDef?.noiseOverride ?? weaponDef.noiseRadius}t
-                      {weaponDef.burstCount === 0 ? ' · SEMI ONLY' : ` · ${weaponDef.burstCount}-rd Burst`}
+                      {weaponDef.burstCount === 0
+                        ? ' · SEMI ONLY'
+                        : ` · ${weaponDef.burstCount}-rd Burst`}
                     </span>
                   </div>
                   <span className="mono dim" style={{ fontSize: 11 }}>
-                    {(itemWeightG(weapon) / 1000).toFixed(2)} kg
+                    {(getItemInstanceWeightG(weapon) / 1000).toFixed(2)} kg
                   </span>
                 </div>
                 <div className="mod-chips">
@@ -354,14 +402,117 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
               )}
             </div>
           </div>
+
+          {/* Load-Bearing Gear: Tactical Rig & Backpack */}
+          <div className="dock-grid-2">
+            <div className="slot-card tac-panel">
+              <div className="slot-header">
+                <span className="tac-section-title">Tactical Rig</span>
+                {rig && (
+                  <button
+                    type="button"
+                    className="tac-btn tac-btn-sm"
+                    title="Excess items automatically move to stash"
+                    onClick={() => onUnequipItem(selectedOp.id, 'rig')}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {rig && rigDef ? (
+                <div>
+                  <div className="slot-item-name">{rigDef.shortName}</div>
+                  <div className="slot-item-sub mono">
+                    +{rigDef.rigSlots} slots ({rigSpace.maxSlots} total) · +
+                    {(rigDef.carryBonusG / 1000).toFixed(0)} kg
+                  </div>
+                </div>
+              ) : (
+                <div className="slot-item-sub dim">
+                  Pockets only ({BASE_POCKET_SLOTS} slots)
+                </div>
+              )}
+              {stashRigs.length > 0 && (
+                <select
+                  className="tac-select gear-swap-select"
+                  aria-label="Equip rig from stash"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) onEquipItem(selectedOp.id, e.target.value, 'rig');
+                  }}
+                >
+                  <option value="">Swap rig from stash…</option>
+                  {stashRigs.map((item) => {
+                    const def = getRigDef(item.defId);
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {def?.shortName ?? item.defId} (+{def?.rigSlots ?? 0}s, +
+                        {((def?.carryBonusG ?? 0) / 1000).toFixed(0)} kg)
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+            </div>
+
+            <div className="slot-card tac-panel">
+              <div className="slot-header">
+                <span className="tac-section-title">Backpack</span>
+                {backpack && (
+                  <button
+                    type="button"
+                    className="tac-btn tac-btn-sm"
+                    onClick={() => onUnequipItem(selectedOp.id, 'backpack')}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {backpack && backpackDef ? (
+                <div>
+                  <div className="slot-item-name">{backpackDef.shortName}</div>
+                  <div className="slot-item-sub mono">
+                    +{backpackDef.backpackSlots} slots ({packSlots} total) · +
+                    {(backpackDef.carryBonusG / 1000).toFixed(0)} kg
+                  </div>
+                </div>
+              ) : (
+                <div className="slot-item-sub dim">
+                  Utility pouch only ({BASE_LOOT_POUCH_SLOTS} slots)
+                </div>
+              )}
+              {stashPacks.length > 0 && (
+                <select
+                  className="tac-select gear-swap-select"
+                  aria-label="Equip backpack from stash"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) onEquipItem(selectedOp.id, e.target.value, 'backpack');
+                  }}
+                >
+                  <option value="">Swap pack from stash…</option>
+                  {stashPacks.map((item) => {
+                    const def = getBackpackDef(item.defId);
+                    return (
+                      <option key={item.id} value={item.id}>
+                        {def?.shortName ?? item.defId} (+{def?.backpackSlots ?? 0}s, +
+                        {((def?.carryBonusG ?? 0) / 1000).toFixed(0)} kg)
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+            </div>
+          </div>
         </div>
 
-        {/* Right Column: Meds & Ammo Pool / Rig Mags */}
+        {/* Right Column: Rig Magazines, Loose Ammo & Meds */}
         <div className="loadout-column">
+          {/* Rig Magazines (always visible so player can unload & load ammo in either mode) */}
           <div className="slot-card tac-panel">
             <div className="slot-header">
               <span className="tac-section-title">
-                {campaign.reloadMode === 'magazines' ? 'Rig Magazines' : 'Ammo Pool'}
+                Rig Magazines ({selectedOp.loadout.rigMags.length})
               </span>
               {campaign.reloadMode === 'magazines' && (
                 <button
@@ -369,60 +520,158 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   className="tac-btn tac-btn-sm tac-btn-cyan"
                   onClick={() => onAutoPackMags(selectedOp.id)}
                 >
-                  Pack Operator
+                  Auto-Pack
                 </button>
               )}
             </div>
 
-            {campaign.reloadMode === 'pool' ? (
-              selectedOp.loadout.ammoPool.length === 0 ? (
-                <div className="tac-empty">No ammo in pool. Move ammo from Stash.</div>
-              ) : (
-                <div className="bucket-list">
-                  {selectedOp.loadout.ammoPool.map((stack) => {
-                    const ammoDef = getAmmoDef(stack.defId);
-                    return (
-                      <div key={stack.id} className="slot-item-row">
-                        <div className="slot-item-meta">
-                          <span className="slot-item-name">{ammoDef?.name ?? stack.defId}</span>
-                          <span className="slot-item-sub mono">
-                            x{stack.quantity ?? 0} rd · Pen {ammoDef?.penPower ?? 0}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="tac-btn tac-btn-sm"
-                          onClick={() => onMoveItemToStash(selectedOp.id, stack.id, 'ammoPool')}
-                        >
-                          Stash
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            ) : selectedOp.loadout.rigMags.length === 0 ? (
+            {selectedOp.loadout.rigMags.length === 0 ? (
               <div className="tac-empty">No magazines in rig. Move mags from Stash.</div>
             ) : (
               <div className="bucket-list">
                 {selectedOp.loadout.rigMags.map((mag) => {
                   const magDef = getMagDef(mag.defId);
+                  if (!magDef) return null;
+                  const loadedCount = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
                   const loadedAmmo = mag.loadedAmmoDefId
                     ? getAmmoDef(mag.loadedAmmoDefId)
                     : undefined;
+                  const isActive =
+                    campaign.reloadMode === 'magazines' && selectedOp.activeMagItemId === mag.id;
+                  const compatAmmoDefs = AMMO_DEFS.filter(
+                    (a) =>
+                      a.caliber === magDef.caliber &&
+                      getAvailableAmmoCount(selectedOp, campaign.stash, a.id) > 0
+                  );
+                  const chosenAmmoId =
+                    selectedAmmoByMagId[mag.id] &&
+                    compatAmmoDefs.some((a) => a.id === selectedAmmoByMagId[mag.id])
+                      ? selectedAmmoByMagId[mag.id]!
+                      : compatAmmoDefs[0]?.id ?? '';
+                  const isPartial = loadedCount > 0 && loadedCount < magDef.capacity;
+                  const isFull = loadedCount >= magDef.capacity;
+
                   return (
-                    <div key={mag.id} className="slot-item-row">
+                    <div key={mag.id} className="mag-card-row">
+                      <div className="slot-header">
+                        <div className="slot-item-meta">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                            <span className="slot-item-name">{magDef.shortName}</span>
+                            <span className="slot-badge mono">{getItemSlotSize(mag)}s</span>
+                            {isActive && <span className="tac-pill tac-pill-amber">IN GUN</span>}
+                          </div>
+                          <span className="slot-item-sub mono">
+                            {loadedCount}/{magDef.capacity} rd
+                            {loadedAmmo
+                              ? ` · ${loadedAmmo.shortName} (Pen ${loadedAmmo.penPower})`
+                              : ' · EMPTY'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm"
+                          onClick={() => onMoveItemToStash(selectedOp.id, mag.id, 'rigMags')}
+                        >
+                          Stash
+                        </button>
+                      </div>
+
+                      <div className="mag-controls-row">
+                        {loadedCount > 0 && (
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm tac-btn-danger"
+                            onClick={() => onUnloadMag(mag.id, selectedOp.id)}
+                          >
+                            Unload
+                          </button>
+                        )}
+                        {isPartial && mag.loadedAmmoDefId && (
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm tac-btn-emerald"
+                            disabled={
+                              getAvailableAmmoCount(
+                                selectedOp,
+                                campaign.stash,
+                                mag.loadedAmmoDefId
+                              ) <= 0
+                            }
+                            onClick={() =>
+                              onLoadMag(mag.id, mag.loadedAmmoDefId!, selectedOp.id)
+                            }
+                          >
+                            Top Up {loadedAmmo?.grade.toUpperCase()}
+                          </button>
+                        )}
+                        {!isFull && loadedCount === 0 && (
+                          <>
+                            <select
+                              className="tac-select"
+                              aria-label={`Select ammo for ${magDef.shortName}`}
+                              value={chosenAmmoId}
+                              disabled={compatAmmoDefs.length === 0}
+                              onChange={(e) =>
+                                setSelectedAmmoByMagId((prev) => ({
+                                  ...prev,
+                                  [mag.id]: e.target.value,
+                                }))
+                              }
+                            >
+                              {compatAmmoDefs.length === 0 ? (
+                                <option value="">No {magDef.caliber} ammo</option>
+                              ) : (
+                                compatAmmoDefs.map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.shortName} ({getAvailableAmmoCount(selectedOp, campaign.stash, a.id)}) · P{a.penPower}
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                            <button
+                              type="button"
+                              className="tac-btn tac-btn-sm tac-btn-emerald"
+                              disabled={!chosenAmmoId}
+                              onClick={() => onLoadMag(mag.id, chosenAmmoId, selectedOp.id)}
+                            >
+                              Load
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Loose Ammo Pool */}
+          <div className="slot-card tac-panel">
+            <span className="tac-section-title">
+              Loose Ammo ({selectedOp.loadout.ammoPool.length} stacks)
+            </span>
+            {selectedOp.loadout.ammoPool.length === 0 ? (
+              <div className="tac-empty">No loose ammo carried. Move ammo from Stash.</div>
+            ) : (
+              <div className="bucket-list">
+                {selectedOp.loadout.ammoPool.map((stack) => {
+                  const ammoDef = getAmmoDef(stack.defId);
+                  return (
+                    <div key={stack.id} className="slot-item-row">
                       <div className="slot-item-meta">
-                        <span className="slot-item-name">{magDef?.shortName ?? mag.defId}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="slot-item-name">{ammoDef?.name ?? stack.defId}</span>
+                          <span className="slot-badge mono">{getItemSlotSize(stack)}s</span>
+                        </div>
                         <span className="slot-item-sub mono">
-                          {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'} rd
-                          {loadedAmmo ? ` · ${loadedAmmo.grade.toUpperCase()}` : ' · EMPTY'}
+                          x{stack.quantity ?? 0} rd · Pen {ammoDef?.penPower ?? 0}
                         </span>
                       </div>
                       <button
                         type="button"
                         className="tac-btn tac-btn-sm"
-                        onClick={() => onMoveItemToStash(selectedOp.id, mag.id, 'rigMags')}
+                        onClick={() => onMoveItemToStash(selectedOp.id, stack.id, 'ammoPool')}
                       >
                         Stash
                       </button>
@@ -433,8 +682,11 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
             )}
           </div>
 
+          {/* Medical Pouch */}
           <div className="slot-card tac-panel">
-            <span className="tac-section-title">Medical Pouch ({selectedOp.loadout.meds.length})</span>
+            <span className="tac-section-title">
+              Medical Pouch ({selectedOp.loadout.meds.length})
+            </span>
             {selectedOp.loadout.meds.length === 0 ? (
               <div className="tac-empty">No meds equipped. Add Bandages, Splints, or IFAKs.</div>
             ) : (
@@ -444,7 +696,10 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   return (
                     <div key={med.id} className="slot-item-row">
                       <div className="slot-item-meta">
-                        <span className="slot-item-name">{medDef?.name ?? med.defId}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="slot-item-name">{medDef?.name ?? med.defId}</span>
+                          <span className="slot-badge mono">{getItemSlotSize(med)}s</span>
+                        </div>
                         <span className="slot-item-sub mono">
                           {med.charges ?? medDef?.charges ?? 1}/{medDef?.charges ?? 1} chg ·{' '}
                           {medDef ? Math.max(1, medDef.apCost - roleDef.medApDiscount) : 2} AP

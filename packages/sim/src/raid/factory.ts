@@ -16,6 +16,7 @@ import {
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
 import { getEnemyTemplate } from '../data/enemies';
+import { sanitizeLoadout } from '../data/inventory';
 import {
   BASE_VISION_RANGE,
   getOperatorMaxAp,
@@ -52,6 +53,8 @@ const LOOT_POOL_CRATE_T2: readonly ItemDefId[] = [
   'ammo_762_fmj',
   'med_splint',
   'med_painkiller',
+  'rig_scav_vest',
+  'pack_sling',
 ];
 
 const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
@@ -62,6 +65,8 @@ const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
   'ammo_12ga_ap20',
   'arm_c3_tac',
   'hlm_c3_ach',
+  'rig_commando',
+  'pack_daypack',
   'mod_red_dot',
   'mod_compensator',
 ];
@@ -75,6 +80,8 @@ const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
   'mod_acog_4x',
   'arm_c4_heavy',
   'hlm_c4_altyn',
+  'rig_assault',
+  'pack_raid',
 ];
 
 const LOOT_POOL_SAFE: readonly ItemDefId[] = [
@@ -134,6 +141,8 @@ function scanMaxItemSeqFromRoster(roster: readonly OperatorRosterEntry[]): numbe
     track(op.loadout.weapon);
     track(op.loadout.helmet);
     track(op.loadout.vest);
+    track(op.loadout.rig);
+    track(op.loadout.backpack);
     for (const item of op.loadout.meds) {
       track(item);
     }
@@ -196,7 +205,7 @@ function buildOperatorFromRoster(
   const opticVision = opticItem ? (getModDef(opticItem.defId)?.visionBonus ?? 0) : 0;
 
   const visionRange = BASE_VISION_RANGE + roleDef.visionBonus + opticVision;
-  const carryCapacityG = getOperatorMaxCarryCapacityG(entry.role, entry.level);
+  const carryCapacityG = getOperatorMaxCarryCapacityG(entry.role, entry.level, loadout);
   const maxAp = getOperatorMaxAp(entry.level);
 
   let activeAmmoDefId = entry.activeAmmoDefId;
@@ -490,6 +499,8 @@ export function createInitialRaidState(
 
     const vest = tpl.vestDefId ? allocItem(tpl.vestDefId) : null;
     const helmet = tpl.helmetDefId ? allocItem(tpl.helmetDefId) : null;
+    const rig = tpl.rigDefId ? allocItem(tpl.rigDefId) : null;
+    const backpack = tpl.backpackDefId ? allocItem(tpl.backpackDefId) : null;
     const meds = tpl.medDefIds.map((medId) => allocItem(medId));
     const rigMags: ItemInstance[] = [];
     for (let m = 0; m < tpl.magCount; m++) {
@@ -530,6 +541,8 @@ export function createInitialRaidState(
         weapon,
         helmet,
         vest,
+        rig,
+        backpack,
         meds,
         ammoPool,
         rigMags,
@@ -599,5 +612,35 @@ export function createInitialRaidState(
     nextNoiseSeq: 1,
     contractItemRecovered: false,
     raidOver: false,
+  };
+}
+
+/**
+ * Normalizes persisted RaidState loadouts so older in-progress saves missing
+ * rig/backpack fields load safely without runtime crashes.
+ */
+export function sanitizeRaidState(raw: RaidState): RaidState {
+  return {
+    ...raw,
+    operators: Array.isArray(raw.operators)
+      ? raw.operators.map((op) => {
+          const loadout = sanitizeLoadout(op.loadout);
+          return {
+            ...op,
+            loadout,
+            carryCapacityG:
+              op.carryCapacityG > 0
+                ? op.carryCapacityG
+                : getOperatorMaxCarryCapacityG(op.role, op.level, loadout),
+          };
+        })
+      : [],
+    enemies: Array.isArray(raw.enemies)
+      ? raw.enemies.map((enemy) => ({
+          ...enemy,
+          loadout: sanitizeLoadout(enemy.loadout),
+        }))
+      : [],
+    squadLoot: Array.isArray(raw.squadLoot) ? raw.squadLoot : [],
   };
 }

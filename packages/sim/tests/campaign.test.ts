@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   AMMO_DEFS,
   ARMOR_DEFS,
+  BACKPACK_DEFS,
   BASE_OPERATOR_LIMBS,
   MAGAZINE_DEFS,
   MED_DEFS,
   MOD_DEFS,
+  RIG_DEFS,
   WEAPON_DEFS,
+  getBackpackCapacitySlots,
   getLevelBonuses,
   getMagDef,
+  getOperatorMaxCarryCapacityG,
+  getOperatorRigSpace,
   getWeaponDef,
   isMagCompatibleWithWeapon,
 } from '../src/data/index';
@@ -29,6 +34,7 @@ import {
   getItemSellPrice,
   getSquadClinicHealCost,
   isEmergencyGrantEligible,
+  sanitizeCampaignState,
   stepCampaign,
   syncCampaignToReloadMode,
 } from '../src/campaign/index';
@@ -52,6 +58,8 @@ function collectAllItemIds(state: CampaignState): string[] {
     push(op.loadout.weapon);
     push(op.loadout.helmet);
     push(op.loadout.vest);
+    push(op.loadout.rig);
+    push(op.loadout.backpack);
     for (const item of op.loadout.meds) {
       push(item);
     }
@@ -87,6 +95,8 @@ describe('campaign factory', () => {
       expect(op.loadout.weapon).not.toBeNull();
       expect(op.loadout.vest?.defId).toBe('arm_c2_light');
       expect(op.loadout.helmet?.defId).toBe('hlm_c2_pasgt');
+      expect(op.loadout.rig?.defId).toBe('rig_commando');
+      expect(op.loadout.backpack?.defId).toBe('pack_daypack');
       expect(op.loadout.meds.length).toBeGreaterThanOrEqual(2);
       expect(op.loadout.ammoPool.length).toBe(2);
       expect(op.loadout.rigMags.length).toBe(3);
@@ -102,10 +112,14 @@ describe('campaign factory', () => {
       }
     }
 
-    // Stash contains full backup squad weapons/armor/helmets, spare meds, FMJ/AP ammo, mods, and spare mags
+    // Stash contains full backup squad weapons/armor/helmets/rigs/packs, spare meds, FMJ/AP ammo, mods, and spare mags
     expect(campaign.stash.filter((i) => getWeaponDef(i.defId) !== undefined)).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'arm_c2_light')).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'hlm_c2_pasgt')).toHaveLength(4);
+    expect(campaign.stash.filter((i) => i.defId === 'rig_commando')).toHaveLength(2);
+    expect(campaign.stash.filter((i) => i.defId === 'rig_scav_vest')).toHaveLength(2);
+    expect(campaign.stash.filter((i) => i.defId === 'pack_daypack')).toHaveLength(2);
+    expect(campaign.stash.filter((i) => i.defId === 'pack_sling')).toHaveLength(2);
     expect(campaign.stash.filter((i) => i.defId === 'med_ifak')).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'med_bandage')).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'ammo_545_ap')).toHaveLength(1);
@@ -126,13 +140,15 @@ describe('campaign factory', () => {
     expect(createInitialContract(2).rewardItemDefId).toBe('mod_suppressor');
     expect(createInitialContract(3).rewardItemDefId).toBe('arm_c4_heavy');
 
-    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, and med
+    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, rig, backpack, and med
     const expectedOfferCount =
       WEAPON_DEFS.length +
       AMMO_DEFS.length +
       MAGAZINE_DEFS.length +
       MOD_DEFS.length +
       ARMOR_DEFS.length +
+      RIG_DEFS.length +
+      BACKPACK_DEFS.length +
       MED_DEFS.length;
     const offers = createInitialTraderOffers();
     expect(offers.length).toBe(expectedOfferCount);
@@ -659,6 +675,8 @@ describe('applyRaidResult and emergency grant recovery', () => {
     expect(nextOp2.loadout.weapon).toBeNull();
     expect(nextOp2.loadout.helmet).toBeNull();
     expect(nextOp2.loadout.vest).toBeNull();
+    expect(nextOp2.loadout.rig).toBeNull();
+    expect(nextOp2.loadout.backpack).toBeNull();
     expect(nextOp2.loadout.meds).toEqual([]);
     expect(nextOp2.loadout.ammoPool).toEqual([]);
     expect(nextOp2.loadout.rigMags).toEqual([]);
@@ -751,6 +769,8 @@ describe('applyRaidResult and emergency grant recovery', () => {
       expect(op.limbs.ARMS.fractured).toBe(false);
       expect(op.limbs.LEGS.fractured).toBe(false);
       expect(op.loadout.weapon?.defId).toBe('wpn_mp5k');
+      expect(op.loadout.rig?.defId).toBe('rig_scav_vest');
+      expect(op.loadout.backpack?.defId).toBe('pack_sling');
       expect(op.loadout.meds.some((m) => m.defId === 'med_bandage')).toBe(true);
       expect(op.loadout.rigMags.length).toBe(2);
       for (const mag of op.loadout.rigMags) {
@@ -763,5 +783,172 @@ describe('applyRaidResult and emergency grant recovery', () => {
 
     // No longer eligible immediately after grant
     expect(isEmergencyGrantEligible(state)).toBe(false);
+  });
+});
+
+describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/load', () => {
+  it('updates capacities when swapping rigs/packs, spills excess rig items safely, and enforces rig slots', () => {
+    let state = createInitialCampaign();
+    const initialAmmo = countTotalAmmoByDefId(state);
+    const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
+
+    const baseCapG = getOperatorMaxCarryCapacityG(rifleman.role, rifleman.level);
+    expect(getOperatorMaxCarryCapacityG(rifleman.role, rifleman.level, rifleman.loadout)).toBe(
+      baseCapG + 2000 + 6000
+    );
+    expect(getOperatorRigSpace(rifleman.loadout).maxSlots).toBe(14);
+    expect(getBackpackCapacitySlots(rifleman.loadout)).toBe(14);
+
+    // Unequipping rig spills excess items cleanly to stash with zero ammo loss.
+    const unequipRig = stepCampaign(state, {
+      type: 'UNEQUIP_ITEM',
+      operatorId: rifleman.id,
+      slot: 'rig',
+    });
+    expect(unequipRig.ok).toBe(true);
+    state = unequipRig.nextState;
+    const bareRfl = state.roster.find((op) => op.id === rifleman.id)!;
+    expect(bareRfl.loadout.rig).toBeNull();
+    expect(getOperatorRigSpace(bareRfl.loadout).maxSlots).toBe(4);
+    expect(getOperatorRigSpace(bareRfl.loadout).usedSlots).toBeLessThanOrEqual(4);
+    expect(countTotalAmmoByDefId(state)).toEqual(initialAmmo);
+
+    // Moving extra bulky IFAK (2s) into a nearly-full pockets-only loadout must be rejected.
+    while (getOperatorRigSpace(state.roster.find((op) => op.id === rifleman.id)!.loadout).freeSlots >= 2) {
+      const stashIfak = state.stash.find((i) => i.defId === 'med_ifak');
+      if (!stashIfak) break;
+      const mv = stepCampaign(state, {
+        type: 'MOVE_ITEM_TO_OPERATOR',
+        operatorId: rifleman.id,
+        itemId: stashIfak.id,
+        bucket: 'meds',
+      });
+      expect(mv.ok).toBe(true);
+      state = mv.nextState;
+    }
+    const extraIfak = state.stash.find((i) => i.defId === 'med_ifak')!;
+    const overflowMove = stepCampaign(state, {
+      type: 'MOVE_ITEM_TO_OPERATOR',
+      operatorId: rifleman.id,
+      itemId: extraIfak.id,
+      bucket: 'meds',
+    });
+    expect(overflowMove.ok).toBe(false);
+
+    // Equipping Assault Rig & Raid Pack raises slot and weight caps immediately.
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_rig_assault' }).nextState;
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_pack_raid' }).nextState;
+    const assaultRig = state.stash.find((i) => i.defId === 'rig_assault')!;
+    const raidPack = state.stash.find((i) => i.defId === 'pack_raid')!;
+    state = stepCampaign(state, {
+      type: 'EQUIP_ITEM',
+      operatorId: rifleman.id,
+      itemId: assaultRig.id,
+      slot: 'rig',
+    }).nextState;
+    state = stepCampaign(state, {
+      type: 'EQUIP_ITEM',
+      operatorId: rifleman.id,
+      itemId: raidPack.id,
+      slot: 'backpack',
+    }).nextState;
+    const gearedRfl = state.roster.find((op) => op.id === rifleman.id)!;
+    expect(getOperatorRigSpace(gearedRfl.loadout).maxSlots).toBe(20);
+    expect(getBackpackCapacitySlots(gearedRfl.loadout)).toBe(22);
+    expect(getOperatorMaxCarryCapacityG(gearedRfl.role, gearedRfl.level, gearedRfl.loadout)).toBe(
+      baseCapG + 4000 + 12000
+    );
+  });
+
+  it('upgrades v1 saves seamlessly via sanitizeCampaignState', () => {
+    const v2 = createInitialCampaign();
+    const v1 = JSON.parse(JSON.stringify(v2)) as CampaignState;
+    v1.version = 1;
+    v1.traderOffers = v1.traderOffers.filter((o) => o.category !== 'rig' && o.category !== 'backpack');
+    for (const op of v1.roster) {
+      const legacy = op.loadout as unknown as Record<string, unknown>;
+      delete legacy.rig;
+      delete legacy.backpack;
+    }
+
+    const migrated = sanitizeCampaignState(v1);
+    expect(migrated.version).toBe(2);
+    for (const op of migrated.roster) {
+      expect(op.loadout.rig?.defId).toBe('rig_commando');
+      expect(op.loadout.backpack?.defId).toBe('pack_daypack');
+    }
+    expect(migrated.traderOffers.some((o) => o.defId === 'rig_assault')).toBe(true);
+    expect(migrated.traderOffers.some((o) => o.defId === 'pack_raid')).toBe(true);
+  });
+
+  it('unloads and loads chosen ammo grades in both operator rigs and stash while conserving rounds', () => {
+    let state = stepCampaign(createInitialCampaign(), {
+      type: 'SET_RELOAD_MODE',
+      reloadMode: 'magazines',
+    }).nextState;
+    const initialTotals = countTotalAmmoByDefId(state);
+
+    const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
+    const fmjMag = rifleman.loadout.rigMags[0]!;
+    expect(fmjMag.loadedAmmoDefId).toBe('ammo_545_fmj');
+    expect(fmjMag.loadedCount).toBe(30);
+
+    // Reject loading AP into a loaded FMJ mag without unloading first.
+    const badMix = stepCampaign(state, {
+      type: 'LOAD_MAG',
+      operatorId: rifleman.id,
+      magItemId: fmjMag.id,
+      ammoDefId: 'ammo_545_ap',
+    });
+    expect(badMix.ok).toBe(false);
+
+    // Unload FMJ mag, then load AP rounds chosen by player.
+    const unloaded = stepCampaign(state, {
+      type: 'UNLOAD_MAG',
+      operatorId: rifleman.id,
+      magItemId: fmjMag.id,
+    });
+    expect(unloaded.ok).toBe(true);
+    state = unloaded.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.rigMags[0]!.loadedCount
+    ).toBe(0);
+
+    const loadedAp = stepCampaign(state, {
+      type: 'LOAD_MAG',
+      operatorId: rifleman.id,
+      magItemId: fmjMag.id,
+      ammoDefId: 'ammo_545_ap',
+    });
+    expect(loadedAp.ok).toBe(true);
+    state = loadedAp.nextState;
+    const afterMag = state.roster.find((op) => op.id === rifleman.id)!.loadout.rigMags[0]!;
+    expect(afterMag.loadedAmmoDefId).toBe('ammo_545_ap');
+    expect(afterMag.loadedCount).toBe(30);
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+
+    // Also load and unload an empty magazine inside stash directly.
+    const stashMag = state.stash.find((i) => i.defId === 'mag_ak74_30')!;
+    const loadStash = stepCampaign(state, {
+      type: 'LOAD_MAG',
+      magItemId: stashMag.id,
+      ammoDefId: 'ammo_545_ap',
+      count: 15,
+    });
+    expect(loadStash.ok).toBe(true);
+    state = loadStash.nextState;
+    expect(state.stash.find((i) => i.id === stashMag.id)!.loadedCount).toBe(15);
+    expect(state.stash.find((i) => i.id === stashMag.id)!.loadedAmmoDefId).toBe('ammo_545_ap');
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+
+    const unloadStash = stepCampaign(state, {
+      type: 'UNLOAD_MAG',
+      magItemId: stashMag.id,
+    });
+    expect(unloadStash.ok).toBe(true);
+    state = unloadStash.nextState;
+    expect(state.stash.find((i) => i.id === stashMag.id)!.loadedCount).toBe(0);
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
   });
 });

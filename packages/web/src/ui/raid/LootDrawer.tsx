@@ -1,10 +1,39 @@
 import React from 'react';
-import { getAmmoDef, getArmorDef, getItemDef, getMedDef, getModDef, getRoleDef, getValuableDef } from '@flatov/sim';
-import type { EntityId, ItemInstance, ItemInstanceId, LootContainer, OperatorState } from '@flatov/sim';
+import {
+  canFitItemInBackpack,
+  canFitItemInRig,
+  getAmmoDef,
+  getArmorDef,
+  getBackpackDef,
+  getItemDef,
+  getItemInstanceWeightG,
+  getItemSlotSize,
+  getMagDef,
+  getMedDef,
+  getModDef,
+  getOperatorBackpackSpace,
+  getOperatorEncumbrance,
+  getOperatorRigSpace,
+  getRigDef,
+  getRoleDef,
+  getUnloadMagApCost,
+  getValuableDef,
+  getWeaponDef,
+} from '@flatov/sim';
+import type {
+  EntityId,
+  EquipmentSlot,
+  ItemInstance,
+  ItemInstanceId,
+  LootContainer,
+  OperatorState,
+  ReloadMode,
+} from '@flatov/sim';
 
 export interface LootDrawerProps {
   open: boolean;
   isInline?: boolean;
+  reloadMode: ReloadMode;
   operators: OperatorState[];
   activeOperatorId: EntityId | null;
   squadLoot: ItemInstance[];
@@ -13,44 +42,21 @@ export interface LootDrawerProps {
   onClose?: () => void;
   onSelectContainer?: (containerId: EntityId) => void;
   onSearchContainer?: (containerId: EntityId) => void;
-  onTakeItem: (containerId: EntityId, itemId: ItemInstanceId) => void;
+  onTakeItem: (
+    containerId: EntityId,
+    itemId: ItemInstanceId,
+    destination?: 'backpack' | 'rig'
+  ) => void;
+  onEquipRaidItem: (
+    slot: EquipmentSlot,
+    itemId: ItemInstanceId,
+    source: 'container' | 'backpack',
+    containerId?: EntityId
+  ) => void;
+  onTransferRaidItem: (itemId: ItemInstanceId, to: 'rig' | 'backpack') => void;
+  onUnloadMag: (magItemId: ItemInstanceId) => void;
   onReassignCarrier: (itemId: ItemInstanceId, newCarrierOperatorId: EntityId) => void;
   onDropItem: (itemId: ItemInstanceId) => void;
-}
-
-function itemWeightG(item: ItemInstance): number {
-  const def = getItemDef(item.defId);
-  if (!def) return 0;
-  let total = def.category === 'ammo' || def.category === 'valuable'
-    ? def.weightG * Math.max(1, item.quantity ?? 1)
-    : def.weightG;
-  if (item.attachedMods?.muzzle) {
-    total += itemWeightG(item.attachedMods.muzzle);
-  }
-  if (item.attachedMods?.optic) {
-    total += itemWeightG(item.attachedMods.optic);
-  }
-  if (def.category === 'magazine' && (item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
-    const ammoDef = getAmmoDef(item.loadedAmmoDefId);
-    if (ammoDef) {
-      total += ammoDef.weightG * (item.loadedCount ?? 0);
-    }
-  }
-  return total;
-}
-
-function operatorCarriedWeightG(op: OperatorState, squadLoot: ItemInstance[]): number {
-  let total = 0;
-  if (op.loadout.weapon) total += itemWeightG(op.loadout.weapon);
-  if (op.loadout.helmet) total += itemWeightG(op.loadout.helmet);
-  if (op.loadout.vest) total += itemWeightG(op.loadout.vest);
-  for (const m of op.loadout.meds) total += itemWeightG(m);
-  for (const a of op.loadout.ammoPool) total += itemWeightG(a);
-  for (const mag of op.loadout.rigMags) total += itemWeightG(mag);
-  for (const loot of squadLoot) {
-    if (loot.carrierOperatorId === op.id) total += itemWeightG(loot);
-  }
-  return total;
 }
 
 function formatKg(grams: number): string {
@@ -60,7 +66,7 @@ function formatKg(grams: number): string {
 function describeItemMeta(item: ItemInstance): string {
   const def = getItemDef(item.defId);
   if (!def) return item.defId;
-  const parts: string[] = [formatKg(itemWeightG(item))];
+  const parts: string[] = [`${getItemSlotSize(item)}s`, formatKg(getItemInstanceWeightG(item))];
   if (def.category === 'ammo') {
     parts.push(`x${item.quantity ?? 0}`);
   } else if (def.category === 'valuable') {
@@ -72,7 +78,19 @@ function describeItemMeta(item: ItemInstance): string {
   } else if (def.category === 'armor' || def.category === 'helmet') {
     const armorDef = getArmorDef(def.id);
     if (armorDef) {
-      parts.push(`C${armorDef.armorClass} · ${item.durability ?? armorDef.maxDurability}/${item.maxDurability ?? armorDef.maxDurability}`);
+      parts.push(
+        `C${armorDef.armorClass} · ${item.durability ?? armorDef.maxDurability}/${item.maxDurability ?? armorDef.maxDurability}`
+      );
+    }
+  } else if (def.category === 'rig') {
+    const rigDef = getRigDef(def.id);
+    if (rigDef) {
+      parts.push(`+${rigDef.rigSlots}s · +${(rigDef.carryBonusG / 1000).toFixed(0)}kg`);
+    }
+  } else if (def.category === 'backpack') {
+    const packDef = getBackpackDef(def.id);
+    if (packDef) {
+      parts.push(`+${packDef.backpackSlots}s · +${(packDef.carryBonusG / 1000).toFixed(0)}kg`);
     }
   } else if (def.category === 'med') {
     const medDef = getMedDef(def.id);
@@ -86,9 +104,27 @@ function describeItemMeta(item: ItemInstance): string {
   return parts.join(' · ');
 }
 
+function getEquipSlotForItem(item: ItemInstance): EquipmentSlot | null {
+  const def = getItemDef(item.defId);
+  if (!def) return null;
+  if (def.category === 'weapon') return 'weapon';
+  if (def.category === 'helmet') return 'helmet';
+  if (def.category === 'armor') return 'vest';
+  if (def.category === 'rig') return 'rig';
+  if (def.category === 'backpack') return 'backpack';
+  return null;
+}
+
+function isRigEligible(item: ItemInstance): boolean {
+  const def = getItemDef(item.defId);
+  if (!def) return false;
+  return def.category === 'med' || def.category === 'ammo' || def.category === 'magazine';
+}
+
 export const LootDrawer: React.FC<LootDrawerProps> = ({
   open,
   isInline = false,
+  reloadMode,
   operators,
   activeOperatorId,
   squadLoot,
@@ -98,6 +134,9 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
   onSelectContainer,
   onSearchContainer,
   onTakeItem,
+  onEquipRaidItem,
+  onTransferRaidItem,
+  onUnloadMag,
   onReassignCarrier,
   onDropItem,
 }) => {
@@ -107,11 +146,21 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
 
   const liveOperators = operators.filter((op) => op.status === 'ACTIVE');
   const activeOp = operators.find((op) => op.id === activeOperatorId) ?? null;
+  const activeOpActive = activeOp !== null && activeOp.status === 'ACTIVE';
+  const activeRigSpace = activeOp ? getOperatorRigSpace(activeOp.loadout) : null;
+  const activePackSpace = activeOp
+    ? getOperatorBackpackSpace(activeOp.id, activeOp.loadout, squadLoot)
+    : null;
+  const unloadAp = getUnloadMagApCost();
+
   const totalCarriedG = liveOperators.reduce(
-    (sum, op) => sum + operatorCarriedWeightG(op, squadLoot),
+    (sum, op) => sum + getOperatorEncumbrance(op, squadLoot).carriedWeightG,
     0
   );
-  const totalCapacityG = liveOperators.reduce((sum, op) => sum + op.carryCapacityG, 0);
+  const totalCapacityG = liveOperators.reduce(
+    (sum, op) => sum + getOperatorEncumbrance(op, squadLoot).maxWeightG,
+    0
+  );
   const pooledRawPct = totalCapacityG > 0 ? (totalCarriedG / totalCapacityG) * 100 : 0;
   const pooledBarClass = pooledRawPct > 100 ? 'crimson' : pooledRawPct > 70 ? 'amber' : 'cyan';
 
@@ -119,11 +168,19 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
     <>
       <div className="drawer-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: 15, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-            Squad Loot Manifest
+          <h2
+            style={{
+              margin: 0,
+              fontSize: 15,
+              letterSpacing: '0.08em',
+              textTransform: 'uppercase',
+            }}
+          >
+            Gear &amp; Loot Manifest
           </h2>
           <div className="slot-item-sub mono">
-            {squadLoot.length} item{squadLoot.length === 1 ? '' : 's'} · {formatKg(totalCarriedG)} / {formatKg(totalCapacityG)}
+            {squadLoot.length} loot item{squadLoot.length === 1 ? '' : 's'} ·{' '}
+            {formatKg(totalCarriedG)} / {formatKg(totalCapacityG)}
           </div>
         </div>
         {!isInline && onClose && (
@@ -138,38 +195,201 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
         )}
       </div>
 
-      {/* Pooled & Per-Operator Carry Bars */}
-      <section className="slot-card tac-panel" aria-label="Carry weights">
+      {/* Pooled & Per-Operator Carry Weight + Rig/Backpack Slot Bars */}
+      <section className="slot-card tac-panel" aria-label="Carry weights and slot capacities">
         <div className="weight-meter">
           <div className="weight-meter-row">
             <span className="tac-section-title">Pooled Squad Weight</span>
-            <span className="mono">{formatKg(totalCarriedG)} / {formatKg(totalCapacityG)}</span>
+            <span className="mono">
+              {formatKg(totalCarriedG)} / {formatKg(totalCapacityG)}
+            </span>
           </div>
           <div className="tac-bar tac-bar-lg">
-            <div className={`tac-bar-fill ${pooledBarClass}`} style={{ width: `${Math.min(100, pooledRawPct)}%` }} />
+            <div
+              className={`tac-bar-fill ${pooledBarClass}`}
+              style={{ width: `${Math.min(100, pooledRawPct)}%` }}
+            />
           </div>
         </div>
 
         <div className="dock-grid-2">
           {operators.map((op) => {
             const roleDef = getRoleDef(op.role);
-            const wt = operatorCarriedWeightG(op, squadLoot);
-            const ratio = op.carryCapacityG > 0 ? (wt / op.carryCapacityG) * 100 : 0;
-            const barClass = ratio > 100 ? 'crimson' : ratio > 70 ? 'amber' : 'emerald';
+            const enc = getOperatorEncumbrance(op, squadLoot);
+            const wtRatio = enc.maxWeightG > 0 ? (enc.carriedWeightG / enc.maxWeightG) * 100 : 0;
+            const slotRatio =
+              enc.backpackMaxSlots > 0 ? (enc.lootUsedSlots / enc.backpackMaxSlots) * 100 : 0;
+            const barClass = wtRatio > 100 ? 'crimson' : wtRatio > 70 ? 'amber' : 'emerald';
             return (
-              <div key={op.id} className="weight-meter" style={{ opacity: op.status === 'ACTIVE' ? 1 : 0.45 }}>
+              <div
+                key={op.id}
+                className="weight-meter"
+                style={{ opacity: op.status === 'ACTIVE' ? 1 : 0.45 }}
+              >
                 <div className="weight-meter-row">
                   <span>{roleDef.shortName}</span>
-                  <span className="mono">{formatKg(wt)}/{formatKg(op.carryCapacityG)}</span>
+                  <span className="mono">
+                    {formatKg(enc.carriedWeightG)}/{formatKg(enc.maxWeightG)}
+                  </span>
                 </div>
                 <div className="tac-bar">
-                  <div className={`tac-bar-fill ${barClass}`} style={{ width: `${Math.min(100, ratio)}%` }} />
+                  <div
+                    className={`tac-bar-fill ${barClass}`}
+                    style={{ width: `${Math.min(100, wtRatio)}%` }}
+                  />
+                </div>
+                <div className="weight-meter-row mono" style={{ fontSize: 10 }}>
+                  <span className="dim">Rig {enc.rigUsedSlots}/{enc.rigMaxSlots}s</span>
+                  <span className={slotRatio >= 100 ? 'text-amber' : 'dim'}>
+                    Pack {enc.lootUsedSlots}/{enc.backpackMaxSlots}s
+                  </span>
                 </div>
               </div>
             );
           })}
         </div>
       </section>
+
+      {/* Active Operator Rig & Equipped Load-Bearing Gear */}
+      {activeOp && activeRigSpace && activePackSpace && (
+        <section className="slot-card tac-panel" aria-label="Active operator rig and gear">
+          <div className="slot-header">
+            <span className="tac-section-title">{activeOp.name}&apos;s Rig &amp; Gear</span>
+            <span className="mono dim" style={{ fontSize: 10 }}>
+              Rig {activeRigSpace.usedSlots}/{activeRigSpace.maxSlots}s · Pack{' '}
+              {activePackSpace.usedSlots}/{activePackSpace.maxSlots}s
+            </span>
+          </div>
+
+          <div className="mod-chips mono" style={{ fontSize: 10 }}>
+            <span className="tac-pill tac-pill-muted">
+              Wpn: {activeOp.loadout.weapon ? (getWeaponDef(activeOp.loadout.weapon.defId)?.shortName ?? '—') : 'None'}
+            </span>
+            <span className="tac-pill tac-pill-cyan">
+              Rig: {activeOp.loadout.rig ? (getRigDef(activeOp.loadout.rig.defId)?.shortName ?? '—') : 'Pockets'}
+            </span>
+            <span className="tac-pill tac-pill-emerald">
+              Pack: {activeOp.loadout.backpack ? (getBackpackDef(activeOp.loadout.backpack.defId)?.shortName ?? '—') : 'Pouch'}
+            </span>
+          </div>
+
+          {activeOp.loadout.rigMags.length +
+            activeOp.loadout.meds.length +
+            activeOp.loadout.ammoPool.length ===
+          0 ? (
+            <div className="slot-item-sub dim">Rig and pockets are empty.</div>
+          ) : (
+            <div className="bucket-list">
+              {activeOp.loadout.rigMags.map((mag) => {
+                const magDef = getMagDef(mag.defId);
+                const loadedCount = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+                const ammoDef = mag.loadedAmmoDefId ? getAmmoDef(mag.loadedAmmoDefId) : undefined;
+                const canMoveToPack = canFitItemInBackpack(
+                  activeOp.id,
+                  activeOp.loadout,
+                  squadLoot,
+                  mag
+                );
+                return (
+                  <div key={mag.id} className="slot-item-row">
+                    <div className="slot-item-meta">
+                      <span className="slot-item-name" style={{ fontSize: 12 }}>
+                        {magDef?.shortName ?? mag.defId}
+                        {activeOp.activeMagItemId === mag.id ? ' [IN GUN]' : ''}
+                      </span>
+                      <span className="slot-item-sub mono">
+                        {getItemSlotSize(mag)}s · {loadedCount}/{magDef?.capacity ?? '?'}
+                        {ammoDef ? ` ${ammoDef.grade.toUpperCase()}` : ' EMPTY'}
+                      </span>
+                    </div>
+                    <div className="slot-actions">
+                      {reloadMode === 'magazines' && loadedCount > 0 && (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-danger"
+                          disabled={!activeOpActive || activeOp.ap < unloadAp}
+                          onClick={() => onUnloadMag(mag.id)}
+                        >
+                          Unload ({unloadAp} AP)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="tac-btn tac-btn-sm"
+                        disabled={!activeOpActive || !canMoveToPack}
+                        onClick={() => onTransferRaidItem(mag.id, 'backpack')}
+                      >
+                        → Pack
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {activeOp.loadout.ammoPool.map((stack) => {
+                const ammoDef = getAmmoDef(stack.defId);
+                const canMoveToPack = canFitItemInBackpack(
+                  activeOp.id,
+                  activeOp.loadout,
+                  squadLoot,
+                  stack
+                );
+                return (
+                  <div key={stack.id} className="slot-item-row">
+                    <div className="slot-item-meta">
+                      <span className="slot-item-name" style={{ fontSize: 12 }}>
+                        {ammoDef?.shortName ?? stack.defId}
+                      </span>
+                      <span className="slot-item-sub mono">
+                        {getItemSlotSize(stack)}s · x{stack.quantity ?? 0} rd
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      disabled={!activeOpActive || !canMoveToPack}
+                      onClick={() => onTransferRaidItem(stack.id, 'backpack')}
+                    >
+                      → Pack
+                    </button>
+                  </div>
+                );
+              })}
+
+              {activeOp.loadout.meds.map((med) => {
+                const medDef = getMedDef(med.defId);
+                const canMoveToPack = canFitItemInBackpack(
+                  activeOp.id,
+                  activeOp.loadout,
+                  squadLoot,
+                  med
+                );
+                return (
+                  <div key={med.id} className="slot-item-row">
+                    <div className="slot-item-meta">
+                      <span className="slot-item-name" style={{ fontSize: 12 }}>
+                        {medDef?.shortName ?? med.defId}
+                      </span>
+                      <span className="slot-item-sub mono">
+                        {getItemSlotSize(med)}s · {med.charges ?? medDef?.charges ?? 1}/
+                        {medDef?.charges ?? 1} chg
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      disabled={!activeOpActive || !canMoveToPack}
+                      onClick={() => onTransferRaidItem(med.id, 'backpack')}
+                    >
+                      → Pack
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Nearby Container Switcher */}
       {nearbyContainers.length > 1 && onSelectContainer && (
@@ -193,7 +413,11 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
         <section
           className="slot-card tac-panel"
           aria-label={`Container ${activeContainer.label}`}
-          style={activeContainer.kind === 'corpse' ? { borderColor: 'var(--crimson-border)' } : undefined}
+          style={
+            activeContainer.kind === 'corpse'
+              ? { borderColor: 'var(--crimson-border)' }
+              : undefined
+          }
         >
           <div className="slot-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -215,13 +439,20 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
           </div>
 
           {!activeContainer.searched ? (
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
               <span className="slot-item-sub">Search container to reveal contents.</span>
               {onSearchContainer && (
                 <button
                   type="button"
                   className="tac-btn tac-btn-sm tac-btn-primary"
-                  disabled={!activeOp || activeOp.status !== 'ACTIVE' || activeOp.ap < 3}
+                  disabled={!activeOpActive || (activeOp?.ap ?? 0) < 3}
                   onClick={() => onSearchContainer?.(activeContainer.id)}
                 >
                   Search (3 AP)
@@ -236,6 +467,13 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                 const def = getItemDef(item.defId);
                 const valDef = getValuableDef(item.defId);
                 const isContract = valDef?.isContractItem === true;
+                const equipSlot = getEquipSlotForItem(item);
+                const canRig =
+                  activeOp !== null && isRigEligible(item) && canFitItemInRig(activeOp.loadout, item);
+                const canPack =
+                  activeOp !== null &&
+                  canFitItemInBackpack(activeOp.id, activeOp.loadout, squadLoot, item);
+
                 return (
                   <div
                     key={item.id}
@@ -243,19 +481,41 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                   >
                     <div className="slot-header">
                       <div style={{ minWidth: 0 }}>
-                        <div className="slot-item-name">
-                          {def?.name ?? item.defId}
-                        </div>
+                        <div className="slot-item-name">{def?.name ?? item.defId}</div>
                         <div className="slot-item-sub mono">{describeItemMeta(item)}</div>
                       </div>
-                      <button
-                        type="button"
-                        className="tac-btn tac-btn-sm tac-btn-emerald"
-                        disabled={!activeOp || activeOp.status !== 'ACTIVE' || activeOp.ap < 1}
-                        onClick={() => onTakeItem(activeContainer.id, item.id)}
-                      >
-                        Take (1 AP)
-                      </button>
+                      <div className="slot-actions">
+                        {equipSlot && (
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm tac-btn-cyan"
+                            disabled={!activeOpActive || (activeOp?.ap ?? 0) < 1}
+                            onClick={() =>
+                              onEquipRaidItem(equipSlot, item.id, 'container', activeContainer.id)
+                            }
+                          >
+                            Equip (1 AP)
+                          </button>
+                        )}
+                        {isRigEligible(item) && (
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm tac-btn-cyan"
+                            disabled={!activeOpActive || (activeOp?.ap ?? 0) < 1 || !canRig}
+                            onClick={() => onTakeItem(activeContainer.id, item.id, 'rig')}
+                          >
+                            → Rig (1 AP)
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-emerald"
+                          disabled={!activeOpActive || (activeOp?.ap ?? 0) < 1 || !canPack}
+                          onClick={() => onTakeItem(activeContainer.id, item.id, 'backpack')}
+                        >
+                          {equipSlot || isRigEligible(item) ? '→ Pack (1 AP)' : 'Take (1 AP)'}
+                        </button>
+                      </div>
                     </div>
                     {isContract && (
                       <span className="tac-pill tac-pill-amber" style={{ alignSelf: 'flex-start' }}>
@@ -270,9 +530,13 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
         </section>
       )}
 
-      {/* Unified Squad Loot List */}
-      <section className="dock-section" style={{ borderTop: 0, paddingTop: 0 }} aria-label="Carried loot items">
-        <span className="tac-section-title">Carried Loot ({squadLoot.length})</span>
+      {/* Unified Squad Backpack Loot List */}
+      <section
+        className="dock-section"
+        style={{ borderTop: 0, paddingTop: 0 }}
+        aria-label="Carried backpack loot"
+      >
+        <span className="tac-section-title">Backpack Loot ({squadLoot.length})</span>
         {squadLoot.length === 0 ? (
           <div className="tac-empty">No raid loot collected yet.</div>
         ) : (
@@ -281,6 +545,20 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
               const def = getItemDef(item.defId);
               const valDef = getValuableDef(item.defId);
               const isContract = valDef?.isContractItem === true;
+              const isCarriedByActive = activeOp !== null && item.carrierOperatorId === activeOp.id;
+              const equipSlot = getEquipSlotForItem(item);
+              const canMoveToRig =
+                isCarriedByActive &&
+                activeOp !== null &&
+                isRigEligible(item) &&
+                canFitItemInRig(activeOp.loadout, item);
+              const isLoadedMag =
+                reloadMode === 'magazines' &&
+                isCarriedByActive &&
+                getMagDef(item.defId) !== undefined &&
+                (item.loadedCount ?? 0) > 0;
+              const slotSize = getItemSlotSize(item);
+
               return (
                 <div
                   key={item.id}
@@ -294,24 +572,65 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                       </div>
                       <div className="slot-item-sub mono">{describeItemMeta(item)}</div>
                     </div>
-                    <button
-                      type="button"
-                      className="tac-btn tac-btn-sm tac-btn-danger"
-                      disabled={!activeOp || activeOp.status !== 'ACTIVE'}
-                      onClick={() => onDropItem(item.id)}
-                    >
-                      Drop
-                    </button>
+                    <div className="slot-actions">
+                      {isCarriedByActive && equipSlot && (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-cyan"
+                          disabled={!activeOpActive || (activeOp?.ap ?? 0) < 1}
+                          onClick={() => onEquipRaidItem(equipSlot, item.id, 'backpack')}
+                        >
+                          Equip (1 AP)
+                        </button>
+                      )}
+                      {isCarriedByActive && isRigEligible(item) && (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-cyan"
+                          disabled={!activeOpActive || !canMoveToRig}
+                          onClick={() => onTransferRaidItem(item.id, 'rig')}
+                        >
+                          → Rig
+                        </button>
+                      )}
+                      {isLoadedMag && (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-danger"
+                          disabled={!activeOpActive || (activeOp?.ap ?? 0) < unloadAp}
+                          onClick={() => onUnloadMag(item.id)}
+                        >
+                          Unload
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="tac-btn tac-btn-sm tac-btn-danger"
+                        disabled={!activeOpActive}
+                        onClick={() => onDropItem(item.id)}
+                      >
+                        Drop
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="carrier-pills" role="group" aria-label={`Reassign carrier for ${def?.name ?? item.defId}`}>
-                    <span className="dim" style={{ fontSize: 10, alignSelf: 'center', marginRight: 2 }}>
+                  <div
+                    className="carrier-pills"
+                    role="group"
+                    aria-label={`Reassign carrier for ${def?.name ?? item.defId}`}
+                  >
+                    <span
+                      className="dim"
+                      style={{ fontSize: 10, alignSelf: 'center', marginRight: 2 }}
+                    >
                       Carrier:
                     </span>
                     {operators.map((op) => {
                       const roleDef = getRoleDef(op.role);
                       const isCarrier = item.carrierOperatorId === op.id;
-                      const isDisabled = op.status !== 'ACTIVE' || isCarrier;
+                      const packSpace = getOperatorBackpackSpace(op.id, op.loadout, squadLoot);
+                      const noRoom = !isCarrier && packSpace.freeSlots < slotSize;
+                      const isDisabled = op.status !== 'ACTIVE' || isCarrier || noRoom;
                       return (
                         <button
                           key={op.id}
@@ -319,10 +638,11 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                           className={`tac-btn tac-btn-sm${isCarrier ? ' tac-btn-active' : ''}`}
                           style={{ minHeight: 28, padding: '0 8px', fontSize: 10 }}
                           disabled={isDisabled}
+                          title={noRoom ? 'Not enough backpack slots' : undefined}
                           onClick={() => onReassignCarrier(item.id, op.id)}
                           aria-pressed={isCarrier}
                         >
-                          {roleDef.shortName}
+                          {roleDef.shortName} ({packSpace.usedSlots}/{packSpace.maxSlots})
                         </button>
                       );
                     })}

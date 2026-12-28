@@ -7,6 +7,7 @@ import {
   createItemInstance,
 } from '../campaign/factory';
 import { getItemSellPrice } from '../campaign/reducer';
+import { addAmmoToStacks } from '../campaign/reloadSync';
 import { KIA_COMBAT_XP_KEEP_BP } from '../campaign/resolveRaid';
 import {
   MIN_OVERWATCH_AP,
@@ -20,6 +21,7 @@ import {
   NOISE_SPRINT,
   NOISE_STAIRS_SPRINT,
   NOISE_STAIRS_WALK,
+  NOISE_UNLOAD_MAG,
   NOISE_WALK,
   NOISE_WALK_HEAVY,
   applyMedItem,
@@ -33,23 +35,41 @@ import {
   getOverwatchFireMode,
   getPackMagApCost,
   getReloadApCost,
+  getUnloadMagApCost,
   makeNoiseRecord,
   resolvePackMag,
   resolveReloadFastDrop,
   resolveReloadPool,
   resolveReloadTactical,
   resolveShot,
+  resolveUnloadMag,
   shouldTriggerOverwatch,
   tickUnitMedical,
 } from '../combat';
 import {
   getAmmoDef,
+  getBackpackDef,
+  getItemDef,
+  getMagDef,
   getMedDef,
+  getRigDef,
   getWeaponDef,
   isAmmoCompatibleWithWeapon,
+  isMagCompatibleWithWeapon,
 } from '../data/catalog';
+import {
+  BASE_LOOT_POUCH_SLOTS,
+  BASE_POCKET_SLOTS,
+  canFitItemInBackpack,
+  canFitItemInRig,
+  getItemSlotSize,
+  getOperatorBackpackSpace,
+  getOperatorLootUsedSlots,
+  getOperatorRigSpace,
+  getRigUsedSlots,
+} from '../data/inventory';
 import { ENEMY_TEMPLATE_LIST } from '../data/enemies';
-import { getLevelFromXp, getRoleDef } from '../data/roles';
+import { getLevelFromXp, getOperatorMaxCarryCapacityG, getRoleDef } from '../data/roles';
 import {
   computeFogOfWar,
   edgeBlocksMovement,
@@ -86,6 +106,7 @@ export const BREACH_STAGGER_AP_PENALTY = 3;
 export const SEARCH_CONTAINER_AP_COST = 3;
 export const TAKE_ITEM_AP_COST = 1;
 export const DROP_ITEM_AP_COST = 0;
+export const EQUIP_RAID_ITEM_AP_COST = 1;
 export const POWER_SWITCH_AP_COST = 2;
 
 const MAX_RECENT_NOISE = 32;
@@ -341,6 +362,12 @@ function collectLoadoutItems(unit: UnitState): ItemInstance[] {
   if (unit.loadout.vest) {
     items.push(cloneItemInstance(unit.loadout.vest));
   }
+  if (unit.loadout.rig) {
+    items.push(cloneItemInstance(unit.loadout.rig));
+  }
+  if (unit.loadout.backpack) {
+    items.push(cloneItemInstance(unit.loadout.backpack));
+  }
   for (const med of unit.loadout.meds) {
     items.push(cloneItemInstance(med));
   }
@@ -351,6 +378,41 @@ function collectLoadoutItems(unit: UnitState): ItemInstance[] {
     items.push(cloneItemInstance(mag));
   }
   return items;
+}
+
+function refreshRaidOperatorActiveMag(op: OperatorState): void {
+  const weapon = op.loadout.weapon;
+  if (!weapon) {
+    delete op.activeMagItemId;
+    return;
+  }
+  const compatMags = op.loadout.rigMags.filter((mag) =>
+    isMagCompatibleWithWeapon(mag.defId, weapon.defId)
+  );
+  if (compatMags.length === 0) {
+    delete op.activeMagItemId;
+    return;
+  }
+  if (op.activeMagItemId && compatMags.some((mag) => mag.id === op.activeMagItemId)) {
+    return;
+  }
+  let best = compatMags[0];
+  let bestLoaded = best ? Math.trunc(best.loadedCount ?? 0) : -1;
+  for (let i = 1; i < compatMags.length; i++) {
+    const candidate = compatMags[i];
+    if (!candidate) continue;
+    const loaded = Math.trunc(candidate.loadedCount ?? 0);
+    if (loaded > bestLoaded) {
+      best = candidate;
+      bestLoaded = loaded;
+    }
+  }
+  if (best) {
+    op.activeMagItemId = best.id;
+    if (best.loadedAmmoDefId && Math.trunc(best.loadedCount ?? 0) > 0) {
+      op.activeAmmoDefId = best.loadedAmmoDefId;
+    }
+  }
 }
 
 function spawnCorpseForUnit(
@@ -376,6 +438,8 @@ function spawnCorpseForUnit(
       weapon: null,
       helmet: null,
       vest: null,
+      rig: null,
+      backpack: null,
       meds: [],
       ammoPool: [],
       rigMags: [],
@@ -397,6 +461,8 @@ function spawnCorpseForUnit(
       weapon: null,
       helmet: null,
       vest: null,
+      rig: null,
+      backpack: null,
       meds: [],
       ammoPool: [],
       rigMags: [],
@@ -424,6 +490,8 @@ function getAllOperatorGearIds(op: OperatorState): ItemInstanceId[] {
   if (op.loadout.weapon) ids.push(op.loadout.weapon.id);
   if (op.loadout.helmet) ids.push(op.loadout.helmet.id);
   if (op.loadout.vest) ids.push(op.loadout.vest.id);
+  if (op.loadout.rig) ids.push(op.loadout.rig.id);
+  if (op.loadout.backpack) ids.push(op.loadout.backpack.id);
   for (const m of op.loadout.meds) ids.push(m.id);
   for (const a of op.loadout.ammoPool) ids.push(a.id);
   for (const mag of op.loadout.rigMags) ids.push(mag.id);
@@ -1370,6 +1438,133 @@ function executeCommandInternal(
       return { ok: true };
     }
 
+    case 'UNLOAD_MAG': {
+      if (state.rulesConfig.reloadMode !== 'magazines') {
+        return { ok: false, error: 'UNLOAD_MAG is only allowed in magazines reload mode.' };
+      }
+      const found = findUnit(state, cmd.unitId);
+      if (!found || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Unit not found or inactive.' };
+      }
+      const apCost = getUnloadMagApCost();
+      if (found.unit.ap < apCost) {
+        return { ok: false, error: `Insufficient AP to unload magazine (need ${apCost}).` };
+      }
+
+      const inRig = found.unit.loadout.rigMags.some((m) => m.id === cmd.magItemId);
+      if (inRig) {
+        const res = resolveUnloadMag(found.unit, cmd.magItemId);
+        if (!res.ok || !res.ammoDefId) {
+          return { ok: false, error: res.error ?? 'Unload mag failed.' };
+        }
+        if (res.overflowRounds > 0) {
+          if (!found.isOperator) {
+            return { ok: false, error: 'No space to hold unloaded rounds.' };
+          }
+          const packSpace = getOperatorBackpackSpace(
+            found.unit.id,
+            found.unit.loadout,
+            state.squadLoot
+          );
+          if (packSpace.freeSlots < getItemSlotSize(res.ammoDefId)) {
+            return {
+              ok: false,
+              error: `Not enough rig or backpack slots for unloaded rounds.`,
+            };
+          }
+          const stack = createItemInstance(res.ammoDefId, state.nextItemSeq, {
+            quantity: res.overflowRounds,
+            carrierOperatorId: found.unit.id,
+          });
+          state.nextItemSeq++;
+          state.squadLoot.push(stack);
+        }
+        res.unit.ap -= res.apCost;
+        if (found.isOperator) {
+          state.operators[found.index] = res.unit as OperatorState;
+        } else {
+          state.enemies[found.index] = res.unit as EnemyState;
+        }
+        events.push({
+          type: 'MAG_UNLOADED',
+          unitId: res.unit.id,
+          magItemId: res.magItemId,
+          ammoDefId: res.ammoDefId,
+          roundsRemoved: res.roundsRemoved,
+          apCost: res.apCost,
+        });
+        emitNoiseAndAlertEnemies(
+          state,
+          events,
+          res.unit.pos,
+          NOISE_UNLOAD_MAG,
+          'reload_drop',
+          res.unit.id
+        );
+        return { ok: true };
+      }
+
+      if (!found.isOperator) {
+        return { ok: false, error: `Magazine ${cmd.magItemId} not found in rig.` };
+      }
+      const lootMag = state.squadLoot.find(
+        (it) =>
+          it.id === cmd.magItemId &&
+          it.carrierOperatorId === found.unit.id &&
+          getMagDef(it.defId) !== undefined
+      );
+      if (!lootMag) {
+        return { ok: false, error: `Magazine ${cmd.magItemId} not found.` };
+      }
+      const roundsRemoved = Math.max(0, Math.trunc(lootMag.loadedCount ?? 0));
+      const ammoDefId = lootMag.loadedAmmoDefId;
+      if (roundsRemoved <= 0 || !ammoDefId) {
+        return { ok: false, error: 'Magazine is already empty.' };
+      }
+      const tempAmmo: ItemInstance = {
+        id: 'tmp_unload',
+        defId: ammoDefId,
+        quantity: roundsRemoved,
+      };
+      if (canFitItemInRig(found.unit.loadout, tempAmmo, roundsRemoved)) {
+        state.nextItemSeq = addAmmoToStacks(
+          found.unit.loadout.ammoPool,
+          ammoDefId,
+          roundsRemoved,
+          state.nextItemSeq
+        );
+      } else if (canFitItemInBackpack(found.unit.id, found.unit.loadout, state.squadLoot, tempAmmo)) {
+        const stack = createItemInstance(ammoDefId, state.nextItemSeq, {
+          quantity: roundsRemoved,
+          carrierOperatorId: found.unit.id,
+        });
+        state.nextItemSeq++;
+        state.squadLoot.push(stack);
+      } else {
+        return { ok: false, error: 'Not enough rig or backpack slots for unloaded rounds.' };
+      }
+      lootMag.loadedCount = 0;
+      delete lootMag.loadedAmmoDefId;
+      found.unit.ap -= apCost;
+      events.push({
+        type: 'MAG_UNLOADED',
+        unitId: found.unit.id,
+        magItemId: lootMag.id,
+        ammoDefId,
+        roundsRemoved,
+        apCost,
+      });
+      emitNoiseAndAlertEnemies(
+        state,
+        events,
+        found.unit.pos,
+        NOISE_UNLOAD_MAG,
+        'reload_drop',
+        found.unit.id
+      );
+      return { ok: true };
+    }
+
     case 'SET_ACTIVE_AMMO': {
       if (state.rulesConfig.reloadMode !== 'pool') {
         return { ok: false, error: 'SET_ACTIVE_AMMO is only allowed in pool reload mode.' };
@@ -1443,16 +1638,72 @@ function executeCommandInternal(
       if (itemIdx < 0) {
         return { ok: false, error: 'Item not found in container.' };
       }
+      const candidate = container.items[itemIdx];
+      if (!candidate) {
+        return { ok: false, error: 'Item not found in container.' };
+      }
+      const destination = cmd.destination ?? 'backpack';
+      const itemDef = getItemDef(candidate.defId);
+      if (!itemDef) {
+        return { ok: false, error: `Unknown item definition: ${candidate.defId}` };
+      }
+
+      if (destination === 'rig') {
+        if (
+          itemDef.category !== 'med' &&
+          itemDef.category !== 'ammo' &&
+          itemDef.category !== 'magazine'
+        ) {
+          return { ok: false, error: `Only meds, ammo, and magazines fit in rig slots.` };
+        }
+        if (!canFitItemInRig(found.unit.loadout, candidate)) {
+          const rigSpace = getOperatorRigSpace(found.unit.loadout);
+          return {
+            ok: false,
+            error: `Not enough rig/pocket slots (${rigSpace.usedSlots}/${rigSpace.maxSlots}). Equip a larger rig.`,
+          };
+        }
+      } else {
+        if (!canFitItemInBackpack(found.unit.id, found.unit.loadout, state.squadLoot, candidate)) {
+          const packSpace = getOperatorBackpackSpace(
+            found.unit.id,
+            found.unit.loadout,
+            state.squadLoot
+          );
+          return {
+            ok: false,
+            error: `Not enough backpack space (${packSpace.usedSlots}/${packSpace.maxSlots} slots). Equip a larger backpack or reassign loot.`,
+          };
+        }
+      }
+
       const [item] = container.items.splice(itemIdx, 1);
       if (!item) {
         return { ok: false, error: 'Item not found in container.' };
       }
       found.unit.ap -= TAKE_ITEM_AP_COST;
       const carried = cloneItemInstance(item);
-      carried.carrierOperatorId = found.unit.id;
-      state.squadLoot.push(carried);
-      if (carried.defId === CONTRACT_INTEL_DEF_ID) {
-        state.contractItemRecovered = true;
+      delete carried.carrierOperatorId;
+
+      if (destination === 'rig') {
+        if (itemDef.category === 'med') {
+          found.unit.loadout.meds.push(carried);
+        } else if (itemDef.category === 'ammo') {
+          state.nextItemSeq = addAmmoToStacks(
+            found.unit.loadout.ammoPool,
+            carried.defId,
+            Math.max(0, Math.trunc(carried.quantity ?? 0)),
+            state.nextItemSeq
+          );
+        } else if (itemDef.category === 'magazine') {
+          found.unit.loadout.rigMags.push(carried);
+        }
+      } else {
+        carried.carrierOperatorId = found.unit.id;
+        state.squadLoot.push(carried);
+        if (carried.defId === CONTRACT_INTEL_DEF_ID) {
+          state.contractItemRecovered = true;
+        }
       }
       events.push({
         type: 'ITEM_TAKEN',
@@ -1494,6 +1745,26 @@ function executeCommandInternal(
       } else if (op.loadout.vest?.id === cmd.itemId) {
         droppedItem = op.loadout.vest;
         op.loadout.vest = null;
+      } else if (op.loadout.rig?.id === cmd.itemId) {
+        if (getRigUsedSlots(op.loadout) > BASE_POCKET_SLOTS) {
+          return {
+            ok: false,
+            error: 'Move or drop rig items before dropping your rig.',
+          };
+        }
+        droppedItem = op.loadout.rig;
+        op.loadout.rig = null;
+        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
+      } else if (op.loadout.backpack?.id === cmd.itemId) {
+        if (getOperatorLootUsedSlots(op.id, state.squadLoot) > BASE_LOOT_POUCH_SLOTS) {
+          return {
+            ok: false,
+            error: 'Drop or reassign backpack loot before dropping your backpack.',
+          };
+        }
+        droppedItem = op.loadout.backpack;
+        op.loadout.backpack = null;
+        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
       } else {
         const medIdx = op.loadout.meds.findIndex((m) => m.id === cmd.itemId);
         if (medIdx >= 0) {
@@ -1550,6 +1821,281 @@ function executeCommandInternal(
       return { ok: true };
     }
 
+    case 'EQUIP_RAID_ITEM': {
+      const found = findUnit(state, cmd.unitId);
+      if (!found || !found.isOperator || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Active operator required to equip items.' };
+      }
+      const op = found.unit;
+      if (op.ap < EQUIP_RAID_ITEM_AP_COST) {
+        return {
+          ok: false,
+          error: `Insufficient AP to equip item (need ${EQUIP_RAID_ITEM_AP_COST}).`,
+        };
+      }
+
+      let sourceContainer: LootContainer | undefined;
+      let sourceIdx = -1;
+      let sourceItem: ItemInstance | undefined;
+
+      if (cmd.source === 'container') {
+        if (!cmd.containerId) {
+          return { ok: false, error: 'Container ID required to equip from container.' };
+        }
+        sourceContainer = findContainer(state, cmd.containerId);
+        if (!sourceContainer || !sourceContainer.searched) {
+          return { ok: false, error: 'Searched container required to equip item.' };
+        }
+        if (!isWithinChebyshev1(op.pos, sourceContainer.pos)) {
+          return { ok: false, error: 'Operator must be on or adjacent to container.' };
+        }
+        sourceIdx = sourceContainer.items.findIndex((it) => it.id === cmd.itemId);
+        sourceItem = sourceIdx >= 0 ? sourceContainer.items[sourceIdx] : undefined;
+      } else {
+        sourceIdx = state.squadLoot.findIndex(
+          (it) => it.id === cmd.itemId && it.carrierOperatorId === op.id
+        );
+        sourceItem = sourceIdx >= 0 ? state.squadLoot[sourceIdx] : undefined;
+      }
+
+      if (!sourceItem) {
+        return { ok: false, error: 'Item not found in selected source.' };
+      }
+      const def = getItemDef(sourceItem.defId);
+      if (!def) {
+        return { ok: false, error: `Unknown item definition: ${sourceItem.defId}` };
+      }
+      const expectedCategory = cmd.slot === 'vest' ? 'armor' : cmd.slot;
+      if (def.category !== expectedCategory) {
+        return { ok: false, error: `Cannot equip ${def.category} item into ${cmd.slot} slot.` };
+      }
+
+      if (cmd.slot === 'rig') {
+        const rigDef = getRigDef(sourceItem.defId);
+        const newCap = BASE_POCKET_SLOTS + (rigDef?.rigSlots ?? 0);
+        const usedRig = getRigUsedSlots(op.loadout);
+        if (usedRig > newCap) {
+          return {
+            ok: false,
+            error: `Rig too small: carrying ${usedRig} rig slots, new rig holds ${newCap}.`,
+          };
+        }
+      } else if (cmd.slot === 'backpack') {
+        const packDef = getBackpackDef(sourceItem.defId);
+        const newCap = BASE_LOOT_POUCH_SLOTS + (packDef?.backpackSlots ?? 0);
+        const currentUsed = getOperatorLootUsedSlots(op.id, state.squadLoot);
+        const remainingUsed =
+          cmd.source === 'backpack' ? currentUsed - getItemSlotSize(sourceItem) : currentUsed;
+        if (remainingUsed > newCap) {
+          return {
+            ok: false,
+            error: `Backpack too small: carrying ${remainingUsed} loot slots, new pack holds ${newCap}.`,
+          };
+        }
+      }
+
+      // Remove new item from source
+      if (cmd.source === 'container' && sourceContainer) {
+        sourceContainer.items.splice(sourceIdx, 1);
+      } else {
+        state.squadLoot.splice(sourceIdx, 1);
+      }
+
+      const newItem = cloneItemInstance(sourceItem);
+      delete newItem.carrierOperatorId;
+      const previous = op.loadout[cmd.slot];
+      op.loadout[cmd.slot] = newItem;
+      op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
+
+      if (previous) {
+        const cleanedPrev = cloneItemInstance(previous);
+        delete cleanedPrev.carrierOperatorId;
+        if (cmd.source === 'container' && sourceContainer) {
+          sourceContainer.items.push(cleanedPrev);
+        } else if (canFitItemInBackpack(op.id, op.loadout, state.squadLoot, cleanedPrev)) {
+          cleanedPrev.carrierOperatorId = op.id;
+          state.squadLoot.push(cleanedPrev);
+        } else {
+          let dropContainer = state.containers.find(
+            (c) => c.kind === 'ground_drop' && c.searched && samePos(c.pos, op.pos)
+          );
+          if (!dropContainer) {
+            dropContainer = {
+              id: `drop_${state.nextItemSeq}`,
+              pos: { x: op.pos.x, y: op.pos.y, z: op.pos.z },
+              kind: 'ground_drop',
+              label: 'Dropped Gear',
+              searched: true,
+              items: [],
+            };
+            state.nextItemSeq++;
+            state.containers.push(dropContainer);
+          }
+          dropContainer.items.push(cleanedPrev);
+        }
+      }
+
+      if (cmd.slot === 'weapon') {
+        const chambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
+        if (
+          chambered > 0 &&
+          op.poolLoadedAmmoDefId &&
+          !isAmmoCompatibleWithWeapon(op.poolLoadedAmmoDefId, newItem.defId)
+        ) {
+          const tempAmmo: ItemInstance = {
+            id: 'tmp_chambered',
+            defId: op.poolLoadedAmmoDefId,
+            quantity: chambered,
+          };
+          if (canFitItemInRig(op.loadout, tempAmmo, chambered)) {
+            state.nextItemSeq = addAmmoToStacks(
+              op.loadout.ammoPool,
+              op.poolLoadedAmmoDefId,
+              chambered,
+              state.nextItemSeq
+            );
+          } else {
+            const retStack = createItemInstance(op.poolLoadedAmmoDefId, state.nextItemSeq, {
+              quantity: chambered,
+              carrierOperatorId: op.id,
+            });
+            state.nextItemSeq++;
+            state.squadLoot.push(retStack);
+          }
+          delete op.poolLoadedAmmoDefId;
+          op.poolLoadedCount = 0;
+        }
+        if (op.activeAmmoDefId && !isAmmoCompatibleWithWeapon(op.activeAmmoDefId, newItem.defId)) {
+          delete op.activeAmmoDefId;
+        }
+        delete op.activeMagItemId;
+        if (state.rulesConfig.reloadMode === 'magazines') {
+          refreshRaidOperatorActiveMag(op);
+        }
+      }
+
+      op.ap -= EQUIP_RAID_ITEM_AP_COST;
+      recomputeContractRecovered(state);
+
+      const ev: Extract<RaidEvent, { type: 'RAID_ITEM_EQUIPPED' }> = {
+        type: 'RAID_ITEM_EQUIPPED',
+        unitId: op.id,
+        slot: cmd.slot,
+        itemId: newItem.id,
+        defId: newItem.defId,
+        apCost: EQUIP_RAID_ITEM_AP_COST,
+      };
+      if (previous) {
+        ev.previousItemId = previous.id;
+      }
+      events.push(ev);
+      return { ok: true };
+    }
+
+    case 'TRANSFER_RAID_ITEM': {
+      const found = findUnit(state, cmd.unitId);
+      if (!found || !found.isOperator || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Active operator required to transfer items.' };
+      }
+      const op = found.unit;
+
+      if (cmd.to === 'rig') {
+        const lootIdx = state.squadLoot.findIndex(
+          (it) => it.id === cmd.itemId && it.carrierOperatorId === op.id
+        );
+        if (lootIdx < 0) {
+          return { ok: false, error: 'Item not found in operator backpack.' };
+        }
+        const candidate = state.squadLoot[lootIdx]!;
+        const def = getItemDef(candidate.defId);
+        if (
+          !def ||
+          (def.category !== 'med' && def.category !== 'ammo' && def.category !== 'magazine')
+        ) {
+          return { ok: false, error: 'Only meds, ammo, and magazines can be placed in rig.' };
+        }
+        if (!canFitItemInRig(op.loadout, candidate)) {
+          const rigSpace = getOperatorRigSpace(op.loadout);
+          return {
+            ok: false,
+            error: `Not enough rig/pocket slots (${rigSpace.usedSlots}/${rigSpace.maxSlots}).`,
+          };
+        }
+        const [moved] = state.squadLoot.splice(lootIdx, 1);
+        if (!moved) {
+          return { ok: false, error: 'Item not found in operator backpack.' };
+        }
+        const clean = cloneItemInstance(moved);
+        delete clean.carrierOperatorId;
+        if (def.category === 'med') {
+          op.loadout.meds.push(clean);
+        } else if (def.category === 'ammo') {
+          state.nextItemSeq = addAmmoToStacks(
+            op.loadout.ammoPool,
+            clean.defId,
+            Math.max(0, Math.trunc(clean.quantity ?? 0)),
+            state.nextItemSeq
+          );
+        } else {
+          op.loadout.rigMags.push(clean);
+        }
+        events.push({
+          type: 'RAID_ITEM_TRANSFERRED',
+          unitId: op.id,
+          itemId: clean.id,
+          defId: clean.defId,
+          to: 'rig',
+        });
+        return { ok: true };
+      }
+
+      // to === 'backpack'
+      let sourceBucket: 'meds' | 'ammoPool' | 'rigMags' | null = null;
+      let idx = op.loadout.meds.findIndex((m) => m.id === cmd.itemId);
+      if (idx >= 0) {
+        sourceBucket = 'meds';
+      } else {
+        idx = op.loadout.ammoPool.findIndex((a) => a.id === cmd.itemId);
+        if (idx >= 0) {
+          sourceBucket = 'ammoPool';
+        } else {
+          idx = op.loadout.rigMags.findIndex((m) => m.id === cmd.itemId);
+          if (idx >= 0) {
+            sourceBucket = 'rigMags';
+          }
+        }
+      }
+      if (!sourceBucket || idx < 0) {
+        return { ok: false, error: 'Item not found in operator rig.' };
+      }
+      const candidate = op.loadout[sourceBucket][idx]!;
+      if (!canFitItemInBackpack(op.id, op.loadout, state.squadLoot, candidate)) {
+        const packSpace = getOperatorBackpackSpace(op.id, op.loadout, state.squadLoot);
+        return {
+          ok: false,
+          error: `Not enough backpack space (${packSpace.usedSlots}/${packSpace.maxSlots} slots).`,
+        };
+      }
+      const [moved] = op.loadout[sourceBucket].splice(idx, 1);
+      if (!moved) {
+        return { ok: false, error: 'Item not found in operator rig.' };
+      }
+      const clean = cloneItemInstance(moved);
+      clean.carrierOperatorId = op.id;
+      state.squadLoot.push(clean);
+      if (sourceBucket === 'rigMags' && op.activeMagItemId === clean.id) {
+        delete op.activeMagItemId;
+      }
+      events.push({
+        type: 'RAID_ITEM_TRANSFERRED',
+        unitId: op.id,
+        itemId: clean.id,
+        defId: clean.defId,
+        to: 'backpack',
+      });
+      return { ok: true };
+    }
+
     case 'REASSIGN_LOOT_CARRIER': {
       const item = state.squadLoot.find((it) => it.id === cmd.itemId);
       if (!item) {
@@ -1558,6 +2104,20 @@ function executeCommandInternal(
       const newCarrier = state.operators.find((op) => op.id === cmd.newCarrierOperatorId);
       if (!newCarrier || newCarrier.status !== 'ACTIVE') {
         return { ok: false, error: 'Target carrier operator not found or inactive.' };
+      }
+      if (
+        item.carrierOperatorId !== newCarrier.id &&
+        !canFitItemInBackpack(newCarrier.id, newCarrier.loadout, state.squadLoot, item)
+      ) {
+        const packSpace = getOperatorBackpackSpace(
+          newCarrier.id,
+          newCarrier.loadout,
+          state.squadLoot
+        );
+        return {
+          ok: false,
+          error: `${newCarrier.name}'s backpack is full (${packSpace.usedSlots}/${packSpace.maxSlots} slots).`,
+        };
       }
       const oldCarrierOperatorId = item.carrierOperatorId;
       item.carrierOperatorId = newCarrier.id;

@@ -15,11 +15,13 @@ import {
   NOISE_STAIRS_SPRINT,
   NOISE_STAIRS_WALK,
   NOISE_SUPPRESSED,
+  NOISE_UNLOAD_MAG,
   NOISE_WALK,
   NOISE_WALK_HEAVY,
   OVERWATCH_HALF_ANGLE_DEG,
   PACK_MAG_AP_COST,
   PACK_MAG_MAX_ROUNDS,
+  UNLOAD_MAG_AP_COST,
   applyLimbDamage,
   applyMedItem,
   clearOverwatchState,
@@ -35,6 +37,7 @@ import {
   getOverwatchFireMode,
   getPackMagApCost,
   getReloadApCost,
+  getUnloadMagApCost,
   hasEffectiveArmPenalty,
   hasEffectiveLegPenalty,
   integerDistanceTiles,
@@ -48,6 +51,7 @@ import {
   resolveReloadPool,
   resolveReloadTactical,
   resolveShot,
+  resolveUnloadMag,
   shouldTriggerOverwatch,
   tickUnitMedical,
 } from '../src/combat/index';
@@ -80,6 +84,8 @@ function makeOperator(overrides: Partial<OperatorState> = {}): OperatorState {
       weapon: { id: 'wpn_inst_1', defId: 'wpn_ak74m' },
       helmet: null,
       vest: null,
+      rig: null,
+      backpack: null,
       meds: [],
       ammoPool: [],
       rigMags: [],
@@ -119,6 +125,8 @@ function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
       weapon: { id: 'en_wpn_1', defId: 'wpn_ak74m' },
       helmet: null,
       vest: null,
+      rig: null,
+      backpack: null,
       meds: [],
       ammoPool: [],
       rigMags: [],
@@ -235,6 +243,8 @@ describe('ballistics', () => {
         weapon: null,
         helmet: makeArmorItem('h1', 'hlm_c4_altyn'),
         vest: makeArmorItem('v1', 'arm_c4_heavy'),
+        rig: null,
+        backpack: null,
         meds: [],
         ammoPool: [],
         rigMags: [],
@@ -371,6 +381,8 @@ describe('ballistics', () => {
         },
         helmet: null,
         vest: null,
+      rig: null,
+      backpack: null,
         meds: [],
         ammoPool: [],
         rigMags: [],
@@ -416,6 +428,8 @@ describe('ballistics', () => {
         },
         helmet: null,
         vest: null,
+      rig: null,
+      backpack: null,
         meds: [],
         ammoPool: [],
         rigMags: [],
@@ -444,6 +458,8 @@ describe('ballistics', () => {
           },
           helmet: null,
           vest: null,
+      rig: null,
+      backpack: null,
           meds: [],
           ammoPool: [],
           rigMags: [],
@@ -578,6 +594,8 @@ describe('reload (pool & magazines)', () => {
         weapon: { id: 'w1', defId: 'wpn_ak74m' },
         helmet: null,
         vest: null,
+      rig: null,
+      backpack: null,
         meds: [],
         ammoPool: [
           { id: 'ap1', defId: 'ammo_545_ap', quantity: 40 },
@@ -630,6 +648,8 @@ describe('reload (pool & magazines)', () => {
         weapon: { id: 'w1', defId: 'wpn_ak74m' },
         helmet: null,
         vest: null,
+      rig: null,
+      backpack: null,
         meds: [],
         ammoPool: [
           { id: 'loose_fmj', defId: 'ammo_545_fmj', quantity: 25 },
@@ -706,6 +726,8 @@ describe('reload (pool & magazines)', () => {
         weapon: { id: 'w1', defId: 'wpn_ak74m' },
         helmet: null,
         vest: null,
+      rig: null,
+      backpack: null,
         meds: [],
         ammoPool: [{ id: 'ap_s', defId: 'ammo_545_ap', quantity: 10 }],
         rigMags: [
@@ -726,6 +748,81 @@ describe('reload (pool & magazines)', () => {
     const repackedAp = resolvePackMag(lastRound.unit, 'mag_last', 'ammo_545_ap');
     expect(repackedAp.ok).toBe(true);
     expect(repackedAp.ammoDefId).toBe('ammo_545_ap');
+  });
+
+  it('unloads loaded magazines back into ammoPool, clears grade lock, and reports rig overflow', () => {
+    expect(getUnloadMagApCost()).toBe(UNLOAD_MAG_AP_COST);
+    expect(UNLOAD_MAG_AP_COST).toBe(2);
+    expect(NOISE_UNLOAD_MAG).toBe(1);
+
+    const op = makeOperator({
+      activeMagItemId: 'mag_fmj',
+      activeAmmoDefId: 'ammo_545_fmj',
+      loadout: {
+        weapon: { id: 'w1', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null, // BASE_POCKET_SLOTS = 4
+        backpack: null,
+        meds: [],
+        ammoPool: [{ id: 'ap_stack', defId: 'ammo_545_ap', quantity: 30 }], // 1s
+        rigMags: [
+          {
+            id: 'mag_fmj',
+            defId: 'mag_ak74_30', // 2s
+            loadedAmmoDefId: 'ammo_545_fmj',
+            loadedCount: 20,
+          },
+        ],
+      },
+    });
+
+    const unloaded = resolveUnloadMag(op, 'mag_fmj');
+    expect(unloaded.ok).toBe(true);
+    expect(unloaded.roundsRemoved).toBe(20);
+    expect(unloaded.overflowRounds).toBe(0);
+    expect(unloaded.ammoDefId).toBe('ammo_545_fmj');
+    expect(unloaded.apCost).toBe(2);
+    expect(unloaded.noiseRadius).toBe(NOISE_UNLOAD_MAG);
+    expect(unloaded.unit.loadout.rigMags[0]?.loadedCount).toBe(0);
+    expect(unloaded.unit.loadout.rigMags[0]?.loadedAmmoDefId).toBeUndefined();
+    expect(unloaded.unit.activeAmmoDefId).toBeUndefined();
+    expect(unloaded.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_fmj')?.quantity).toBe(20);
+
+    // Can now pack chosen AP ammo into the emptied magazine.
+    const packedAp = resolvePackMag(unloaded.unit, 'mag_fmj', 'ammo_545_ap');
+    expect(packedAp.ok).toBe(true);
+    expect(packedAp.ammoDefId).toBe('ammo_545_ap');
+    expect(packedAp.loadedCount).toBe(10);
+
+    // When rig has zero free slots and no matching ammo stack, overflowRounds is reported.
+    const fullRigOp = makeOperator({
+      loadout: {
+        weapon: { id: 'w1', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null, // 4 slots total
+        backpack: null,
+        meds: [
+          { id: 'm1', defId: 'med_bandage', charges: 1 }, // 1s
+          { id: 'm2', defId: 'med_bandage', charges: 1 }, // 1s
+        ],
+        ammoPool: [],
+        rigMags: [
+          {
+            id: 'mag_full',
+            defId: 'mag_ak74_30', // 2s => total 4/4 slots
+            loadedAmmoDefId: 'ammo_545_fmj',
+            loadedCount: 15,
+          },
+        ],
+      },
+    });
+    const overflow = resolveUnloadMag(fullRigOp, 'mag_full');
+    expect(overflow.ok).toBe(true);
+    expect(overflow.roundsRemoved).toBe(15);
+    expect(overflow.overflowRounds).toBe(15);
+    expect(overflow.unit.loadout.rigMags[0]?.loadedCount).toBe(0);
   });
 });
 

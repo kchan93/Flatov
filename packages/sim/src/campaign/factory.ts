@@ -1,9 +1,11 @@
 import {
   AMMO_DEFS,
   ARMOR_DEFS,
+  BACKPACK_DEFS,
   MAGAZINE_DEFS,
   MED_DEFS,
   MOD_DEFS,
+  RIG_DEFS,
   WEAPON_DEFS,
   getAmmoDef,
   getArmorDef,
@@ -11,6 +13,7 @@ import {
   getMagDef,
   getMedDef,
 } from '../data/catalog';
+import { sanitizeLoadout } from '../data/inventory';
 import { createBaseLimbs, getRoleDef } from '../data/roles';
 import type {
   CampaignState,
@@ -22,7 +25,7 @@ import type { Credits, EntityId, ItemDefId } from '../types/common';
 import type { AttachedMods, ItemInstance } from '../types/items';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 1;
+export const CAMPAIGN_VERSION = 2;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
@@ -89,13 +92,16 @@ export function cloneItemInstance(item: ItemInstance): ItemInstance {
 }
 
 export function cloneLoadout(loadout: Loadout): Loadout {
+  const safe = sanitizeLoadout(loadout);
   return {
-    weapon: loadout.weapon ? cloneItemInstance(loadout.weapon) : null,
-    helmet: loadout.helmet ? cloneItemInstance(loadout.helmet) : null,
-    vest: loadout.vest ? cloneItemInstance(loadout.vest) : null,
-    meds: loadout.meds.map(cloneItemInstance),
-    ammoPool: loadout.ammoPool.map(cloneItemInstance),
-    rigMags: loadout.rigMags.map(cloneItemInstance),
+    weapon: safe.weapon ? cloneItemInstance(safe.weapon) : null,
+    helmet: safe.helmet ? cloneItemInstance(safe.helmet) : null,
+    vest: safe.vest ? cloneItemInstance(safe.vest) : null,
+    rig: safe.rig ? cloneItemInstance(safe.rig) : null,
+    backpack: safe.backpack ? cloneItemInstance(safe.backpack) : null,
+    meds: safe.meds.map(cloneItemInstance),
+    ammoPool: safe.ammoPool.map(cloneItemInstance),
+    rigMags: safe.rigMags.map(cloneItemInstance),
   };
 }
 
@@ -226,7 +232,7 @@ export function createItemInstance(
 }
 
 /**
- * Stocks all 4 weapons, 8 ammo types, 4 magazines, 4 mods, 3 vests, 3 helmets, and 4 meds.
+ * Stocks all weapons, ammo types, magazines, mods, vests, helmets, rigs, backpacks, and meds.
  */
 export function createInitialTraderOffers(): TraderOffer[] {
   const offers: TraderOffer[] = [];
@@ -270,6 +276,22 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: armor.id,
       priceCredits: Math.trunc(armor.valueCredits),
       category: armor.category,
+    });
+  }
+  for (const rig of RIG_DEFS) {
+    offers.push({
+      id: `offer_${rig.id}`,
+      defId: rig.id,
+      priceCredits: Math.trunc(rig.valueCredits),
+      category: rig.category,
+    });
+  }
+  for (const backpack of BACKPACK_DEFS) {
+    offers.push({
+      id: `offer_${backpack.id}`,
+      defId: backpack.id,
+      priceCredits: Math.trunc(backpack.valueCredits),
+      category: backpack.category,
     });
   }
   for (const med of MED_DEFS) {
@@ -321,6 +343,8 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     const weapon = alloc(roleDef.defaultWeaponDefId);
     const vest = alloc('arm_c2_light');
     const helmet = alloc('hlm_c2_pasgt');
+    const rig = alloc('rig_commando');
+    const backpack = alloc('pack_daypack');
     const meds = roleDef.defaultMedDefIds.map((medDefId) => alloc(medDefId));
     const ammoPool = [
       alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack }),
@@ -350,6 +374,8 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
         weapon,
         helmet,
         vest,
+        rig,
+        backpack,
         meds,
         ammoPool,
         rigMags,
@@ -375,6 +401,15 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('hlm_c2_pasgt'),
     alloc('hlm_c2_pasgt'),
     alloc('hlm_c2_pasgt'),
+    // Backup rigs & backpacks (4 rigs + 4 backpacks across two tiers)
+    alloc('rig_commando'),
+    alloc('rig_commando'),
+    alloc('rig_scav_vest'),
+    alloc('rig_scav_vest'),
+    alloc('pack_daypack'),
+    alloc('pack_daypack'),
+    alloc('pack_sling'),
+    alloc('pack_sling'),
     // Spare medical supplies
     alloc('med_bandage'),
     alloc('med_bandage'),
@@ -430,4 +465,63 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     nextItemSeq: seq,
     nextRaidSeq: 1,
   };
+}
+
+/**
+ * Normalizes and upgrades persisted CampaignState records (e.g. v1 saves missing
+ * rig/backpack slots and trader offers) so existing Ironman saves load safely.
+ */
+export function sanitizeCampaignState(raw: CampaignState): CampaignState {
+  const rawVersion = Math.trunc(raw.version ?? 1);
+  const next = cloneCampaignState(raw);
+  let nextSeq = Math.max(1, Math.trunc(next.nextItemSeq ?? 1));
+
+  const trackSeq = (item: ItemInstance | null | undefined): void => {
+    if (!item) return;
+    const match = /^item_(\d+)$/.exec(item.id);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed)) {
+        nextSeq = Math.max(nextSeq, Math.trunc(parsed) + 1);
+      }
+    }
+    if (item.attachedMods?.muzzle) trackSeq(item.attachedMods.muzzle);
+    if (item.attachedMods?.optic) trackSeq(item.attachedMods.optic);
+  };
+
+  for (const item of next.stash) trackSeq(item);
+  for (const op of next.roster) {
+    op.loadout = sanitizeLoadout(op.loadout);
+    trackSeq(op.loadout.weapon);
+    trackSeq(op.loadout.helmet);
+    trackSeq(op.loadout.vest);
+    trackSeq(op.loadout.rig);
+    trackSeq(op.loadout.backpack);
+    for (const m of op.loadout.meds) trackSeq(m);
+    for (const a of op.loadout.ammoPool) trackSeq(a);
+    for (const mag of op.loadout.rigMags) trackSeq(mag);
+  }
+
+  if (rawVersion < CAMPAIGN_VERSION) {
+    for (const op of next.roster) {
+      if (op.loadout.rig === null && op.loadout.backpack === null && op.loadout.weapon !== null) {
+        op.loadout.rig = createItemInstance('rig_commando', nextSeq);
+        nextSeq++;
+        op.loadout.backpack = createItemInstance('pack_daypack', nextSeq);
+        nextSeq++;
+      }
+    }
+
+    const existingOfferIds = new Set(next.traderOffers.map((offer) => offer.id));
+    for (const offer of createInitialTraderOffers()) {
+      if (!existingOfferIds.has(offer.id)) {
+        next.traderOffers.push(offer);
+      }
+    }
+
+    next.version = CAMPAIGN_VERSION;
+  }
+
+  next.nextItemSeq = nextSeq;
+  return next;
 }

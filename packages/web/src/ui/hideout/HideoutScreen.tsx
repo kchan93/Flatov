@@ -4,6 +4,7 @@ import type {
   Credits,
   EntityId,
   EquipmentSlot,
+  ItemDefId,
   ItemInstance,
   ItemInstanceId,
   LoadoutBucket,
@@ -29,6 +30,13 @@ export interface HideoutScreenProps {
   onRerollRaidSeed: () => void;
   onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
+  onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
+  onLoadMag: (
+    magItemId: ItemInstanceId,
+    ammoDefId: ItemDefId,
+    operatorId?: EntityId,
+    count?: number
+  ) => void;
   onEquipItem: (operatorId: EntityId, itemId: ItemInstanceId, slot: EquipmentSlot) => void;
   onUnequipItem: (operatorId: EntityId, slot: EquipmentSlot) => void;
   onMoveItemToOperator: (
@@ -62,6 +70,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onRerollRaidSeed,
   onSetReloadMode,
   onAutoPackMags,
+  onUnloadMag,
+  onLoadMag,
   onEquipItem,
   onUnequipItem,
   onMoveItemToOperator,
@@ -279,6 +289,9 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onSelectOperator={setSelectedOperatorId}
             onSetReloadMode={onSetReloadMode}
             onAutoPackMags={onAutoPackMags}
+            onUnloadMag={onUnloadMag}
+            onLoadMag={onLoadMag}
+            onEquipItem={onEquipItem}
             onUnequipItem={onUnequipItem}
             onMoveItemToStash={onMoveItemToStash}
             onAttachMod={onAttachMod}
@@ -294,6 +307,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onSelectOperator={setSelectedOperatorId}
             onEquipItem={onEquipItem}
             onMoveToOperator={onMoveItemToOperator}
+            onUnloadMag={onUnloadMag}
+            onLoadMag={onLoadMag}
             onQuickUseMed={onQuickUseMed}
           />
         )}

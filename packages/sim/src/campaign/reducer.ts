@@ -11,6 +11,12 @@ import {
   isMagCompatibleWithWeapon,
   isModCompatibleWithWeapon,
 } from '../data/catalog';
+import {
+  canFitItemInRig,
+  getOperatorRigSpace,
+  getRigCapacitySlots,
+  getRigUsedSlots,
+} from '../data/inventory';
 import { fnv1a32 } from '../rng';
 import type {
   CampaignCommand,
@@ -31,6 +37,7 @@ import {
   addAmmoToStacks,
   autoPackAllSquadMags,
   autoPackOperatorMags,
+  consumeAmmoFromStacks,
   countTotalAmmoByDefId,
   syncCampaignToReloadMode,
 } from './reloadSync';
@@ -346,10 +353,69 @@ function parseContractIndex(contractId: string): number {
   return Number.isFinite(parsed) && parsed >= 1 ? Math.trunc(parsed) : 1;
 }
 
+function spillRigOverflowToStash(next: CampaignState, op: OperatorRosterEntry): void {
+  let guard = 0;
+  while (getRigUsedSlots(op.loadout) > getRigCapacitySlots(op.loadout) && guard < 128) {
+    guard++;
+    if (op.loadout.ammoPool.length > 0) {
+      const removed = op.loadout.ammoPool.pop();
+      if (removed) {
+        next.nextItemSeq = addAmmoToStacks(
+          next.stash,
+          removed.defId,
+          Math.max(0, Math.trunc(removed.quantity ?? 0)),
+          next.nextItemSeq
+        );
+      }
+      continue;
+    }
+    if (op.loadout.meds.length > 0) {
+      const removed = op.loadout.meds.pop();
+      if (removed) {
+        next.stash.push(removed);
+      }
+      continue;
+    }
+    if (op.loadout.rigMags.length > 0) {
+      let removeIdx = -1;
+      for (let i = op.loadout.rigMags.length - 1; i >= 0; i--) {
+        if (op.loadout.rigMags[i]?.id !== op.activeMagItemId) {
+          removeIdx = i;
+          break;
+        }
+      }
+      if (removeIdx === -1) {
+        removeIdx = op.loadout.rigMags.length - 1;
+      }
+      const [removed] = op.loadout.rigMags.splice(removeIdx, 1);
+      if (removed) {
+        next.stash.push(removed);
+        if (op.activeMagItemId === removed.id) {
+          delete op.activeMagItemId;
+          if (next.reloadMode === 'magazines') {
+            refreshOperatorActiveMag(op);
+          }
+        }
+      }
+      continue;
+    }
+    break;
+  }
+}
+
 function grantEmergencyWeaponKit(next: CampaignState, op: OperatorRosterEntry): void {
   const weapon = createItemInstance('wpn_mp5k', next.nextItemSeq);
   next.nextItemSeq++;
   op.loadout.weapon = weapon;
+
+  if (!op.loadout.rig) {
+    op.loadout.rig = createItemInstance('rig_scav_vest', next.nextItemSeq);
+    next.nextItemSeq++;
+  }
+  if (!op.loadout.backpack) {
+    op.loadout.backpack = createItemInstance('pack_sling', next.nextItemSeq);
+    next.nextItemSeq++;
+  }
 
   const bandage = createItemInstance('med_bandage', next.nextItemSeq);
   next.nextItemSeq++;
@@ -420,6 +486,8 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (next.reloadMode === 'magazines') {
           refreshOperatorActiveMag(op);
         }
+      } else if (cmd.slot === 'rig') {
+        spillRigOverflowToStash(next, op);
       }
 
       return succeed(next);
@@ -442,6 +510,8 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (cmd.slot === 'weapon') {
         returnIncompatiblePoolRounds(next, op, null);
         delete op.activeMagItemId;
+      } else if (cmd.slot === 'rig') {
+        spillRigOverflowToStash(next, op);
       }
 
       return succeed(next);
@@ -539,6 +609,13 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (moveQty <= 0 || moveQty > available) {
           return fail(state, `Invalid ammo quantity to move: ${moveQty}`);
         }
+        if (!canFitItemInRig(op.loadout, item, moveQty)) {
+          const space = getOperatorRigSpace(op.loadout);
+          return fail(
+            state,
+            `Not enough rig/pocket slots (${space.usedSlots}/${space.maxSlots}). Equip a larger rig.`
+          );
+        }
         if (moveQty === available) {
           next.stash.splice(stashIdx, 1);
         } else {
@@ -553,6 +630,14 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
           op.activeAmmoDefId = item.defId;
         }
         return succeed(next);
+      }
+
+      if (!canFitItemInRig(op.loadout, item)) {
+        const space = getOperatorRigSpace(op.loadout);
+        return fail(
+          state,
+          `Not enough rig/pocket slots (${space.usedSlots}/${space.maxSlots}). Equip a larger rig.`
+        );
       }
 
       next.stash.splice(stashIdx, 1);
@@ -630,6 +715,159 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         return succeed(next);
       }
       return succeed(autoPackAllSquadMags(state));
+    }
+
+    case 'UNLOAD_MAG': {
+      const next = cloneCampaignState(state);
+      let op: OperatorRosterEntry | undefined;
+      let mag: ItemInstance | undefined;
+
+      if (cmd.operatorId !== undefined) {
+        op = findOperator(next, cmd.operatorId);
+        if (!op) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        mag = op.loadout.rigMags.find((m) => m.id === cmd.magItemId);
+        if (!mag) {
+          return fail(state, `Magazine not found in operator rig: ${cmd.magItemId}`);
+        }
+      } else {
+        mag = next.stash.find((item) => item.id === cmd.magItemId && getMagDef(item.defId) !== undefined);
+        if (!mag) {
+          return fail(state, `Magazine not found in stash: ${cmd.magItemId}`);
+        }
+      }
+
+      const loadedCount = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+      const ammoDefId = mag.loadedAmmoDefId;
+      if (loadedCount <= 0 || !ammoDefId) {
+        return fail(state, 'Magazine is already empty');
+      }
+      const ammoDef = getAmmoDef(ammoDefId);
+      if (!ammoDef) {
+        return fail(state, `Unknown ammo definition in magazine: ${ammoDefId}`);
+      }
+
+      mag.loadedCount = 0;
+      delete mag.loadedAmmoDefId;
+
+      if (op) {
+        const maxStack = Math.max(1, ammoDef.maxStack ?? ammoDef.defaultStack);
+        let remaining = loadedCount;
+
+        // First top up existing partial stacks of the same ammo inside the operator's rig (0 extra slots).
+        for (const stack of op.loadout.ammoPool) {
+          if (remaining <= 0) break;
+          if (stack.defId !== ammoDefId) continue;
+          const cur = Math.max(0, Math.trunc(stack.quantity ?? 0));
+          if (cur >= maxStack) continue;
+          const add = Math.min(maxStack - cur, remaining);
+          stack.quantity = cur + add;
+          remaining -= add;
+        }
+
+        // Next create new stacks in the operator's rig while free slots permit.
+        while (remaining > 0 && getOperatorRigSpace(op.loadout).freeSlots >= Math.max(1, ammoDef.slotSize)) {
+          const add = Math.min(maxStack, remaining);
+          op.loadout.ammoPool.push(createItemInstance(ammoDefId, next.nextItemSeq, { quantity: add }));
+          next.nextItemSeq++;
+          remaining -= add;
+        }
+
+        // Spill any remainder safely to Hideout stash so zero rounds are lost.
+        if (remaining > 0) {
+          next.nextItemSeq = addAmmoToStacks(next.stash, ammoDefId, remaining, next.nextItemSeq);
+        }
+
+        if (op.activeMagItemId === mag.id) {
+          delete op.activeAmmoDefId;
+        }
+      } else {
+        next.nextItemSeq = addAmmoToStacks(next.stash, ammoDefId, loadedCount, next.nextItemSeq);
+      }
+
+      return succeed(next);
+    }
+
+    case 'LOAD_MAG': {
+      const next = cloneCampaignState(state);
+      let op: OperatorRosterEntry | undefined;
+      let mag: ItemInstance | undefined;
+
+      if (cmd.operatorId !== undefined) {
+        op = findOperator(next, cmd.operatorId);
+        if (!op) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        mag = op.loadout.rigMags.find((m) => m.id === cmd.magItemId);
+        if (!mag) {
+          return fail(state, `Magazine not found in operator rig: ${cmd.magItemId}`);
+        }
+      } else {
+        mag = next.stash.find((item) => item.id === cmd.magItemId && getMagDef(item.defId) !== undefined);
+        if (!mag) {
+          return fail(state, `Magazine not found in stash: ${cmd.magItemId}`);
+        }
+      }
+
+      const magDef = getMagDef(mag.defId);
+      if (!magDef) {
+        return fail(state, `Item is not a magazine: ${mag.defId}`);
+      }
+      const ammoDef = getAmmoDef(cmd.ammoDefId);
+      if (!ammoDef) {
+        return fail(state, `Unknown ammo definition: ${cmd.ammoDefId}`);
+      }
+      if (ammoDef.caliber !== magDef.caliber) {
+        return fail(state, `${ammoDef.shortName} is incompatible with ${magDef.shortName}`);
+      }
+
+      const currentCount = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+      if (currentCount >= magDef.capacity) {
+        return fail(state, `${magDef.shortName} is already full`);
+      }
+      if (currentCount > 0 && mag.loadedAmmoDefId && mag.loadedAmmoDefId !== cmd.ammoDefId) {
+        const existingDef = getAmmoDef(mag.loadedAmmoDefId);
+        return fail(
+          state,
+          `Unload existing ${existingDef?.shortName ?? mag.loadedAmmoDefId} before loading ${ammoDef.shortName}`
+        );
+      }
+
+      const spaceLeft = magDef.capacity - currentCount;
+      const requested = cmd.count !== undefined ? Math.max(0, Math.trunc(cmd.count)) : spaceLeft;
+      const needed = Math.min(spaceLeft, requested);
+      if (needed <= 0) {
+        return fail(state, 'Load count must be at least 1 round');
+      }
+
+      let taken = 0;
+      if (op) {
+        taken += consumeAmmoFromStacks(op.loadout.ammoPool, cmd.ammoDefId, needed);
+      }
+      if (taken < needed) {
+        taken += consumeAmmoFromStacks(next.stash, cmd.ammoDefId, needed - taken);
+      }
+
+      if (taken <= 0) {
+        return fail(state, `No ${ammoDef.shortName} available in rig or stash`);
+      }
+
+      mag.loadedAmmoDefId = cmd.ammoDefId;
+      mag.loadedCount = currentCount + taken;
+
+      if (
+        op &&
+        next.reloadMode === 'magazines' &&
+        op.loadout.weapon &&
+        isMagCompatibleWithWeapon(mag.defId, op.loadout.weapon.defId) &&
+        (!op.activeMagItemId || op.activeMagItemId === mag.id)
+      ) {
+        op.activeMagItemId = mag.id;
+        op.activeAmmoDefId = cmd.ammoDefId;
+      }
+
+      return succeed(next);
     }
 
     case 'SET_RAID_SEED': {

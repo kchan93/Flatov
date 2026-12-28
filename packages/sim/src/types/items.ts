@@ -16,6 +16,8 @@ export type ItemCategory =
   | 'mod'
   | 'armor'
   | 'helmet'
+  | 'rig'
+  | 'backpack'
   | 'med'
   | 'valuable';
 
@@ -28,6 +30,7 @@ export interface ItemDefBase {
   category: ItemCategory;
   weightG: Grams;
   valueCredits: Credits;
+  slotSize: number;
   description: string;
   stackable?: boolean;
   maxStack?: number;
@@ -108,6 +111,18 @@ export interface HelmetDef extends ArmorDefBase {
 
 export type ArmorDef = VestDef | HelmetDef;
 
+export interface RigDef extends ItemDefBase {
+  category: 'rig';
+  rigSlots: number;
+  carryBonusG: Grams;
+}
+
+export interface BackpackDef extends ItemDefBase {
+  category: 'backpack';
+  backpackSlots: number;
+  carryBonusG: Grams;
+}
+
 export interface MedDef extends ItemDefBase {
   category: 'med';
   medKind: MedKind;
@@ -131,6 +146,8 @@ export type ItemDef =
   | MagazineDef
   | ModDef
   | ArmorDef
+  | RigDef
+  | BackpackDef
   | MedDef
   | ValuableDef;
 

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BASE_LOOT_POUCH_SLOTS,
+  BASE_POCKET_SLOTS,
   CONTRACT_INTEL_DEF_ID,
   MAX_AI_ACTIONS_PER_TURN,
   NOISE_DOOR_BREACH,
   NOISE_DOOR_QUIET,
   NOISE_POWER_SWITCH,
+  NOISE_UNLOAD_MAG,
   applyRaidResult,
   chooseNextEnemyCommand,
   createInitialCampaign,
@@ -13,8 +16,15 @@ import {
   createReplayLog,
   edgeStep,
   findPath,
+  getBackpackCapacitySlots,
   getExtractStatus,
+  getItemSlotSize,
+  getOperatorBackpackSpace,
   getOperatorEncumbrance,
+  getOperatorLootUsedSlots,
+  getOperatorMaxCarryCapacityG,
+  getOperatorRigSpace,
+  getRigUsedSlots,
   getSquadWeightSummary,
   hashRaidState,
   planEnemyTurnCommands,
@@ -753,3 +763,421 @@ describe('spotting visibility & move interruption', () => {
     });
   });
 });
+
+describe('Tarkov rigs, backpacks, mid-raid equip, transfers, and mag unload/load', () => {
+  it('enforces per-operator backpack and rig slot limits on TAKE_ITEM and REASSIGN_LOOT_CARRIER', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-SLOTS'), 'magazines');
+    const state = createInitialRaidState(campaign);
+    const op0 = state.operators[0]!;
+    const op1 = state.operators[1]!;
+    const op2 = state.operators[2]!;
+
+    // Strip op0 and op1 backpacks so both only have BASE_LOOT_POUCH_SLOTS (2s).
+    op0.loadout.backpack = null;
+    op1.loadout.backpack = null;
+    expect(getBackpackCapacitySlots(op0.loadout)).toBe(BASE_LOOT_POUCH_SLOTS);
+    expect(getBackpackCapacitySlots(op1.loadout)).toBe(BASE_LOOT_POUCH_SLOTS);
+
+    // Strip op0's rig so op0 only has BASE_POCKET_SLOTS (4s) and clear rig contents to test cleanly.
+    op0.loadout.rig = null;
+    op0.loadout.rigMags = [];
+    op0.loadout.meds = [];
+    op0.loadout.ammoPool = [];
+    op0.ap = 20;
+
+    const intel = createItemInstance('val_intel_folder', 9001); // 2s valuable
+    const radio = createItemInstance('val_radio', 9002); // 2s valuable
+    const ifak1 = createItemInstance('med_ifak', 9003, { charges: 2 }); // 2s med
+    const ifak2 = createItemInstance('med_ifak', 9004, { charges: 2 }); // 2s med
+    const bandage = createItemInstance('med_bandage', 9005, { charges: 1 }); // 1s med
+
+    state.containers.push({
+      id: 'ctr_slot_test',
+      pos: { ...op0.pos },
+      kind: 'crate',
+      label: 'Slot Test Crate',
+      searched: true,
+      items: [intel, radio, ifak1, ifak2, bandage],
+    });
+
+    // First 2-slot item fits in op0 base pouch (2/2).
+    const take1 = runCmd(state, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: intel.id,
+    });
+    expect(getOperatorBackpackSpace(op0.id, take1.nextState.operators[0]!.loadout, take1.nextState.squadLoot).usedSlots).toBe(2);
+
+    // Second 2-slot item is rejected because base pouch is full (2/2).
+    const take2Fail = stepRaid(take1.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: radio.id,
+    });
+    expect(take2Fail.ok).toBe(false);
+    expect(take2Fail.error).toMatch(/backpack/i);
+
+    // Taking a non-rig valuable into rig is rejected.
+    const takeValToRig = stepRaid(take1.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: radio.id,
+      destination: 'rig',
+    });
+    expect(takeValToRig.ok).toBe(false);
+    expect(takeValToRig.error).toMatch(/rig/i);
+
+    // Taking two 2s IFAKs into 4s base pockets succeeds; extra 1s bandage fails.
+    const rig1 = runCmd(take1.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: ifak1.id,
+      destination: 'rig',
+    });
+    const rig2 = runCmd(rig1.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: ifak2.id,
+      destination: 'rig',
+    });
+    expect(getRigUsedSlots(rig2.nextState.operators[0]!.loadout)).toBe(BASE_POCKET_SLOTS);
+
+    const rigFull = stepRaid(rig2.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_slot_test',
+      itemId: bandage.id,
+      destination: 'rig',
+    });
+    expect(rigFull.ok).toBe(false);
+    expect(rigFull.error).toMatch(/rig/i);
+
+    // Reassigning intel to op1 when op1's base pouch is already full fails.
+    const prefilled = rig2.nextState;
+    prefilled.squadLoot.push(createItemInstance('val_radio', 9006, { carrierOperatorId: op1.id }));
+    const reassignFail = stepRaid(prefilled, {
+      type: 'REASSIGN_LOOT_CARRIER',
+      itemId: intel.id,
+      newCarrierOperatorId: op1.id,
+    });
+    expect(reassignFail.ok).toBe(false);
+    expect(reassignFail.error).toMatch(/full/i);
+
+    // Reassigning intel to op2 (who still has pack_daypack: 14 slots) succeeds.
+    const reassignOk = runCmd(prefilled, {
+      type: 'REASSIGN_LOOT_CARRIER',
+      itemId: intel.id,
+      newCarrierOperatorId: op2.id,
+    });
+    expect(reassignOk.nextState.squadLoot.find((it) => it.id === intel.id)?.carrierOperatorId).toBe(op2.id);
+  });
+
+  it('supports mid-raid EQUIP_RAID_ITEM swaps and blocks unsafe downgrades or drops', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-EQUIP'), 'magazines');
+    const state = createInitialRaidState(campaign);
+    const op0 = state.operators[0]!;
+    op0.ap = 20;
+
+    const prevRigId = op0.loadout.rig!.id;
+    const prevPackId = op0.loadout.backpack!.id;
+
+    const assaultRig = createItemInstance('rig_assault', 9101);
+    const raidPack = createItemInstance('pack_raid', 9102);
+    const scavRig = createItemInstance('rig_scav_vest', 9103);
+    const slingPack = createItemInstance('pack_sling', 9104);
+
+    state.containers.push({
+      id: 'ctr_equip_test',
+      pos: { ...op0.pos },
+      kind: 'corpse',
+      label: 'Commander Rig',
+      searched: true,
+      items: [assaultRig, raidPack, scavRig, slingPack],
+    });
+
+    const equipRig = runCmd(state, {
+      type: 'EQUIP_RAID_ITEM',
+      unitId: op0.id,
+      slot: 'rig',
+      source: 'container',
+      containerId: 'ctr_equip_test',
+      itemId: assaultRig.id,
+    });
+    const afterRigOp = equipRig.nextState.operators[0]!;
+    expect(afterRigOp.ap).toBe(19);
+    expect(afterRigOp.loadout.rig?.defId).toBe('rig_assault');
+    expect(getOperatorRigSpace(afterRigOp.loadout).maxSlots).toBe(BASE_POCKET_SLOTS + 16);
+    expect(
+      equipRig.nextState.containers.find((c) => c.id === 'ctr_equip_test')!.items.some((i) => i.id === prevRigId)
+    ).toBe(true);
+
+    const equipPack = runCmd(equipRig.nextState, {
+      type: 'EQUIP_RAID_ITEM',
+      unitId: op0.id,
+      slot: 'backpack',
+      source: 'container',
+      containerId: 'ctr_equip_test',
+      itemId: raidPack.id,
+    });
+    const cur = equipPack.nextState;
+    const afterPackOp = cur.operators[0]!;
+    expect(afterPackOp.ap).toBe(18);
+    expect(afterPackOp.loadout.backpack?.defId).toBe('pack_raid');
+    expect(getBackpackCapacitySlots(afterPackOp.loadout)).toBe(BASE_LOOT_POUCH_SLOTS + 20);
+    expect(afterPackOp.carryCapacityG).toBe(
+      getOperatorMaxCarryCapacityG(afterPackOp.role, afterPackOp.level, afterPackOp.loadout)
+    );
+    expect(
+      cur.containers.find((c) => c.id === 'ctr_equip_test')!.items.some((i) => i.id === prevPackId)
+    ).toBe(true);
+
+    // Fill backpack with 12 slots (> sling pack's 8 slots and > base pouch 2 slots).
+    for (let i = 0; i < 4; i++) {
+      cur.squadLoot.push(
+        createItemInstance('val_gpu', 9200 + i, { carrierOperatorId: op0.id }) // 3s each = 12s
+      );
+    }
+    expect(getOperatorLootUsedSlots(op0.id, cur.squadLoot)).toBe(12);
+
+    const packDowngradeFail = stepRaid(cur, {
+      type: 'EQUIP_RAID_ITEM',
+      unitId: op0.id,
+      slot: 'backpack',
+      source: 'container',
+      containerId: 'ctr_equip_test',
+      itemId: slingPack.id,
+    });
+    expect(packDowngradeFail.ok).toBe(false);
+    expect(packDowngradeFail.error).toMatch(/too small/i);
+
+    const packDropFail = stepRaid(cur, {
+      type: 'DROP_ITEM',
+      unitId: op0.id,
+      itemId: raidPack.id,
+    });
+    expect(packDropFail.ok).toBe(false);
+    expect(packDropFail.error).toMatch(/backpack/i);
+
+    // Fill rig beyond scavRig's 10 slots (4 base + 6 rig) and verify downgrade & drop fail.
+    afterPackOp.loadout.meds.push(
+      createItemInstance('med_ifak', 9210, { charges: 2 }),
+      createItemInstance('med_ifak', 9211, { charges: 2 })
+    );
+    expect(getRigUsedSlots(afterPackOp.loadout)).toBeGreaterThan(BASE_POCKET_SLOTS + 6);
+
+    const rigDowngradeFail = stepRaid(cur, {
+      type: 'EQUIP_RAID_ITEM',
+      unitId: op0.id,
+      slot: 'rig',
+      source: 'container',
+      containerId: 'ctr_equip_test',
+      itemId: scavRig.id,
+    });
+    expect(rigDowngradeFail.ok).toBe(false);
+    expect(rigDowngradeFail.error).toMatch(/too small/i);
+
+    const rigDropFail = stepRaid(cur, {
+      type: 'DROP_ITEM',
+      unitId: op0.id,
+      itemId: assaultRig.id,
+    });
+    expect(rigDropFail.ok).toBe(false);
+    expect(rigDropFail.error).toMatch(/rig/i);
+  });
+
+  it('transfers items between rig and backpack at 0 AP without silently auto-reloading', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-XFER'), 'magazines');
+    const state = createInitialRaidState(campaign);
+    const op0 = state.operators[0]!;
+    const startAp = op0.ap;
+    const med = op0.loadout.meds[0]!;
+    const activeMagId = op0.activeMagItemId!;
+    expect(activeMagId).toBeTruthy();
+
+    // Transfer med Rig -> Backpack (0 AP)
+    const toPack = runCmd(state, {
+      type: 'TRANSFER_RAID_ITEM',
+      unitId: op0.id,
+      itemId: med.id,
+      to: 'backpack',
+    });
+    expect(toPack.nextState.operators[0]!.ap).toBe(startAp);
+    expect(toPack.nextState.operators[0]!.loadout.meds.some((m) => m.id === med.id)).toBe(false);
+    expect(
+      toPack.nextState.squadLoot.some((it) => it.id === med.id && it.carrierOperatorId === op0.id)
+    ).toBe(true);
+
+    // Transfer med Backpack -> Rig (0 AP)
+    const backToRig = runCmd(toPack.nextState, {
+      type: 'TRANSFER_RAID_ITEM',
+      unitId: op0.id,
+      itemId: med.id,
+      to: 'rig',
+    });
+    expect(backToRig.nextState.operators[0]!.ap).toBe(startAp);
+    expect(backToRig.nextState.operators[0]!.loadout.meds.some((m) => m.id === med.id)).toBe(true);
+    expect(backToRig.nextState.squadLoot.some((it) => it.id === med.id)).toBe(false);
+
+    // Moving the active mag to backpack clears activeMagItemId without auto-seating another mag for 0 AP.
+    const movedActive = runCmd(backToRig.nextState, {
+      type: 'TRANSFER_RAID_ITEM',
+      unitId: op0.id,
+      itemId: activeMagId,
+      to: 'backpack',
+    });
+    expect(movedActive.nextState.operators[0]!.ap).toBe(startAp);
+    expect(movedActive.nextState.operators[0]!.activeMagItemId).toBeUndefined();
+
+    // Moving it back to rig also does NOT silently auto-seat it at 0 AP.
+    const restored = runCmd(movedActive.nextState, {
+      type: 'TRANSFER_RAID_ITEM',
+      unitId: op0.id,
+      itemId: activeMagId,
+      to: 'rig',
+    });
+    expect(restored.nextState.operators[0]!.activeMagItemId).toBeUndefined();
+
+    // Slot enforcement rejects transfers when destination is full.
+    const fullState = restored.nextState;
+    fullState.operators[0]!.loadout.backpack = null;
+    fullState.squadLoot.push(
+      createItemInstance('val_intel_folder', 9301, { carrierOperatorId: op0.id })
+    );
+    const fullFail = stepRaid(fullState, {
+      type: 'TRANSFER_RAID_ITEM',
+      unitId: op0.id,
+      itemId: med.id,
+      to: 'backpack',
+    });
+    expect(fullFail.ok).toBe(false);
+    expect(fullFail.error).toMatch(/backpack/i);
+  });
+
+  it('supports in-raid UNLOAD_MAG (2 AP) followed by PACK_MAG (4 AP) ammo grade swap', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-MAG'), 'magazines');
+    const state = createInitialRaidState(campaign);
+    const op0 = state.operators[0]!;
+    op0.ap = 8;
+
+    const targetMag = op0.loadout.rigMags[0]!;
+    const initialLoaded = targetMag.loadedCount ?? 0;
+    const initialAmmo = targetMag.loadedAmmoDefId!;
+    expect(initialLoaded).toBeGreaterThan(0);
+
+    // Give op0 compatible AP rounds (Pointman uses 12ga Saiga-12).
+    const apAmmoId = 'ammo_12ga_ap20';
+    op0.loadout.ammoPool.push(createItemInstance(apAmmoId, 9401, { quantity: 16 }));
+    const fmjBefore = op0.loadout.ammoPool
+      .filter((a) => a.defId === initialAmmo)
+      .reduce((sum, a) => sum + (a.quantity ?? 0), 0);
+
+    const unloaded = runCmd(state, {
+      type: 'UNLOAD_MAG',
+      unitId: op0.id,
+      magItemId: targetMag.id,
+    });
+    const afterUnloadOp = unloaded.nextState.operators[0]!;
+    expect(afterUnloadOp.ap).toBe(6);
+    expect(unloaded.events.some((e) => e.type === 'MAG_UNLOADED' && e.roundsRemoved === initialLoaded)).toBe(true);
+    expect(
+      unloaded.events.some((e) => e.type === 'NOISE_EMITTED' && e.noise.radius === NOISE_UNLOAD_MAG)
+    ).toBe(true);
+
+    const emptiedMag = afterUnloadOp.loadout.rigMags.find((m) => m.id === targetMag.id)!;
+    expect(emptiedMag.loadedCount).toBe(0);
+    expect(emptiedMag.loadedAmmoDefId).toBeUndefined();
+    const fmjAfter = afterUnloadOp.loadout.ammoPool
+      .filter((a) => a.defId === initialAmmo)
+      .reduce((sum, a) => sum + (a.quantity ?? 0), 0);
+    expect(fmjAfter).toBe(fmjBefore + initialLoaded);
+
+    const packed = runCmd(unloaded.nextState, {
+      type: 'PACK_MAG',
+      unitId: op0.id,
+      magItemId: targetMag.id,
+      ammoDefId: apAmmoId,
+    });
+    const afterPackOp = packed.nextState.operators[0]!;
+    expect(afterPackOp.ap).toBe(2);
+    expect(packed.events.some((e) => e.type === 'MAG_PACKED' && e.ammoDefId === apAmmoId)).toBe(true);
+    const apMag = afterPackOp.loadout.rigMags.find((m) => m.id === targetMag.id)!;
+    expect(apMag.loadedAmmoDefId).toBe(apAmmoId);
+    expect(apMag.loadedCount).toBeGreaterThan(0);
+
+    // Overflow check: if rig is full on UNLOAD_MAG, rounds spill into operator's backpack.
+    const overflowState = createInitialRaidState(
+      syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-OVF'), 'magazines')
+    );
+    const ovfOp = overflowState.operators[0]!;
+    ovfOp.ap = 6;
+    ovfOp.loadout.ammoPool = [];
+    ovfOp.loadout.meds = [
+      createItemInstance('med_ifak', 9450, { charges: 2 }),
+      createItemInstance('med_ifak', 9451, { charges: 2 }),
+      createItemInstance('med_ifak', 9452, { charges: 2 }),
+      createItemInstance('med_ifak', 9453, { charges: 2 }),
+    ];
+    expect(getOperatorRigSpace(ovfOp.loadout).freeSlots).toBe(0);
+    const ovfMag = ovfOp.loadout.rigMags[0]!;
+    const ovfRounds = ovfMag.loadedCount ?? 0;
+    const ovfRes = runCmd(overflowState, {
+      type: 'UNLOAD_MAG',
+      unitId: ovfOp.id,
+      magItemId: ovfMag.id,
+    });
+    expect(
+      ovfRes.nextState.squadLoot.some(
+        (it) => it.carrierOperatorId === ovfOp.id && it.defId === ovfMag.loadedAmmoDefId && it.quantity === ovfRounds
+      )
+    ).toBe(true);
+  });
+
+  it('replays UNLOAD_MAG, TRANSFER_RAID_ITEM, and EQUIP_RAID_ITEM deterministically', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-INV-01'), 'magazines');
+    const initial = createInitialRaidState(campaign);
+    const op0 = initial.operators[0]!;
+    const medId = op0.loadout.meds[0]!.id;
+    const spareMagId = op0.loadout.rigMags[1]!.id;
+    const packId = op0.loadout.backpack!.id;
+    expect(getItemSlotSize(op0.loadout.backpack!)).toBeGreaterThan(0);
+
+    const cmds: RaidCommand[] = [];
+    let cur = initial;
+    const push = (cmd: RaidCommand) => {
+      const res = runCmd(cur, cmd);
+      cmds.push(cmd);
+      cur = res.nextState;
+    };
+
+    push({ type: 'TRANSFER_RAID_ITEM', unitId: op0.id, itemId: medId, to: 'backpack' });
+    push({ type: 'UNLOAD_MAG', unitId: op0.id, magItemId: spareMagId });
+    push({ type: 'TRANSFER_RAID_ITEM', unitId: op0.id, itemId: medId, to: 'rig' });
+    push({ type: 'DROP_ITEM', unitId: op0.id, itemId: packId });
+    const dropContainer = cur.containers.find(
+      (c) => c.kind === 'ground_drop' && c.items.some((i) => i.id === packId)
+    )!;
+    expect(dropContainer).toBeTruthy();
+    push({
+      type: 'EQUIP_RAID_ITEM',
+      unitId: op0.id,
+      slot: 'backpack',
+      source: 'container',
+      containerId: dropContainer.id,
+      itemId: packId,
+    });
+    push({ type: 'END_TURN' });
+
+    const hashBefore = hashRaidState(cur);
+    const replayLog = createReplayLog(initial, cmds, cur);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(replayLog)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashBefore);
+    expect(verified.expectedHash).toBe(hashBefore);
+  });
+});
+

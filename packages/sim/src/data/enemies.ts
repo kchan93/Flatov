@@ -16,6 +16,8 @@ export interface EnemyTemplate {
   modDefIds: ItemDefId[];
   vestDefId: ItemDefId | null;
   helmetDefId: ItemDefId | null;
+  rigDefId: ItemDefId | null;
+  backpackDefId: ItemDefId | null;
   medDefIds: ItemDefId[];
   guaranteedLootDefIds: ItemDefId[];
   xpReward: number;
@@ -38,6 +40,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: [],
     vestDefId: null,
     helmetDefId: null,
+    rigDefId: 'rig_scav_vest',
+    backpackDefId: 'pack_sling',
     medDefIds: [],
     guaranteedLootDefIds: [],
     xpReward: 40,
@@ -58,6 +62,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: [],
     vestDefId: null,
     helmetDefId: null,
+    rigDefId: 'rig_scav_vest',
+    backpackDefId: 'pack_sling',
     medDefIds: ['med_bandage'],
     guaranteedLootDefIds: [],
     xpReward: 55,
@@ -78,6 +84,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: ['mod_red_dot'],
     vestDefId: 'arm_c3_tac',
     helmetDefId: 'hlm_c3_ach',
+    rigDefId: 'rig_commando',
+    backpackDefId: 'pack_daypack',
     medDefIds: ['med_ifak'],
     guaranteedLootDefIds: ['val_dogtags'],
     xpReward: 85,
@@ -98,6 +106,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: ['mod_compensator'],
     vestDefId: 'arm_c3_tac',
     helmetDefId: 'hlm_c3_ach',
+    rigDefId: 'rig_commando',
+    backpackDefId: 'pack_daypack',
     medDefIds: ['med_ifak'],
     guaranteedLootDefIds: ['val_dogtags'],
     xpReward: 80,
@@ -118,6 +128,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: ['mod_acog_4x', 'mod_compensator'],
     vestDefId: 'arm_c4_heavy',
     helmetDefId: 'hlm_c4_altyn',
+    rigDefId: 'rig_assault',
+    backpackDefId: 'pack_raid',
     medDefIds: ['med_ifak', 'med_painkiller'],
     guaranteedLootDefIds: ['val_boss_keycard'],
     xpReward: 180,
@@ -138,6 +150,8 @@ export const ENEMY_TEMPLATE_LIST: readonly EnemyTemplate[] = [
     modDefIds: ['mod_acog_4x', 'mod_compensator'],
     vestDefId: 'arm_c4_heavy',
     helmetDefId: 'hlm_c4_altyn',
+    rigDefId: 'rig_assault',
+    backpackDefId: 'pack_raid',
     medDefIds: ['med_ifak', 'med_painkiller'],
     guaranteedLootDefIds: ['val_boss_keycard'],
     xpReward: 190,

@@ -1,5 +1,10 @@
 import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getOverwatchFireMode, isInOverwatchCone, NOISE_SPRINT, NOISE_STAIRS_SPRINT, NOISE_STAIRS_WALK, NOISE_WALK, NOISE_WALK_HEAVY, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
-import { getAmmoDef, getItemDef, getWeaponDef } from '../data/catalog';
+import { getAmmoDef, getWeaponDef } from '../data/catalog';
+import {
+  getItemInstanceWeightG,
+  getOperatorBackpackSpace,
+  getOperatorRigSpace,
+} from '../data/inventory';
 import { getOperatorMaxCarryCapacityG } from '../data/roles';
 import { findPath, hasLineOfSight, posKey, resolveEffectiveCover } from '../map';
 import type { MoveCostOptions } from '../map';
@@ -16,6 +21,10 @@ export interface OperatorEncumbrance {
   maxWeightG: Grams;
   lootWeightG: Grams;
   lootItemCount: number;
+  lootUsedSlots: number;
+  backpackMaxSlots: number;
+  rigUsedSlots: number;
+  rigMaxSlots: number;
   ratioBp: BasisPoints;
   tier: EncumbranceTier;
   apPenalty: number;
@@ -83,41 +92,6 @@ export interface OverwatchPreview {
   coveredTiles: Vec3[];
 }
 
-export function getItemInstanceWeightG(item: ItemInstance | null | undefined): Grams {
-  if (!item) {
-    return 0;
-  }
-  const def = getItemDef(item.defId);
-  if (!def) {
-    return 0;
-  }
-  if (def.category === 'ammo') {
-    return def.weightG * Math.max(0, Math.trunc(item.quantity ?? 0));
-  }
-  if (def.category === 'weapon') {
-    let total = def.weightG;
-    if (item.attachedMods?.muzzle) {
-      total += getItemInstanceWeightG(item.attachedMods.muzzle);
-    }
-    if (item.attachedMods?.optic) {
-      total += getItemInstanceWeightG(item.attachedMods.optic);
-    }
-    return total;
-  }
-  if (def.category === 'magazine') {
-    let total = def.weightG;
-    const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
-    if (loadedCount > 0 && item.loadedAmmoDefId !== undefined) {
-      const ammoDef = getAmmoDef(item.loadedAmmoDefId);
-      if (ammoDef) {
-        total += ammoDef.weightG * loadedCount;
-      }
-    }
-    return total;
-  }
-  return def.weightG * Math.max(1, Math.trunc(item.quantity ?? 1));
-}
-
 export function getOperatorEncumbrance(
   operator: OperatorState,
   squadLoot: readonly ItemInstance[]
@@ -126,6 +100,8 @@ export function getOperatorEncumbrance(
   carriedWeightG += getItemInstanceWeightG(operator.loadout.weapon);
   carriedWeightG += getItemInstanceWeightG(operator.loadout.helmet);
   carriedWeightG += getItemInstanceWeightG(operator.loadout.vest);
+  carriedWeightG += getItemInstanceWeightG(operator.loadout.rig);
+  carriedWeightG += getItemInstanceWeightG(operator.loadout.backpack);
 
   for (const med of operator.loadout.meds) {
     carriedWeightG += getItemInstanceWeightG(med);
@@ -156,12 +132,15 @@ export function getOperatorEncumbrance(
     }
   }
 
+  const rigSpace = getOperatorRigSpace(operator.loadout);
+  const backpackSpace = getOperatorBackpackSpace(operator.id, operator.loadout, squadLoot);
+
   const maxWeightG = Math.max(
     1,
     Math.trunc(
       operator.carryCapacityG > 0
         ? operator.carryCapacityG
-        : getOperatorMaxCarryCapacityG(operator.role, operator.level)
+        : getOperatorMaxCarryCapacityG(operator.role, operator.level, operator.loadout)
     )
   );
   const ratioBp = Math.floor((carriedWeightG * 10000) / maxWeightG);
@@ -184,6 +163,10 @@ export function getOperatorEncumbrance(
     maxWeightG,
     lootWeightG,
     lootItemCount,
+    lootUsedSlots: backpackSpace.usedSlots,
+    backpackMaxSlots: backpackSpace.maxSlots,
+    rigUsedSlots: rigSpace.usedSlots,
+    rigMaxSlots: rigSpace.maxSlots,
     ratioBp,
     tier,
     apPenalty,

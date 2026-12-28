@@ -14,6 +14,7 @@ export const NOISE_DOOR_BREACH = 9;
 export const NOISE_RELOAD = 2;
 export const NOISE_RELOAD_DROP = 4;
 export const NOISE_PACK_MAG = 2;
+export const NOISE_UNLOAD_MAG = 1;
 export const NOISE_SEARCH = 2;
 export const NOISE_MED = 1;
 export const NOISE_POWER_SWITCH = 16;

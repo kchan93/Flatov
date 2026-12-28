@@ -1,5 +1,5 @@
 import type { RngState } from '../rng';
-import type { RaidSummary } from './campaign';
+import type { EquipmentSlot, RaidSummary } from './campaign';
 import type {
   BasisPoints,
   EdgeDir,
@@ -90,6 +90,11 @@ export type RaidCommand =
       magItemId: ItemInstanceId;
       ammoDefId?: ItemDefId;
     }
+  | {
+      type: 'UNLOAD_MAG';
+      unitId: EntityId;
+      magItemId: ItemInstanceId;
+    }
   | { type: 'SET_ACTIVE_AMMO'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'SEARCH_CONTAINER'; unitId: EntityId; containerId: EntityId }
   | {
@@ -97,8 +102,23 @@ export type RaidCommand =
       unitId: EntityId;
       containerId: EntityId;
       itemId: ItemInstanceId;
+      destination?: 'backpack' | 'rig';
     }
   | { type: 'DROP_ITEM'; unitId: EntityId; itemId: ItemInstanceId }
+  | {
+      type: 'EQUIP_RAID_ITEM';
+      unitId: EntityId;
+      slot: EquipmentSlot;
+      itemId: ItemInstanceId;
+      source: 'container' | 'backpack';
+      containerId?: EntityId;
+    }
+  | {
+      type: 'TRANSFER_RAID_ITEM';
+      unitId: EntityId;
+      itemId: ItemInstanceId;
+      to: 'rig' | 'backpack';
+    }
   | {
       type: 'REASSIGN_LOOT_CARRIER';
       itemId: ItemInstanceId;
@@ -213,6 +233,14 @@ export type RaidEvent =
       loadedCount: number;
       apCost: number;
     }
+  | {
+      type: 'MAG_UNLOADED';
+      unitId: EntityId;
+      magItemId: ItemInstanceId;
+      ammoDefId: ItemDefId;
+      roundsRemoved: number;
+      apCost: number;
+    }
   | { type: 'ACTIVE_AMMO_SET'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'NOISE_EMITTED'; noise: NoiseEventRecord }
   | {
@@ -236,6 +264,22 @@ export type RaidEvent =
       itemId: ItemInstanceId;
       defId: ItemDefId;
       quantity: number;
+    }
+  | {
+      type: 'RAID_ITEM_EQUIPPED';
+      unitId: EntityId;
+      slot: EquipmentSlot;
+      itemId: ItemInstanceId;
+      defId: ItemDefId;
+      previousItemId?: ItemInstanceId;
+      apCost: number;
+    }
+  | {
+      type: 'RAID_ITEM_TRANSFERRED';
+      unitId: EntityId;
+      itemId: ItemInstanceId;
+      defId: ItemDefId;
+      to: 'rig' | 'backpack';
     }
   | {
       type: 'LOOT_CARRIER_REASSIGNED';

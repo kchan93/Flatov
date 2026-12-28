@@ -40,6 +40,8 @@ function inferInitialItemSeq(initialState: RaidState): number {
     generatedCount += countItemTree(enemy.loadout.weapon);
     generatedCount += countItemTree(enemy.loadout.helmet);
     generatedCount += countItemTree(enemy.loadout.vest);
+    generatedCount += countItemTree(enemy.loadout.rig);
+    generatedCount += countItemTree(enemy.loadout.backpack);
     for (const m of enemy.loadout.meds) generatedCount += countItemTree(m);
     for (const a of enemy.loadout.ammoPool) generatedCount += countItemTree(a);
     for (const mag of enemy.loadout.rigMags) generatedCount += countItemTree(mag);
@@ -129,6 +131,8 @@ function scanMaxRosterSeq(roster: readonly OperatorRosterEntry[]): number {
     track(op.loadout.weapon);
     track(op.loadout.helmet);
     track(op.loadout.vest);
+    track(op.loadout.rig);
+    track(op.loadout.backpack);
     for (const m of op.loadout.meds) track(m);
     for (const a of op.loadout.ammoPool) track(a);
     for (const mag of op.loadout.rigMags) track(mag);

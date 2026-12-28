@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import {
   EDGE_DIRS,
   getAmmoDef,
-  getItemDef,
   getMagDef,
   getMedDef,
+  getOperatorBackpackSpace,
+  getOperatorEncumbrance,
+  getPackMagApCost,
   getRoleDef,
+  getUnloadMagApCost,
   getWeaponDef,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
@@ -15,7 +18,6 @@ import type {
   EntityId,
   FireMode,
   ItemDefId,
-  ItemInstance,
   ItemInstanceId,
   LimbZone,
   LootContainer,
@@ -48,6 +50,7 @@ export interface ActionDockProps {
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
   onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
+  onUnloadMag: (magItemId: ItemInstanceId) => void;
   onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
   onSearchContainer: (containerId: EntityId) => void;
@@ -68,36 +71,6 @@ const COMPASS_CELLS: readonly (null | { label: string; vec: Vec2 })[] = [
   { label: 'S', vec: { x: 0, y: 1 } },
   { label: 'SE', vec: { x: 1, y: 1 } },
 ];
-
-function computeItemWeightG(item: ItemInstance): number {
-  const def = getItemDef(item.defId);
-  if (!def) return 0;
-  let total =
-    def.category === 'ammo' || def.category === 'valuable'
-      ? def.weightG * Math.max(1, item.quantity ?? 1)
-      : def.weightG;
-  if (item.attachedMods?.muzzle) total += computeItemWeightG(item.attachedMods.muzzle);
-  if (item.attachedMods?.optic) total += computeItemWeightG(item.attachedMods.optic);
-  if (def.category === 'magazine' && (item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
-    const ammoDef = getAmmoDef(item.loadedAmmoDefId);
-    if (ammoDef) total += ammoDef.weightG * (item.loadedCount ?? 0);
-  }
-  return total;
-}
-
-function computeOperatorWeightG(op: OperatorState, squadLoot: ItemInstance[]): number {
-  let total = 0;
-  if (op.loadout.weapon) total += computeItemWeightG(op.loadout.weapon);
-  if (op.loadout.helmet) total += computeItemWeightG(op.loadout.helmet);
-  if (op.loadout.vest) total += computeItemWeightG(op.loadout.vest);
-  for (const item of op.loadout.meds) total += computeItemWeightG(item);
-  for (const item of op.loadout.ammoPool) total += computeItemWeightG(item);
-  for (const item of op.loadout.rigMags) total += computeItemWeightG(item);
-  for (const loot of squadLoot) {
-    if (loot.carrierOperatorId === op.id) total += computeItemWeightG(loot);
-  }
-  return total;
-}
 
 function getAdjacentDoors(raidState: RaidState, op: OperatorState): AdjacentDoorOption[] {
   const floor = raidState.map.tiles[op.pos.z];
@@ -164,6 +137,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onReloadTactical,
   onReloadFastDrop,
   onPackMag,
+  onUnloadMag,
   onToggleDoor,
   onBreachDoor,
   onSearchContainer,
@@ -173,7 +147,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onEndTurn,
 }) => {
   const [confirmEndTurn, setConfirmEndTurn] = useState(false);
-  const [showReloadPicker, setShowReloadPicker] = useState<'tac' | 'drop' | 'pack' | null>(null);
+  const [showReloadPicker, setShowReloadPicker] = useState<'tac' | 'drop' | 'pack' | 'unload' | null>(null);
   const [showMedPicker, setShowMedPicker] = useState(false);
   const [selectedPoolAmmoId, setSelectedPoolAmmoId] = useState<ItemDefId>('');
   const [selectedPackAmmoId, setSelectedPackAmmoId] = useState<ItemDefId>('');
@@ -237,6 +211,10 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     return def !== undefined && (m.loadedCount ?? 0) < def.capacity;
   });
 
+  const unloadableMags = operator
+    ? operator.loadout.rigMags.filter((m) => (m.loadedCount ?? 0) > 0)
+    : [];
+
   const carriedMeds = operator
     ? [
         ...operator.loadout.meds,
@@ -247,8 +225,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     : [];
 
   const opActive = operator !== null && operator.status === 'ACTIVE' && !disabled;
-  const carriedWeightG = operator ? computeOperatorWeightG(operator, raidState.squadLoot) : 0;
-  const isOverweight = operator !== null && carriedWeightG > operator.carryCapacityG;
+  const activeEnc = operator ? getOperatorEncumbrance(operator, raidState.squadLoot) : null;
+  const isOverweight = activeEnc !== null && activeEnc.tier === 'OVERWEIGHT';
   const legImpaired =
     operator !== null &&
     operator.analgesiaTurns <= 0 &&
@@ -258,13 +236,19 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const canOverwatch =
     opActive && operator !== null && operator.ap >= 4 && weaponDef !== undefined && loadedRounds > 0;
 
-  const totalLootG = raidState.operators
-    .filter((op) => op.status === 'ACTIVE')
-    .reduce((sum, op) => sum + computeOperatorWeightG(op, raidState.squadLoot), 0);
-  const totalCapG = raidState.operators
-    .filter((op) => op.status === 'ACTIVE')
-    .reduce((sum, op) => sum + op.carryCapacityG, 0);
+  const activeOps = raidState.operators.filter((op) => op.status === 'ACTIVE');
+  const totalLootG = activeOps.reduce(
+    (sum, op) => sum + getOperatorEncumbrance(op, raidState.squadLoot).carriedWeightG,
+    0
+  );
+  const totalCapG = activeOps.reduce(
+    (sum, op) => sum + getOperatorEncumbrance(op, raidState.squadLoot).maxWeightG,
+    0
+  );
   const squadWeightRawPct = totalCapG > 0 ? (totalLootG / totalCapG) * 100 : 0;
+  const activePackSpace = operator
+    ? getOperatorBackpackSpace(operator.id, operator.loadout, raidState.squadLoot)
+    : null;
 
   const adjacentDoors = operator ? getAdjacentDoors(raidState, operator) : [];
   const adjacentContainers = operator ? getAdjacentContainers(raidState, operator) : [];
@@ -274,7 +258,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const poolReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadPoolAp, operator) : 3;
   const tacReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadTacticalAp, operator) : 3;
   const dropReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadFastDropAp, operator) : 2;
-  const packMagAp = operator && weaponDef ? getReloadAp(4, operator) : 4;
+  const packMagAp = getPackMagApCost();
+  const unloadMagAp = getUnloadMagApCost();
   const breachAp = roleDef ? Math.max(1, 2 - roleDef.breachApDiscount) : 2;
 
   const handleEndTurnClick = () => {
@@ -495,21 +480,36 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                 <span className="dock-btn-sub">{dropReloadAp} AP</span>
               </button>
             </div>
-            <button
-              type="button"
-              className={`dock-btn${showReloadPicker === 'pack' ? ' active' : ''}`}
-              disabled={
-                !opActive ||
-                !weaponDef ||
-                packableMags.length === 0 ||
-                uniquePoolAmmoDefIds.length === 0 ||
-                (operator?.ap ?? 0) < packMagAp
-              }
-              onClick={() => setShowReloadPicker((p) => (p === 'pack' ? null : 'pack'))}
-            >
-              <span>Pack Mag</span>
-              <span className="dock-btn-sub">{packMagAp} AP · +10 RD MAX</span>
-            </button>
+            <div className="dock-grid-2">
+              <button
+                type="button"
+                className={`dock-btn${showReloadPicker === 'pack' ? ' active' : ''}`}
+                disabled={
+                  !opActive ||
+                  !weaponDef ||
+                  packableMags.length === 0 ||
+                  uniquePoolAmmoDefIds.length === 0 ||
+                  (operator?.ap ?? 0) < packMagAp
+                }
+                onClick={() => setShowReloadPicker((p) => (p === 'pack' ? null : 'pack'))}
+              >
+                <span>Pack Mag</span>
+                <span className="dock-btn-sub">{packMagAp} AP · +10 RD</span>
+              </button>
+              <button
+                type="button"
+                className={`dock-btn${showReloadPicker === 'unload' ? ' active' : ''}`}
+                disabled={
+                  !opActive ||
+                  unloadableMags.length === 0 ||
+                  (operator?.ap ?? 0) < unloadMagAp
+                }
+                onClick={() => setShowReloadPicker((p) => (p === 'unload' ? null : 'unload'))}
+              >
+                <span>Unload Mag</span>
+                <span className="dock-btn-sub">{unloadMagAp} AP · EMPTY</span>
+              </button>
+            </div>
 
             {showReloadPicker === 'tac' && (
               <div className="dock-popover" aria-label="Select magazine for tactical reload">
@@ -594,13 +594,40 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                       type="button"
                       className="tac-btn tac-btn-sm"
                       disabled={mismatch}
-                      title={mismatch ? 'Cannot mix ammo grades inside a magazine' : 'Pack up to 10 rounds'}
+                      title={mismatch ? `Unload ${existingGrade} first` : 'Pack up to 10 rounds'}
                       onClick={() => {
                         onPackMag(mag.id, selectedPackAmmoId || undefined);
                         setShowReloadPicker(null);
                       }}
                     >
                       {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'} ({existingGrade})
+                      {mismatch ? ` · Unload ${existingGrade} first` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showReloadPicker === 'unload' && (
+              <div className="dock-popover" aria-label="Unload magazine to loose ammo">
+                <span className="slot-item-sub">Empties rounds back to rig or backpack:</span>
+                {unloadableMags.map((mag) => {
+                  const magDef = getMagDef(mag.defId);
+                  const ammoDef = mag.loadedAmmoDefId ? getAmmoDef(mag.loadedAmmoDefId) : undefined;
+                  const inGun = operator?.activeMagItemId === mag.id;
+                  return (
+                    <button
+                      key={mag.id}
+                      type="button"
+                      className="tac-btn tac-btn-sm tac-btn-danger"
+                      onClick={() => {
+                        onUnloadMag(mag.id);
+                        setShowReloadPicker(null);
+                      }}
+                    >
+                      {magDef?.shortName ?? 'Mag'} {mag.loadedCount ?? 0}/{magDef?.capacity ?? '?'}
+                      {ammoDef ? ` ${ammoDef.grade.toUpperCase()}` : ''}
+                      {inGun ? ' [IN GUN]' : ''}
                     </button>
                   );
                 })}
@@ -716,7 +743,10 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         >
           <span>Loot ({raidState.squadLoot.length})</span>
           <span className="dock-btn-sub">
-            {(totalLootG / 1000).toFixed(1)} / {(totalCapG / 1000).toFixed(1)} kg
+            {activePackSpace
+              ? `Pack ${activePackSpace.usedSlots}/${activePackSpace.maxSlots}s · `
+              : ''}
+            {(totalLootG / 1000).toFixed(1)}/{(totalCapG / 1000).toFixed(1)} kg
           </span>
         </button>
         <div className="tac-bar">

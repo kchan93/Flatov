@@ -254,7 +254,11 @@ export class AudioSynth {
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
       case 'MAG_PACKED':
+      case 'MAG_UNLOADED':
         this.reload();
+        break;
+      case 'RAID_ITEM_EQUIPPED':
+        this.uiClick();
         break;
       case 'MED_USED':
         this.medUse();

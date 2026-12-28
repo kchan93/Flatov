@@ -94,6 +94,13 @@ export interface GameController {
   rerollRaidSeed: () => void;
   setReloadMode: (mode: 'pool' | 'magazines') => void;
   autoPackMags: (operatorId?: EntityId) => void;
+  unloadMagHideout: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
+  loadMagHideout: (
+    magItemId: ItemInstanceId,
+    ammoDefId: ItemDefId,
+    operatorId?: EntityId,
+    count?: number
+  ) => void;
   equipItem: (operatorId: EntityId, itemId: ItemInstanceId, slot: EquipmentSlot) => void;
   unequipItem: (operatorId: EntityId, slot: EquipmentSlot) => void;
   moveItemToOperator: (
@@ -127,6 +134,7 @@ export interface GameController {
   reloadTactical: (magItemId?: ItemInstanceId) => void;
   reloadFastDrop: (magItemId?: ItemInstanceId) => void;
   packMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
+  unloadMagRaid: (magItemId: ItemInstanceId) => void;
   toggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   breachDoor: (pos: Vec3, dir: EdgeDir) => void;
   searchContainer: (containerId: EntityId) => void;
@@ -136,7 +144,18 @@ export interface GameController {
   cancelShot: () => void;
   setLootDrawerOpen: (open: boolean) => void;
   setActiveContainerId: (containerId: EntityId | null) => void;
-  takeItem: (containerId: EntityId, itemId: ItemInstanceId) => void;
+  takeItem: (
+    containerId: EntityId,
+    itemId: ItemInstanceId,
+    destination?: 'backpack' | 'rig'
+  ) => void;
+  equipRaidItem: (
+    slot: EquipmentSlot,
+    itemId: ItemInstanceId,
+    source: 'container' | 'backpack',
+    containerId?: EntityId
+  ) => void;
+  transferRaidItem: (itemId: ItemInstanceId, to: 'rig' | 'backpack') => void;
   reassignCarrier: (itemId: ItemInstanceId, newCarrierOperatorId: EntityId) => void;
   dropItem: (itemId: ItemInstanceId) => void;
   endTurn: () => void;
@@ -875,6 +894,20 @@ export function useGameController(): GameController {
     [dispatchCampaign]
   );
 
+  const unloadMagHideout = useCallback(
+    (magItemId: ItemInstanceId, operatorId?: EntityId) => {
+      dispatchCampaign({ type: 'UNLOAD_MAG', magItemId, operatorId });
+    },
+    [dispatchCampaign]
+  );
+
+  const loadMagHideout = useCallback(
+    (magItemId: ItemInstanceId, ammoDefId: ItemDefId, operatorId?: EntityId, count?: number) => {
+      dispatchCampaign({ type: 'LOAD_MAG', magItemId, ammoDefId, operatorId, count });
+    },
+    [dispatchCampaign]
+  );
+
   const equipItem = useCallback(
     (operatorId: EntityId, itemId: ItemInstanceId, slot: EquipmentSlot) => {
       dispatchCampaign({ type: 'EQUIP_ITEM', operatorId, itemId, slot });
@@ -1056,6 +1089,17 @@ export function useGameController(): GameController {
     [dispatchRaid]
   );
 
+  const unloadMagRaid = useCallback(
+    (magItemId: ItemInstanceId) => {
+      const op = raidStateRef.current?.operators.find(
+        (o) => o.id === raidStateRef.current?.activeOperatorId
+      );
+      if (!op) return;
+      dispatchRaid({ type: 'UNLOAD_MAG', unitId: op.id, magItemId });
+    },
+    [dispatchRaid]
+  );
+
   const toggleDoor = useCallback(
     (pos: Vec3, dir: EdgeDir) => {
       const op = raidStateRef.current?.operators.find(
@@ -1122,12 +1166,51 @@ export function useGameController(): GameController {
   );
 
   const takeItem = useCallback(
-    (containerId: EntityId, itemId: ItemInstanceId) => {
+    (containerId: EntityId, itemId: ItemInstanceId, destination?: 'backpack' | 'rig') => {
       const op = raidStateRef.current?.operators.find(
         (o) => o.id === raidStateRef.current?.activeOperatorId
       );
       if (!op) return;
-      dispatchRaid({ type: 'TAKE_ITEM', unitId: op.id, containerId, itemId });
+      dispatchRaid({ type: 'TAKE_ITEM', unitId: op.id, containerId, itemId, destination });
+    },
+    [dispatchRaid]
+  );
+
+  const equipRaidItem = useCallback(
+    (
+      slot: EquipmentSlot,
+      itemId: ItemInstanceId,
+      source: 'container' | 'backpack',
+      containerId?: EntityId
+    ) => {
+      const op = raidStateRef.current?.operators.find(
+        (o) => o.id === raidStateRef.current?.activeOperatorId
+      );
+      if (!op) return;
+      dispatchRaid({
+        type: 'EQUIP_RAID_ITEM',
+        unitId: op.id,
+        slot,
+        itemId,
+        source,
+        containerId,
+      });
+    },
+    [dispatchRaid]
+  );
+
+  const transferRaidItem = useCallback(
+    (itemId: ItemInstanceId, to: 'rig' | 'backpack') => {
+      const op = raidStateRef.current?.operators.find(
+        (o) => o.id === raidStateRef.current?.activeOperatorId
+      );
+      if (!op) return;
+      dispatchRaid({
+        type: 'TRANSFER_RAID_ITEM',
+        unitId: op.id,
+        itemId,
+        to,
+      });
     },
     [dispatchRaid]
   );
@@ -1382,6 +1465,8 @@ export function useGameController(): GameController {
     rerollRaidSeed,
     setReloadMode,
     autoPackMags,
+    unloadMagHideout,
+    loadMagHideout,
     equipItem,
     unequipItem,
     moveItemToOperator,
@@ -1419,6 +1504,7 @@ export function useGameController(): GameController {
     reloadTactical,
     reloadFastDrop,
     packMag,
+    unloadMagRaid,
     toggleDoor,
     breachDoor,
     searchContainer,
@@ -1429,6 +1515,8 @@ export function useGameController(): GameController {
     setLootDrawerOpen,
     setActiveContainerId,
     takeItem,
+    equipRaidItem,
+    transferRaidItem,
     reassignCarrier,
     dropItem,
     endTurn,

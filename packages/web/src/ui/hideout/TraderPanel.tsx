@@ -3,8 +3,10 @@ import {
   LIMB_ZONES,
   getAmmoDef,
   getArmorDef,
+  getBackpackDef,
   getItemDef,
   getMedDef,
+  getRigDef,
   getRoleDef,
 } from '@flatov/sim';
 import type {
@@ -17,7 +19,7 @@ import type {
   OperatorRosterEntry,
 } from '@flatov/sim';
 
-type TraderBuyFilter = 'all' | 'weapon' | 'armor' | 'ammo' | 'magazine' | 'mod' | 'med';
+type TraderBuyFilter = 'all' | 'weapon' | 'armor' | 'gear' | 'ammo' | 'magazine' | 'mod' | 'med';
 
 export interface TraderPanelProps {
   campaign: CampaignState;
@@ -35,6 +37,7 @@ const BUY_TABS: readonly { id: TraderBuyFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'weapon', label: 'Weapons' },
   { id: 'armor', label: 'Armor' },
+  { id: 'gear', label: 'Rigs & Packs' },
   { id: 'ammo', label: 'Ammo' },
   { id: 'magazine', label: 'Mags' },
   { id: 'mod', label: 'Mods' },
@@ -95,6 +98,7 @@ function fallbackHealCost(entry: OperatorRosterEntry): Credits {
 function matchesOfferTab(cat: ItemCategory, tab: TraderBuyFilter): boolean {
   if (tab === 'all') return true;
   if (tab === 'armor') return cat === 'armor' || cat === 'helmet';
+  if (tab === 'gear') return cat === 'rig' || cat === 'backpack';
   return cat === tab;
 }
 
@@ -169,6 +173,8 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
             {filteredOffers.map((offer) => {
               const def = getItemDef(offer.defId);
               if (!def) return null;
+              const rigDef = getRigDef(offer.defId);
+              const packDef = getBackpackDef(offer.defId);
               const canAfford = campaign.credits >= offer.priceCredits;
               return (
                 <article key={offer.id} className="trader-offer-card tac-panel">
@@ -178,6 +184,16 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                       {offer.quantity && offer.quantity > 1 && (
                         <span className="mono text-amber" style={{ fontSize: 11 }}>
                           ×{offer.quantity}
+                        </span>
+                      )}
+                      {rigDef && (
+                        <span className="mono text-cyan" style={{ fontSize: 11 }}>
+                          +{rigDef.rigSlots}s · +{(rigDef.carryBonusG / 1000).toFixed(0)} kg
+                        </span>
+                      )}
+                      {packDef && (
+                        <span className="mono text-emerald" style={{ fontSize: 11 }}>
+                          +{packDef.backpackSlots}s · +{(packDef.carryBonusG / 1000).toFixed(0)} kg
                         </span>
                       )}
                     </div>

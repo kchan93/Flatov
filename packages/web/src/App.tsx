@@ -32,6 +32,8 @@ export function App() {
         onRerollRaidSeed={ctrl.rerollRaidSeed}
         onSetReloadMode={ctrl.setReloadMode}
         onAutoPackMags={ctrl.autoPackMags}
+        onUnloadMag={ctrl.unloadMagHideout}
+        onLoadMag={ctrl.loadMagHideout}
         onEquipItem={ctrl.equipItem}
         onUnequipItem={ctrl.unequipItem}
         onMoveItemToOperator={ctrl.moveItemToOperator}
@@ -142,6 +144,7 @@ export function App() {
           onReloadTactical={ctrl.reloadTactical}
           onReloadFastDrop={ctrl.reloadFastDrop}
           onPackMag={ctrl.packMag}
+          onUnloadMag={ctrl.unloadMagRaid}
           onToggleDoor={ctrl.toggleDoor}
           onBreachDoor={ctrl.breachDoor}
           onSearchContainer={ctrl.searchContainer}
@@ -152,6 +155,8 @@ export function App() {
           onToggleLootDrawer={ctrl.setLootDrawerOpen}
           onSelectContainer={ctrl.setActiveContainerId}
           onTakeItem={ctrl.takeItem}
+          onEquipRaidItem={ctrl.equipRaidItem}
+          onTransferRaidItem={ctrl.transferRaidItem}
           onReassignCarrier={ctrl.reassignCarrier}
           onDropItem={ctrl.dropItem}
           onEndTurn={ctrl.endTurn}

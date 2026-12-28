@@ -4,14 +4,16 @@ import {
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
+import { getAdditionalSlotsNeededForAmmo, getOperatorRigSpace } from '../data/inventory';
 import { ROLE_DEFS } from '../data/roles';
 import type { ItemDefId, ItemInstanceId, ReloadMode } from '../types/common';
 import type { ItemInstance, WeaponDef } from '../types/items';
 import type { UnitState } from '../types/unit';
-import { NOISE_PACK_MAG, NOISE_RELOAD, NOISE_RELOAD_DROP } from './noise';
+import { NOISE_PACK_MAG, NOISE_RELOAD, NOISE_RELOAD_DROP, NOISE_UNLOAD_MAG } from './noise';
 
 export const PACK_MAG_AP_COST = 4;
 export const PACK_MAG_MAX_ROUNDS = 10;
+export const UNLOAD_MAG_AP_COST = 2;
 
 export type ReloadActionKind =
   | 'RELOAD_POOL'
@@ -21,6 +23,10 @@ export type ReloadActionKind =
 
 export function getPackMagApCost(): number {
   return PACK_MAG_AP_COST;
+}
+
+export function getUnloadMagApCost(): number {
+  return UNLOAD_MAG_AP_COST;
 }
 
 export function getReloadApCost(
@@ -576,6 +582,142 @@ export function resolvePackMag<T extends UnitState>(
     loadedCount,
     apCost,
     noiseRadius: NOISE_PACK_MAG,
+  };
+}
+
+export interface UnloadMagResult<T extends UnitState> {
+  ok: boolean;
+  error?: string;
+  unit: T;
+  magItemId: ItemInstanceId;
+  ammoDefId?: ItemDefId;
+  roundsRemoved: number;
+  overflowRounds: number;
+  apCost: number;
+  noiseRadius: number;
+}
+
+export function resolveUnloadMag<T extends UnitState>(
+  unit: T,
+  magItemId: ItemInstanceId
+): UnloadMagResult<T> {
+  const apCost = getUnloadMagApCost();
+  const rigMags = cloneRigMags(unit.loadout.rigMags);
+  const mag = rigMags.find((m) => m.id === magItemId);
+
+  if (!mag) {
+    return {
+      ok: false,
+      error: `Magazine ${magItemId} not found in rig.`,
+      unit,
+      magItemId,
+      roundsRemoved: 0,
+      overflowRounds: 0,
+      apCost,
+      noiseRadius: NOISE_UNLOAD_MAG,
+    };
+  }
+
+  const roundsRemoved = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+  const ammoDefId = mag.loadedAmmoDefId;
+  if (roundsRemoved <= 0 || !ammoDefId) {
+    return {
+      ok: false,
+      error: 'Magazine is already empty.',
+      unit,
+      magItemId,
+      roundsRemoved: 0,
+      overflowRounds: 0,
+      apCost,
+      noiseRadius: NOISE_UNLOAD_MAG,
+    };
+  }
+
+  const ammoDef = getAmmoDef(ammoDefId);
+  if (!ammoDef) {
+    return {
+      ok: false,
+      error: `Unknown ammo definition ${ammoDefId}.`,
+      unit,
+      magItemId,
+      ammoDefId,
+      roundsRemoved: 0,
+      overflowRounds: 0,
+      apCost,
+      noiseRadius: NOISE_UNLOAD_MAG,
+    };
+  }
+
+  mag.loadedCount = 0;
+  delete mag.loadedAmmoDefId;
+
+  const tempLoadout = {
+    ...unit.loadout,
+    rigMags,
+  };
+  const space = getOperatorRigSpace(tempLoadout);
+  const extraSlots = getAdditionalSlotsNeededForAmmo(
+    unit.loadout.ammoPool,
+    ammoDefId,
+    roundsRemoved
+  );
+
+  let nextPool = cloneAmmoPool(unit.loadout.ammoPool);
+  let overflowRounds = 0;
+
+  if (extraSlots <= space.freeSlots) {
+    const maxStack = Math.max(1, ammoDef.maxStack ?? ammoDef.defaultStack);
+    let remaining = roundsRemoved;
+    for (const stack of nextPool) {
+      if (remaining <= 0) break;
+      if (stack.defId !== ammoDefId) continue;
+      const cur = Math.max(0, Math.trunc(stack.quantity ?? 0));
+      if (cur >= maxStack) continue;
+      const add = Math.min(maxStack - cur, remaining);
+      stack.quantity = cur + add;
+      remaining -= add;
+    }
+    let idx = 0;
+    while (remaining > 0) {
+      const add = Math.min(maxStack, remaining);
+      let newId = `ammo_ret_${unit.id}_${ammoDefId}_${idx}`;
+      while (nextPool.some((s) => s.id === newId)) {
+        idx++;
+        newId = `ammo_ret_${unit.id}_${ammoDefId}_${idx}`;
+      }
+      nextPool.push({
+        id: newId,
+        defId: ammoDefId,
+        quantity: add,
+      });
+      remaining -= add;
+      idx++;
+    }
+  } else {
+    overflowRounds = roundsRemoved;
+  }
+
+  const updatedUnit = {
+    ...unit,
+    loadout: {
+      ...unit.loadout,
+      ammoPool: nextPool,
+      rigMags,
+    },
+  } as T;
+  if (unit.activeMagItemId === mag.id) {
+    delete updatedUnit.activeAmmoDefId;
+  }
+
+  return {
+    ok: true,
+    unit: updatedUnit,
+    magItemId,
+    ammoDefId,
+    roundsRemoved,
+    overflowRounds,
+    apCost,
+    noiseRadius: NOISE_UNLOAD_MAG,
   };
 }
 

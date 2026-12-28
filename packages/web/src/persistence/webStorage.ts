@@ -1,3 +1,4 @@
+import { sanitizeCampaignState, sanitizeRaidState } from '@flatov/sim';
 import type { CampaignState, CameraRot, RaidState } from '@flatov/sim';
 import type { FloorViewMode } from '../engine/projection';
 import { DEFAULT_GAME_SETTINGS } from './adapter';
@@ -237,7 +238,7 @@ export function createWebPersistenceAdapter(): PersistenceAdapter {
       if (!loaded || typeof loaded !== 'object' || !Array.isArray(loaded.roster)) {
         return null;
       }
-      return loaded;
+      return sanitizeCampaignState(loaded);
     },
 
     async saveCampaign(state: CampaignState): Promise<void> {
@@ -249,7 +250,7 @@ export function createWebPersistenceAdapter(): PersistenceAdapter {
       if (!loaded || typeof loaded !== 'object' || !loaded.map || !Array.isArray(loaded.operators)) {
         return null;
       }
-      return loaded;
+      return sanitizeRaidState(loaded);
     },
 
     async saveActiveRaid(state: RaidState): Promise<void> {

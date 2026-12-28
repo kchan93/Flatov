@@ -37,6 +37,8 @@ export interface Loadout {
   weapon: ItemInstance | null;
   helmet: ItemInstance | null;
   vest: ItemInstance | null;
+  rig: ItemInstance | null;
+  backpack: ItemInstance | null;
   meds: ItemInstance[];
   ammoPool: ItemInstance[];
   rigMags: ItemInstance[];

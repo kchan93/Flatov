@@ -3,6 +3,7 @@ import type {
   CameraRot,
   EdgeDir,
   EntityId,
+  EquipmentSlot,
   FireMode,
   ItemDefId,
   ItemInstanceId,
@@ -48,6 +49,7 @@ export interface RaidHUDProps {
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
   onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
+  onUnloadMag: (magItemId: ItemInstanceId) => void;
   onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
   onSearchContainer: (containerId: EntityId) => void;
@@ -57,7 +59,18 @@ export interface RaidHUDProps {
   onCancelShot: () => void;
   onToggleLootDrawer: (open: boolean) => void;
   onSelectContainer?: (containerId: EntityId) => void;
-  onTakeItem: (containerId: EntityId, itemId: ItemInstanceId) => void;
+  onTakeItem: (
+    containerId: EntityId,
+    itemId: ItemInstanceId,
+    destination?: 'backpack' | 'rig'
+  ) => void;
+  onEquipRaidItem: (
+    slot: EquipmentSlot,
+    itemId: ItemInstanceId,
+    source: 'container' | 'backpack',
+    containerId?: EntityId
+  ) => void;
+  onTransferRaidItem: (itemId: ItemInstanceId, to: 'rig' | 'backpack') => void;
   onReassignCarrier: (itemId: ItemInstanceId, newCarrierOperatorId: EntityId) => void;
   onDropItem: (itemId: ItemInstanceId) => void;
   onEndTurn: () => void;
@@ -88,6 +101,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onReloadTactical,
   onReloadFastDrop,
   onPackMag,
+  onUnloadMag,
   onToggleDoor,
   onBreachDoor,
   onSearchContainer,
@@ -98,6 +112,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onToggleLootDrawer,
   onSelectContainer,
   onTakeItem,
+  onEquipRaidItem,
+  onTransferRaidItem,
   onReassignCarrier,
   onDropItem,
   onEndTurn,
@@ -163,6 +179,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       onReloadTactical={onReloadTactical}
       onReloadFastDrop={onReloadFastDrop}
       onPackMag={onPackMag}
+      onUnloadMag={onUnloadMag}
       onToggleDoor={onToggleDoor}
       onBreachDoor={onBreachDoor}
       onSearchContainer={onSearchContainer}
@@ -235,6 +252,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       {/* Slide-over Loot Drawer (Desktop / explicitly opened) */}
       <LootDrawer
         open={lootDrawerOpen}
+        reloadMode={raidState.rulesConfig.reloadMode}
         operators={raidState.operators}
         activeOperatorId={activeOp?.id ?? null}
         squadLoot={raidState.squadLoot}
@@ -244,6 +262,9 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
         onSelectContainer={onSelectContainer}
         onSearchContainer={onSearchContainer}
         onTakeItem={onTakeItem}
+        onEquipRaidItem={onEquipRaidItem}
+        onTransferRaidItem={onTransferRaidItem}
+        onUnloadMag={onUnloadMag}
         onReassignCarrier={onReassignCarrier}
         onDropItem={onDropItem}
       />
@@ -337,6 +358,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
               <LootDrawer
                 open
                 isInline
+                reloadMode={raidState.rulesConfig.reloadMode}
                 operators={raidState.operators}
                 activeOperatorId={activeOp?.id ?? null}
                 squadLoot={raidState.squadLoot}
@@ -345,6 +367,9 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
                 onSelectContainer={onSelectContainer}
                 onSearchContainer={onSearchContainer}
                 onTakeItem={onTakeItem}
+                onEquipRaidItem={onEquipRaidItem}
+                onTransferRaidItem={onTransferRaidItem}
+                onUnloadMag={onUnloadMag}
                 onReassignCarrier={onReassignCarrier}
                 onDropItem={onDropItem}
               />

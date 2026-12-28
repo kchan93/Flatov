@@ -1,5 +1,6 @@
 import type { BasisPoints, Grams, ItemDefId } from '../types/common';
-import type { LimbState, LimbZone, OperatorRole } from '../types/unit';
+import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
+import { getLoadoutCarryBonusG } from './inventory';
 
 export const BASE_OPERATOR_LIMBS: Readonly<Record<LimbZone, number>> = {
   HEAD: 35,
@@ -210,11 +211,16 @@ export function createBaseLimbs(thoraxHpBonus = 0): Record<LimbZone, LimbState> 
   };
 }
 
-export function getOperatorMaxCarryCapacityG(role: OperatorRole, level: number): Grams {
+export function getOperatorMaxCarryCapacityG(
+  role: OperatorRole,
+  level: number,
+  loadout?: Pick<Loadout, 'rig' | 'backpack'> | null
+): Grams {
   return (
     BASE_CARRY_CAPACITY_G +
     ROLE_DEFS[role].carryCapacityBonusG +
-    getLevelBonuses(level).carryCapacityBonusG
+    getLevelBonuses(level).carryCapacityBonusG +
+    getLoadoutCarryBonusG(loadout)
   );
 }
 
