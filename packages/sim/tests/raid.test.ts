@@ -641,3 +641,115 @@ describe('AI determinism, action-cap safety, and fast-drop magazine recovery', (
     expect(dropItemRes.events.some((e) => e.type === 'ITEM_DROPPED')).toBe(true);
   });
 });
+
+describe('spotting visibility & move interruption', () => {
+  it('halts a multi-step operator MOVE on the exact step a hidden enemy is spotted', () => {
+    const base = createInitialRaidState(createInitialCampaign('SPOT-HALT-1'));
+    const s = cloneForSetup(base);
+
+    const op = s.operators[0]!;
+    const enemy = s.enemies[0]!;
+    s.operators.forEach((other) => {
+      if (other.id !== op.id) {
+        other.pos = { x: 22, y: 22, z: 0 };
+      }
+    });
+    s.enemies.forEach((other) => {
+      if (other.id !== enemy.id) {
+        other.status = 'KIA';
+      }
+    });
+
+    // Clear a straight corridor at y=10 from x=2..8 on z=0.
+    const path = buildOpenLine(s, { x: 2, y: 10, z: 0 }, 1, 0, 5); // x=2..7
+    // Place enemy behind a closed door/wall corner at (8, 11, 0) visible from (4, 10, 0) onward,
+    // blocked by wall at (3, 10)->S and (2, 10)->S so starting tile (2, 10) cannot see enemy.
+    const enemyTile = s.map.tiles[0]![11]![6]!;
+    enemyTile.walkable = true;
+    enemyTile.hasFloor = true;
+    enemyTile.surface = 'concrete';
+    setMirroredEdge(s.map, { x: 6, y: 10, z: 0 }, 'S', 'open');
+    // Put solid walls along the north side of row 11 up to x=5, blocking (2,10)/(3,10) while (4,10) peeks past.
+    setMirroredEdge(s.map, { x: 2, y: 10, z: 0 }, 'S', 'wall');
+    setMirroredEdge(s.map, { x: 3, y: 10, z: 0 }, 'S', 'wall');
+    setMirroredEdge(s.map, { x: 4, y: 10, z: 0 }, 'S', 'wall');
+    setMirroredEdge(s.map, { x: 5, y: 10, z: 0 }, 'S', 'open');
+    // Also wall off east side of (5,10) south? Keep (5,11) open to (6,11) so line (5,10)->(6,11) is clear.
+    const pivotTile = s.map.tiles[0]![11]![5]!;
+    pivotTile.walkable = true;
+    pivotTile.hasFloor = true;
+    setMirroredEdge(s.map, { x: 5, y: 11, z: 0 }, 'E', 'open');
+    setMirroredEdge(s.map, { x: 4, y: 11, z: 0 }, 'E', 'wall');
+
+    op.pos = { x: 2, y: 10, z: 0 };
+    op.ap = 12;
+    enemy.pos = { x: 6, y: 11, z: 0 };
+    enemy.status = 'ACTIVE';
+    enemy.overwatch = { active: false, reservedAp: 0, facing: { x: -1, y: 0 }, coneHalfAngleDeg: 45 };
+
+    // Initialize fog so enemy starts hidden.
+    for (let z = 0; z < s.map.floors; z++) {
+      for (let y = 0; y < s.map.height; y++) {
+        for (let x = 0; x < s.map.width; x++) {
+          s.fog[z]![y]![x] = 'UNEXPLORED';
+        }
+      }
+    }
+    const moveRes = runCmd(s, { type: 'MOVE', unitId: op.id, path, sprint: false });
+    const movedOp = moveRes.nextState.operators.find((o) => o.id === op.id)!;
+    const spottedEvents = moveRes.events.filter((e) => e.type === 'ENEMY_SPOTTED');
+
+    expect(spottedEvents.length).toBeGreaterThanOrEqual(1);
+    expect(spottedEvents.some((e) => e.type === 'ENEMY_SPOTTED' && e.enemyId === enemy.id)).toBe(true);
+    expect(moveRes.nextState.fog[0]![11]![6]).toBe('VISIBLE');
+    // Operator must halt before reaching final tile (7, 10) and preserve unspent AP.
+    expect(movedOp.pos.x).toBeLessThan(7);
+    expect(movedOp.ap).toBeGreaterThan(2);
+  });
+
+  it('emits ENEMY_SPOTTED when a hidden enemy walks onto a VISIBLE tile', () => {
+    const base = createInitialRaidState(createInitialCampaign('SPOT-ENEMY-MOVE-1'));
+    const s = cloneForSetup(base);
+
+    const op = s.operators[0]!;
+    const enemy = s.enemies[0]!;
+    buildOpenLine(s, { x: 2, y: 6, z: 0 }, 1, 0, 4); // x=2..6
+
+    op.pos = { x: 2, y: 6, z: 0 };
+    enemy.pos = { x: 6, y: 6, z: 0 };
+    enemy.status = 'ACTIVE';
+    enemy.ap = 12;
+
+    for (let z = 0; z < s.map.floors; z++) {
+      for (let y = 0; y < s.map.height; y++) {
+        for (let x = 0; x < s.map.width; x++) {
+          s.fog[z]![y]![x] = 'UNEXPLORED';
+        }
+      }
+    }
+    // Mark destination (5, 6) visible while starting tile (6, 6) is still hidden.
+    s.fog[0]![6]![2] = 'VISIBLE';
+    s.fog[0]![6]![5] = 'VISIBLE';
+    s.fog[0]![6]![6] = 'SHROUDED';
+
+    const moveRes = runCmd(s, {
+      type: 'MOVE',
+      unitId: enemy.id,
+      path: [
+        { x: 6, y: 6, z: 0 },
+        { x: 5, y: 6, z: 0 },
+      ],
+      sprint: false,
+    });
+
+    const spotted = moveRes.events.find(
+      (e) => e.type === 'ENEMY_SPOTTED' && e.enemyId === enemy.id
+    );
+    expect(spotted).toBeDefined();
+    expect(spotted && spotted.type === 'ENEMY_SPOTTED' ? spotted.pos : null).toEqual({
+      x: 5,
+      y: 6,
+      z: 0,
+    });
+  });
+});

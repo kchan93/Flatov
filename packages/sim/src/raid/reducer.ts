@@ -240,12 +240,13 @@ function recomputeContractRecovered(state: RaidState): void {
   );
 }
 
-function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): void {
+function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): number {
   const activeOps = state.operators.filter((op) => op.status === 'ACTIVE');
   const prevFog = state.fog;
   const nextFog = computeFogOfWar(state.map, prevFog, activeOps);
   state.fog = nextFog;
 
+  let newlySpotted = 0;
   for (const enemy of state.enemies) {
     if (enemy.status !== 'ACTIVE') {
       continue;
@@ -253,6 +254,7 @@ function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): void {
     const before = prevFog[enemy.pos.z]?.[enemy.pos.y]?.[enemy.pos.x];
     const after = nextFog[enemy.pos.z]?.[enemy.pos.y]?.[enemy.pos.x];
     if (before !== 'VISIBLE' && after === 'VISIBLE') {
+      newlySpotted++;
       const spotter = activeOps.find((op) => {
         const dx = enemy.pos.x - op.pos.x;
         const dy = enemy.pos.y - op.pos.y;
@@ -270,6 +272,7 @@ function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): void {
       });
     }
   }
+  return newlySpotted;
 }
 
 function emitNoiseAndAlertEnemies(
@@ -919,6 +922,7 @@ function executeCommandInternal(
           });
         }
 
+        let spottedInterrupt = false;
         if (isOperator) {
           const op = liveUnit as OperatorState;
           const zone = state.extracts.find((z) => z.tiles.some((t) => samePos(t, to)));
@@ -931,7 +935,31 @@ function executeCommandInternal(
             op.extractHoldTurns = 0;
             delete op.extractZoneId;
           }
-          updateFogAndSpotEnemies(state, events);
+          const newlySpotted = updateFogAndSpotEnemies(state, events);
+          if (newlySpotted > 0) {
+            spottedInterrupt = true;
+          }
+        } else {
+          const wasVisible = state.fog[from.z]?.[from.y]?.[from.x] === 'VISIBLE';
+          const nowVisible = state.fog[to.z]?.[to.y]?.[to.x] === 'VISIBLE';
+          if (!wasVisible && nowVisible) {
+            const activeOps = state.operators.filter((op) => op.status === 'ACTIVE');
+            const spotter = activeOps.find((op) => {
+              const dx = to.x - op.pos.x;
+              const dy = to.y - op.pos.y;
+              const dz = to.z - op.pos.z;
+              return (
+                dx * dx + dy * dy + dz * dz <= op.visionRange * op.visionRange &&
+                hasLineOfSight(state.map, op.pos, to)
+              );
+            });
+            events.push({
+              type: 'ENEMY_SPOTTED',
+              observerId: spotter?.id ?? activeOps[0]?.id ?? '',
+              enemyId: liveUnit.id,
+              pos: { ...to },
+            });
+          }
         }
 
         const stepNoise = isStair
@@ -979,7 +1007,7 @@ function executeCommandInternal(
           executeShotBetweenUnits(state, events, watcher.id, liveMoving.unit.id, owMode, true);
           interrupted = true;
         }
-        if (interrupted || state.raidOver) {
+        if (interrupted || spottedInterrupt || state.raidOver) {
           break;
         }
       }

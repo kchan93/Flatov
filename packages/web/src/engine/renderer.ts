@@ -106,6 +106,7 @@ interface UnitNode {
   flashOverlay: Graphics;
   basePos: Vec3;
   baseAlpha: number;
+  sortKey: number;
 }
 
 interface ActivePointer {
@@ -244,6 +245,7 @@ export class FlatovRenderer {
   private worldRoot: Container = new Container();
   private floor0Container: Container = new Container();
   private floor1Container: Container = new Container();
+  private crossFloorUnitsContainer: Container = new Container();
   private fxLayer: Container = new Container();
 
   private lastState: RaidState | null = null;
@@ -323,8 +325,14 @@ export class FlatovRenderer {
     this.worldRoot = new Container();
     this.floor0Container = new Container();
     this.floor1Container = new Container();
+    this.crossFloorUnitsContainer = new Container();
     this.fxLayer = new Container();
-    this.worldRoot.addChild(this.floor0Container, this.floor1Container, this.fxLayer);
+    this.worldRoot.addChild(
+      this.floor0Container,
+      this.floor1Container,
+      this.crossFloorUnitsContainer,
+      this.fxLayer
+    );
     app.stage.addChild(this.worldRoot);
 
     this.attachListeners(canvas);
@@ -480,20 +488,58 @@ export class FlatovRenderer {
     this.unitNodes.clear();
     this.clearFloorContainer(this.floor0Container);
     this.clearFloorContainer(this.floor1Container);
+    this.clearFloorContainer(this.crossFloorUnitsContainer);
 
     const cutawayAnchors = this.collectCutawayAnchors(state, this.lastView);
 
-    this.buildFloorLayer(this.floor0Container, state, this.lastView, 0, false, cutawayAnchors);
+    this.buildFloorLayer(
+      this.floor0Container,
+      state,
+      this.lastView,
+      0,
+      false,
+      cutawayAnchors,
+      showF2Full
+    );
     this.floor0Container.alpha = showF2Full ? 0.55 : 1;
     this.floor0Container.visible = true;
 
+    const crossFloorItems: DepthRenderItem[] = [];
+    const { width: mapW, height: mapH } = state.map;
+
     if (state.map.floors > 1) {
       const ghostUpper = !showF2Full;
-      this.buildFloorLayer(this.floor1Container, state, this.lastView, 1, ghostUpper, cutawayAnchors);
+      this.buildFloorLayer(
+        this.floor1Container,
+        state,
+        this.lastView,
+        1,
+        ghostUpper,
+        cutawayAnchors,
+        false
+      );
       this.floor1Container.alpha = ghostUpper ? 0.08 : 1;
       this.floor1Container.visible = true;
+
+      // Always keep visible units on the off-focus floor crisp, un-dimmed, and tappable.
+      const offFloorZ: FloorIndex = ghostUpper ? 1 : 0;
+      const floorTag = offFloorZ === 1 ? '2F' : '1F';
+      for (const op of state.operators) {
+        if (op.status !== 'ACTIVE' || toFloorIndex(op.pos.z) !== offFloorZ) continue;
+        this.pushUnitNode(crossFloorItems, op, true, this.lastView, mapW, mapH, floorTag);
+      }
+      for (const enemy of state.enemies) {
+        if (enemy.status !== 'ACTIVE' || toFloorIndex(enemy.pos.z) !== offFloorZ) continue;
+        if (getFog(state, enemy.pos.x, enemy.pos.y, offFloorZ) !== 'VISIBLE') continue;
+        this.pushUnitNode(crossFloorItems, enemy, false, this.lastView, mapW, mapH, floorTag);
+      }
     } else {
       this.floor1Container.visible = false;
+    }
+
+    crossFloorItems.sort((a, b) => a.sortKey - b.sortKey);
+    for (const item of crossFloorItems) {
+      this.crossFloorUnitsContainer.addChild(item.object);
     }
 
     // Re-apply active animator overrides immediately after rebuild
@@ -588,11 +634,11 @@ export class FlatovRenderer {
 
     for (const a of anchors) {
       if (a.z !== z) continue;
-      // Directly on the tile behind this front edge, or 1 step diagonally behind under wall height
+      // Cut away foreground wall whenever a visible unit or hovered tile sits directly behind it
       if (a.rx === rx && a.ry === ry) return true;
       if (a.rx === rx - 1 && a.ry === ry - 1) return true;
-      if (camDir === 'E' && a.rx === rx - 1 && a.ry === ry) return true;
-      if (camDir === 'S' && a.rx === rx && a.ry === ry - 1) return true;
+      if (a.rx === rx - 1 && a.ry === ry) return true;
+      if (a.rx === rx && a.ry === ry - 1) return true;
     }
     return false;
   }
@@ -614,7 +660,8 @@ export class FlatovRenderer {
     view: RendererViewState,
     z: FloorIndex,
     ghostOnly: boolean,
-    cutawayAnchors: ReadonlyArray<{ rx: number; ry: number; z: FloorIndex }>
+    cutawayAnchors: ReadonlyArray<{ rx: number; ry: number; z: FloorIndex }>,
+    skipUnits = false
   ): void {
     const { map } = state;
     const { width: w, height: h } = map;
@@ -650,7 +697,7 @@ export class FlatovRenderer {
           continue;
         }
 
-        // Fog-of-war shroud diamond
+        // Fog-of-war shroud diamond (rendered beneath depthLayer so visible units are never occluded)
         if (fog === 'UNEXPLORED') {
           const shroudG = new Graphics();
           shroudG.poly(getTileDiamondVertices(pt.sx, pt.sy)).fill({ color: PALETTE.fogUnexplored, alpha: 0.94 });
@@ -663,11 +710,14 @@ export class FlatovRenderer {
           fogLayer.addChild(shroudG);
         }
 
-        // Stair markers (visible when explored/visible)
+        // Stair markers (dimmed when shrouded)
         if (tile.stairTo) {
           const stairG = new Graphics();
           drawStairMarker(stairG, tile.stairTo.z > tile.pos.z);
           stairG.position.set(pt.sx, pt.sy);
+          if (fog === 'SHROUDED') {
+            stairG.alpha = 0.55;
+          }
           depthItems.push({
             sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, 2.2),
             object: stairG,
@@ -682,12 +732,15 @@ export class FlatovRenderer {
             continue;
           }
 
+          const delta = EDGE_DELTAS[worldDir];
+          const neighbor = getTile(map, x + delta.x, y + delta.y, z);
+          const neighborFog =
+            neighbor && neighbor.hasFloor ? getFog(state, neighbor.pos.x, neighbor.pos.y, z) : 'UNEXPLORED';
+
           const isFront = isFrontFacingWallEdge(worldDir, this.cameraRot);
           if (!isFront) {
-            const delta = EDGE_DELTAS[worldDir];
-            const neighbor = getTile(map, x + delta.x, y + delta.y, z);
             // Neighbor's camera-facing S/E edge draws this shared wall in correct painter order
-            if (neighbor && neighbor.hasFloor && getFog(state, neighbor.pos.x, neighbor.pos.y, z) !== 'UNEXPLORED') {
+            if (neighbor && neighbor.hasFloor && neighborFog !== 'UNEXPLORED') {
               continue;
             }
           }
@@ -696,6 +749,9 @@ export class FlatovRenderer {
           const edgeG = new Graphics();
           drawEdgeFeature(edgeG, camDir, feature, cutaway);
           edgeG.position.set(pt.sx, pt.sy);
+          if (fog === 'SHROUDED' && neighborFog !== 'VISIBLE') {
+            edgeG.alpha = 0.55;
+          }
           depthItems.push({
             sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, isFront ? 5 : 1),
             object: edgeG,
@@ -720,12 +776,16 @@ export class FlatovRenderer {
     // 3. Containers & power switch
     for (const container of state.containers) {
       if (toFloorIndex(container.pos.z) !== z) continue;
-      if (getFog(state, container.pos.x, container.pos.y, z) === 'UNEXPLORED') continue;
+      const cFog = getFog(state, container.pos.x, container.pos.y, z);
+      if (cFog === 'UNEXPLORED') continue;
       const pt = worldToScreen(container.pos, w, h, this.cameraRot);
       const hasIntel = container.items.some((item) => item.defId === 'val_intel_folder');
       const propG = new Graphics();
       drawContainerProp(propG, container.kind, container.searched, hasIntel);
       propG.position.set(pt.sx, pt.sy);
+      if (cFog === 'SHROUDED') {
+        propG.alpha = 0.55;
+      }
       depthItems.push({
         sortKey: getPainterSortKey(container.pos, w, h, this.cameraRot, 3),
         object: propG,
@@ -739,6 +799,9 @@ export class FlatovRenderer {
         const swG = new Graphics();
         drawPowerSwitchProp(swG, state.powerSwitch.activated);
         swG.position.set(pt.sx, pt.sy);
+        if (pFog === 'SHROUDED') {
+          swG.alpha = 0.55;
+        }
         depthItems.push({
           sortKey: getPainterSortKey(state.powerSwitch.pos, w, h, this.cameraRot, 3.2),
           object: swG,
@@ -747,14 +810,16 @@ export class FlatovRenderer {
     }
 
     // 4. Units (operators always shown; enemies shown only on VISIBLE tiles)
-    for (const op of state.operators) {
-      if (op.status !== 'ACTIVE' || toFloorIndex(op.pos.z) !== z) continue;
-      this.pushUnitNode(depthItems, op, true, view, w, h);
-    }
-    for (const enemy of state.enemies) {
-      if (enemy.status !== 'ACTIVE' || toFloorIndex(enemy.pos.z) !== z) continue;
-      if (getFog(state, enemy.pos.x, enemy.pos.y, z) !== 'VISIBLE') continue;
-      this.pushUnitNode(depthItems, enemy, false, view, w, h);
+    if (!skipUnits) {
+      for (const op of state.operators) {
+        if (op.status !== 'ACTIVE' || toFloorIndex(op.pos.z) !== z) continue;
+        this.pushUnitNode(depthItems, op, true, view, w, h);
+      }
+      for (const enemy of state.enemies) {
+        if (enemy.status !== 'ACTIVE' || toFloorIndex(enemy.pos.z) !== z) continue;
+        if (getFog(state, enemy.pos.x, enemy.pos.y, z) !== 'VISIBLE') continue;
+        this.pushUnitNode(depthItems, enemy, false, view, w, h);
+      }
     }
 
     depthItems.sort((a, b) => a.sortKey - b.sortKey);
@@ -765,7 +830,7 @@ export class FlatovRenderer {
     // 5. Crisp top tactical overlays (hover cursor, move path + cover shields, shot line + reticle)
     this.buildTopOverlayLayer(topOverlayLayer, state, view, z);
 
-    parent.addChild(tilesLayer, decalLayer, depthLayer, fogLayer, topOverlayLayer);
+    parent.addChild(tilesLayer, decalLayer, fogLayer, depthLayer, topOverlayLayer);
   }
 
   private pushUnitNode(
@@ -774,14 +839,26 @@ export class FlatovRenderer {
     isOperator: boolean,
     view: RendererViewState,
     mapW: number,
-    mapH: number
+    mapH: number,
+    floorTag?: '1F' | '2F'
   ): void {
     const pt = worldToScreen(unit.pos, mapW, mapH, this.cameraRot);
     const flags = getUnitStatusFlags(unit);
     const holder = new Container();
     holder.position.set(pt.sx, pt.sy);
 
+    if (floorTag) {
+      const haloG = new Graphics();
+      const haloColor = floorTag === '2F' ? 0xe5a93c : 0x38bdf8;
+      haloG
+        .ellipse(0, 1, 21, 11)
+        .fill({ color: haloColor, alpha: 0.16 })
+        .stroke({ width: 1.5, color: haloColor, alpha: 0.85 });
+      holder.addChild(haloG);
+    }
+
     const tokenG = new Graphics();
+    const baseBadge = getUnitBadgeText(unit);
     const label = buildUnitToken(tokenG, {
       isOperator,
       role: isOperator ? (unit as OperatorState).role : undefined,
@@ -797,21 +874,23 @@ export class FlatovRenderer {
       hasBlacked: flags.blacked,
       hasAnalgesia: flags.analgesia,
       overwatchActive: unit.overwatch.active,
-      badgeText: getUnitBadgeText(unit),
+      badgeText: floorTag ? `${floorTag}·${baseBadge}` : baseBadge,
     });
 
     const flashOverlay = new Graphics();
     holder.addChild(tokenG, flashOverlay, label);
 
+    const sortKey = getPainterSortKey(unit.pos, mapW, mapH, this.cameraRot, 4);
     this.unitNodes.set(unit.id, {
       container: holder,
       flashOverlay,
       basePos: unit.pos,
       baseAlpha: 1,
+      sortKey,
     });
 
     depthItems.push({
-      sortKey: getPainterSortKey(unit.pos, mapW, mapH, this.cameraRot, 4),
+      sortKey,
       object: holder,
     });
   }
@@ -1116,6 +1195,34 @@ export class FlatovRenderer {
     return null;
   }
 
+  private findVisibleUnitAtClient(clientX: number, clientY: number): string | null {
+    if (!this.app) {
+      return null;
+    }
+    const rect = this.app.canvas.getBoundingClientRect();
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    const sx = (px - this.panX) / this.zoom;
+    const sy = (py - this.panY) / this.zoom;
+
+    const hitRadiusSq = 24 * 24;
+    let bestId: string | null = null;
+    let bestSortKey = -Infinity;
+
+    for (const [unitId, node] of this.unitNodes) {
+      if (!node.container.visible) {
+        continue;
+      }
+      const dx = sx - node.container.x;
+      const dy = sy - (node.container.y - 14);
+      if (dx * dx + dy * dy <= hitRadiusSq && node.sortKey >= bestSortKey) {
+        bestSortKey = node.sortKey;
+        bestId = unitId;
+      }
+    }
+    return bestId;
+  }
+
   private zoomAtPoint(nextZoom: number, screenX: number, screenY: number): void {
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
     const worldX = (screenX - this.panX) / this.zoom;
@@ -1238,6 +1345,11 @@ export class FlatovRenderer {
     }
 
     if (wasSingleTap) {
+      const hitUnitId = this.findVisibleUnitAtClient(ev.clientX, ev.clientY);
+      if (hitUnitId && this.callbacks.onUnitTap) {
+        this.callbacks.onUnitTap(hitUnitId);
+        return;
+      }
       const tile = this.pickTileAtClient(ev.clientX, ev.clientY);
       if (tile) {
         const unitId = this.findVisibleUnitOnTile(tile);
