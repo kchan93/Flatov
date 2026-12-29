@@ -1062,24 +1062,6 @@ export class FlatovRenderer {
       }
     }
 
-    // Recent noise ripple rings (last turn & current turn)
-    for (const noise of state.recentNoise) {
-      if (toFloorIndex(noise.pos.z) !== z) continue;
-      if (noise.turn < state.turn - 1) continue;
-      const pt = worldToScreen(noise.pos, w, h, this.cameraRot);
-      const isLoud = noise.kind === 'gunshot' || noise.kind === 'breach';
-      const isAmber = noise.kind === 'power_switch';
-      const color = isLoud
-        ? PALETTE.overlay.noiseLoud
-        : isAmber
-          ? PALETTE.overlay.noiseAmber
-          : PALETTE.overlay.noiseQuiet;
-      const ageAlpha = noise.turn === state.turn ? 0.55 : 0.26;
-      const rx = noise.radius * ISO_TILE_W * 0.5;
-      const ry = noise.radius * ISO_TILE_H * 0.5;
-      g.ellipse(pt.sx, pt.sy, rx, ry).stroke({ width: 1.5, color, alpha: ageAlpha });
-    }
-
     layer.addChild(g);
   }
 
@@ -1134,7 +1116,7 @@ export class FlatovRenderer {
             pd.sy,
             view.movePreview.noiseRadius * ISO_TILE_W * 0.5,
             view.movePreview.noiseRadius * ISO_TILE_H * 0.5
-          ).stroke({ width: 1.2, color: PALETTE.overlay.noiseQuiet, alpha: 0.45 });
+          ).stroke({ width: 1.1, color: PALETTE.overlay.noiseQuiet, alpha: 0.32 });
         }
 
         const destTile = getTile(map, dest.x, dest.y, z);

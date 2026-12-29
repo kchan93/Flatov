@@ -26,6 +26,8 @@ interface ActiveRipple {
   maxRx: number;
   maxRy: number;
   color: number;
+  maxAlpha: number;
+  strokeWidth: number;
   elapsedMs: number;
   durationMs: number;
 }
@@ -301,7 +303,7 @@ export class RaidAnimator {
         break;
       case 'DOOR_BREACHED': {
         const pt = this.anchors.getTileScreenPos(ev.pos);
-        this.spawnRipple(pt.sx, pt.sy, 2.5, PALETTE.overlay.noiseLoud, 360);
+        this.spawnRipple(pt.sx, pt.sy, 2.5, PALETTE.overlay.noiseLoud, 420, 0.72, 2.0);
         this.spawnPopup(pt.sx, pt.sy - 30, 'BREACH!', PALETTE.overlay.noiseAmber, 780);
         this.triggerShake(5.5, 210);
         break;
@@ -362,12 +364,37 @@ export class RaidAnimator {
       case 'NOISE_EMITTED': {
         const pt = this.anchors.getTileScreenPos(ev.noise.pos);
         const loud = ev.noise.kind === 'gunshot' || ev.noise.kind === 'breach';
-        const color = loud
-          ? PALETTE.overlay.noiseLoud
-          : ev.noise.kind === 'power_switch'
-            ? PALETTE.overlay.noiseAmber
-            : PALETTE.overlay.noiseQuiet;
-        this.spawnRipple(pt.sx, pt.sy, Math.min(ev.noise.radius, 12), color, 620);
+        if (loud) {
+          this.spawnRipple(
+            pt.sx,
+            pt.sy,
+            Math.min(ev.noise.radius, 11),
+            PALETTE.overlay.noiseLoud,
+            680,
+            0.7,
+            2.0
+          );
+        } else if (ev.noise.kind === 'power_switch') {
+          this.spawnRipple(
+            pt.sx,
+            pt.sy,
+            Math.min(ev.noise.radius, 11),
+            PALETTE.overlay.noiseAmber,
+            700,
+            0.7,
+            2.0
+          );
+        } else {
+          this.spawnRipple(
+            pt.sx,
+            pt.sy,
+            Math.min(ev.noise.radius, 7),
+            PALETTE.overlay.noiseQuiet,
+            420,
+            0.4,
+            1.4
+          );
+        }
         break;
       }
       case 'RELOAD_POOL_DONE':
@@ -420,7 +447,7 @@ export class RaidAnimator {
       }
       case 'POWER_SWITCH_ACTIVATED': {
         const pt = this.anchors.getTileScreenPos(ev.pos);
-        this.spawnRipple(pt.sx, pt.sy, 4.5, PALETTE.overlay.noiseAmber, 680);
+        this.spawnRipple(pt.sx, pt.sy, 4.5, PALETTE.overlay.noiseAmber, 680, 0.7, 2.0);
         this.spawnPopup(pt.sx, pt.sy - 34, 'POWER ON', PALETTE.overlay.extractOpen, 920);
         break;
       }
@@ -589,7 +616,15 @@ export class RaidAnimator {
     this.tracers.push({ gfx, elapsedMs: 0, durationMs: 90 });
   }
 
-  private spawnRipple(cx: number, cy: number, radiusTiles: number, color: number, durationMs: number): void {
+  private spawnRipple(
+    cx: number,
+    cy: number,
+    radiusTiles: number,
+    color: number,
+    durationMs: number,
+    maxAlpha = 0.65,
+    strokeWidth = 1.8
+  ): void {
     if (!this.anchors) return;
     const gfx = new Graphics();
     this.anchors.fxLayer.addChild(gfx);
@@ -600,6 +635,8 @@ export class RaidAnimator {
       maxRx: radiusTiles * ISO_TILE_W * 0.5,
       maxRy: radiusTiles * ISO_TILE_H * 0.5,
       color,
+      maxAlpha,
+      strokeWidth,
       elapsedMs: 0,
       durationMs,
     });
@@ -652,14 +689,16 @@ export class RaidAnimator {
       r.elapsedMs += dtMs;
       const t = r.elapsedMs / r.durationMs;
       if (t >= 1) {
+        r.gfx.removeFromParent();
         r.gfx.destroy();
         this.ripples.splice(i, 1);
       } else {
         const eased = 1 - (1 - t) * (1 - t);
+        const fade = (1 - t) * (1 - t);
         r.gfx.clear();
         r.gfx
           .ellipse(r.cx, r.cy, Math.max(2, r.maxRx * eased), Math.max(1, r.maxRy * eased))
-          .stroke({ width: 2.2, color: r.color, alpha: (1 - t) * 0.85 });
+          .stroke({ width: r.strokeWidth, color: r.color, alpha: fade * r.maxAlpha });
       }
     }
   }
@@ -697,9 +736,18 @@ export class RaidAnimator {
   }
 
   private clearFxObjects(): void {
-    for (const p of this.popups) p.label.destroy();
-    for (const r of this.ripples) r.gfx.destroy();
-    for (const t of this.tracers) t.gfx.destroy();
+    for (const p of this.popups) {
+      p.label.removeFromParent();
+      p.label.destroy();
+    }
+    for (const r of this.ripples) {
+      r.gfx.removeFromParent();
+      r.gfx.destroy();
+    }
+    for (const t of this.tracers) {
+      t.gfx.removeFromParent();
+      t.gfx.destroy();
+    }
     this.popups.length = 0;
     this.ripples.length = 0;
     this.tracers.length = 0;

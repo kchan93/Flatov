@@ -14,11 +14,10 @@ import type {
   PerkId,
   ReloadMode,
 } from '@flatov/sim';
-import { SquadLoadout } from './SquadLoadout';
-import { StashPanel } from './StashPanel';
+import { ArmoryWorkspace } from './ArmoryWorkspace';
 import { TraderPanel } from './TraderPanel';
 
-export type HideoutTab = 'loadout' | 'stash' | 'trader';
+export type HideoutTab = 'armory' | 'trader';
 
 export interface HideoutScreenProps {
   campaign: CampaignState;
@@ -91,7 +90,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onClaimEmergencyGrant,
   onResetCampaign,
 }) => {
-  const [activeTab, setActiveTab] = useState<HideoutTab>('loadout');
+  const [activeTab, setActiveTab] = useState<HideoutTab>('armory');
   const [selectedOperatorId, setSelectedOperatorId] = useState<EntityId>(
     campaign.roster[0]?.id ?? 'op_pointman'
   );
@@ -263,25 +262,16 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
         <button
           type="button"
           role="tab"
-          className={`hideout-tab${activeTab === 'loadout' ? ' active' : ''}`}
-          aria-selected={activeTab === 'loadout'}
-          onClick={() => setActiveTab('loadout')}
+          className={`hideout-tab${activeTab === 'armory' ? ' active' : ''}`}
+          aria-selected={activeTab === 'armory'}
+          onClick={() => setActiveTab('armory')}
         >
-          Loadout
+          Armory ({campaign.stash.length})
           {totalUnspentPerks > 0 && (
             <span className="tac-pill tac-pill-amber" style={{ marginLeft: 6 }}>
               +{totalUnspentPerks} PERK
             </span>
           )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className={`hideout-tab${activeTab === 'stash' ? ' active' : ''}`}
-          aria-selected={activeTab === 'stash'}
-          onClick={() => setActiveTab('stash')}
-        >
-          Stash ({campaign.stash.length})
         </button>
         <button
           type="button"
@@ -295,8 +285,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
       </nav>
 
       <main className="hideout-main">
-        {activeTab === 'loadout' && (
-          <SquadLoadout
+        {activeTab === 'armory' && (
+          <ArmoryWorkspace
             campaign={campaign}
             selectedOperatorId={selectedOperatorId}
             onSelectOperator={setSelectedOperatorId}
@@ -306,25 +296,12 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onLoadMag={onLoadMag}
             onEquipItem={onEquipItem}
             onUnequipItem={onUnequipItem}
+            onMoveItemToOperator={onMoveItemToOperator}
             onMoveItemToStash={onMoveItemToStash}
             onAttachMod={onAttachMod}
             onDetachMod={onDetachMod}
             onSelectPerk={onSelectPerk}
-          />
-        )}
-
-        {activeTab === 'stash' && (
-          <StashPanel
-            stash={campaign.stash}
-            roster={campaign.roster}
-            selectedOperatorId={selectedOperatorId}
-            onSelectOperator={setSelectedOperatorId}
-            onEquipItem={onEquipItem}
-            onMoveToOperator={onMoveItemToOperator}
-            onUnloadMag={onUnloadMag}
-            onLoadMag={onLoadMag}
             onQuickUseMed={onQuickUseMed}
-            onAttachMod={onAttachMod}
           />
         )}
 

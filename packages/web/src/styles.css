@@ -579,7 +579,7 @@ select:focus-visible,
 .hideout-main {
   flex: 1;
   padding: 16px 18px 28px;
-  max-width: 1460px;
+  max-width: 1560px;
   width: 100%;
   margin: 0 auto;
 }
@@ -1944,4 +1944,381 @@ select:focus-visible,
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+}
+
+/* ============================================================
+   3-COLUMN TARKOV ARMORY WORKSPACE
+   ============================================================ */
+
+.armory-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.armory-root .loadout-toolbar {
+  margin-bottom: 0;
+}
+
+.armory-grid {
+  display: grid;
+  grid-template-columns: 186px minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.armory-squad-rail {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  top: 76px;
+}
+
+.armory-rail-heading {
+  padding: 0 2px;
+}
+
+.armory-rail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.armory-rail-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.armory-rail-card:hover {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.armory-rail-card.active {
+  border-color: var(--amber);
+  background: linear-gradient(135deg, rgba(229, 169, 60, 0.14), var(--bg-canvas));
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.25);
+}
+
+.armory-rail-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.armory-rail-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.armory-operator-pane,
+.armory-stash-pane {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-width: 0;
+}
+
+.armory-pane-head {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.armory-pane-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.armory-meters-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.armory-weapon-card,
+.armory-gear-card,
+.armory-rig-box {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-steel);
+  background: var(--bg-canvas);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.armory-weapon-card,
+.armory-gear-card {
+  cursor: pointer;
+}
+
+.armory-weapon-card:hover,
+.armory-gear-card:hover {
+  border-color: var(--border-strong);
+  background: rgba(31, 38, 48, 0.72);
+}
+
+.armory-gear-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.armory-slot-active {
+  border-color: var(--amber);
+  background: linear-gradient(135deg, rgba(229, 169, 60, 0.11), var(--bg-canvas));
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.3);
+}
+
+.armory-drop-active {
+  border-style: dashed;
+  border-color: var(--cyan);
+  background: rgba(88, 166, 255, 0.1);
+  box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.28);
+}
+
+.armory-mod-chip {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-steel);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  overflow: hidden;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.armory-mod-chip.occupied {
+  background: var(--emerald-dim);
+  border-color: var(--emerald-border);
+  color: #7ee787;
+}
+
+.armory-mod-chip.active {
+  border-color: var(--amber);
+  background: var(--amber-dim);
+  color: #ffd37d;
+}
+
+.armory-mod-chip-btn {
+  border: 0;
+  background: transparent;
+  padding: 5px 8px;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.armory-mod-chip-detach {
+  border: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  padding: 5px 7px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: inherit;
+}
+
+.armory-mod-chip-detach:hover {
+  color: var(--crimson);
+  background: var(--crimson-dim);
+}
+
+.armory-search-input {
+  flex: 1 1 150px;
+  min-width: 120px;
+  max-width: 240px;
+  min-height: 34px;
+}
+
+.armory-filter-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.armory-slot-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--amber-border);
+  background: var(--amber-dim);
+  color: #ffe2a8;
+  font-size: 12px;
+}
+
+.armory-stash-list {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: calc(100vh - 250px);
+  overflow-y: auto;
+}
+
+.armory-stash-row {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.armory-stash-row:hover {
+  border-color: var(--border-strong);
+}
+
+.armory-stash-row.expanded {
+  border-color: var(--amber-border);
+}
+
+.armory-stash-row.contract-item {
+  border-color: var(--amber-border);
+  box-shadow: inset 0 0 0 1px rgba(229, 169, 60, 0.25);
+}
+
+.armory-stash-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+}
+
+.armory-stash-row-info {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.armory-stash-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.armory-qty-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--amber-border);
+  background: var(--amber-dim);
+  color: #ffd37d;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.armory-stash-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.armory-stash-detail {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(13, 17, 23, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* iPad Landscape (900px – 1119px, including 1024px) */
+@media (max-width: 1119px) and (min-width: 900px) {
+  .armory-grid {
+    grid-template-columns: 154px minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .armory-rail-card {
+    padding: 7px;
+  }
+
+  .armory-pane-head,
+  .armory-pane-body {
+    padding: 10px;
+  }
+}
+
+/* iPad Portrait (720px – 899px) */
+@media (max-width: 899px) {
+  .armory-grid {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .armory-squad-rail {
+    grid-column: 1 / -1;
+    position: static;
+  }
+
+  .armory-rail-heading {
+    display: none;
+  }
+
+  .armory-rail-list {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .armory-rail-card {
+    min-width: 162px;
+    flex: 1 0 162px;
+  }
+
+  .armory-stash-list {
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+/* Phone (< 720px) */
+@media (max-width: 719px) {
+  .armory-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .armory-gear-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .armory-search-input {
+    max-width: none;
+  }
 }
