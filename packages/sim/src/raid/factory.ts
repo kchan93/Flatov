@@ -13,6 +13,7 @@ import {
   getMagDef,
   getModDef,
   getWeaponDef,
+  getWeaponMagCapacity,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
@@ -162,6 +163,9 @@ function scanMaxItemSeqFromRoster(roster: readonly OperatorRosterEntry[]): numbe
     if (item.attachedMods?.underbarrel) {
       track(item.attachedMods.underbarrel);
     }
+    if (item.attachedMods?.magazine) {
+      track(item.attachedMods.magazine);
+    }
   };
   for (const op of roster) {
     track(op.loadout.weapon);
@@ -266,7 +270,8 @@ function buildOperatorFromRoster(
           const available = loadout.ammoPool
             .filter((s) => s.defId === chosenAmmo)
             .reduce((sum, s) => sum + Math.max(0, Math.trunc(s.quantity ?? 0)), 0);
-          const loadCount = Math.min(weaponDef.magCapacity, available);
+          const magCap = getWeaponMagCapacity(loadout.weapon, weaponDef);
+          const loadCount = Math.min(magCap, available);
           if (loadCount > 0) {
             loadout.ammoPool = deductLooseAmmo(loadout.ammoPool, chosenAmmo, loadCount);
             poolLoadedAmmoDefId = chosenAmmo;

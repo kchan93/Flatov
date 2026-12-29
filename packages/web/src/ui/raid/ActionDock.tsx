@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   EDGE_DIRS,
   getAmmoDef,
+  getActiveMagDefForUnit,
   getMagDef,
   getMedDef,
   getOperatorBackpackSpace,
@@ -12,6 +13,7 @@ import {
   getShotApCost,
   getUnloadMagApCost,
   getWeaponDef,
+  getWeaponMagCapacity,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
 } from '@flatov/sim';
@@ -229,6 +231,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     (operator.limbs.LEGS.fractured || operator.limbs.LEGS.blacked);
   const canSprint = opActive && !isOverweight && !legImpaired;
   const loadedRounds = operator ? getLoadedCount(raidState, operator) : 0;
+  const activeMagDef = operator
+    ? getActiveMagDefForUnit(operator.loadout, operator.activeMagItemId)
+    : undefined;
+  const activeMagCapacity =
+    activeMagDef?.capacity ??
+    (weapon && weaponDef ? getWeaponMagCapacity(weapon, weaponDef) : 0);
   const canOverwatch =
     opActive && operator !== null && operator.ap >= 4 && weaponDef !== undefined && loadedRounds > 0;
 
@@ -277,7 +285,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           </span>
           {weaponDef && (
             <div className="slot-item-sub mono">
-              {weaponDef.shortName} · {loadedRounds}/{weaponDef.magCapacity} rd
+              {weaponDef.shortName} · {loadedRounds}/{activeMagCapacity} rd
             </div>
           )}
         </div>

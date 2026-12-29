@@ -16,6 +16,8 @@ import {
   getRoleDef,
   getValuableDef,
   getWeaponDef,
+  getWeaponMagCapacity,
+  isMagCompatibleWithWeapon,
 } from '@flatov/sim';
 import type {
   EntityId,
@@ -60,6 +62,11 @@ export interface StashPanelProps {
     count?: number
   ) => void;
   onQuickUseMed?: (itemId: ItemInstanceId, operatorId: EntityId) => void;
+  onAttachMod?: (
+    operatorId: EntityId,
+    modItemId: ItemInstanceId,
+    weaponItemId: ItemInstanceId
+  ) => void;
 }
 
 const FILTER_OPTIONS: readonly { id: StashFilter; label: string }[] = [
@@ -132,6 +139,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
   onUnloadMag,
   onLoadMag,
   onQuickUseMed,
+  onAttachMod,
 }) => {
   const [filter, setFilter] = useState<StashFilter>('all');
   const [selectedItemId, setSelectedItemId] = useState<ItemInstanceId | null>(null);
@@ -154,6 +162,9 @@ export const StashPanel: React.FC<StashPanelProps> = ({
   const renderDetailStats = (item: ItemInstance) => {
     const wpn = getWeaponDef(item.defId);
     if (wpn) {
+      const attachedMagDef = item.attachedMods?.magazine
+        ? getMagDef(item.attachedMods.magazine.defId)
+        : undefined;
       return (
         <div className="stat-kv-grid">
           <div className="stat-kv">
@@ -165,9 +176,15 @@ export const StashPanel: React.FC<StashPanelProps> = ({
           <div className="stat-kv">
             <span className="stat-kv-label">Mag / Noise</span>
             <span className="stat-kv-val">
-              {wpn.magCapacity} rd · {wpn.noiseRadius}t
+              {getWeaponMagCapacity(item, wpn)} rd · {wpn.noiseRadius}t
             </span>
           </div>
+          {attachedMagDef && (
+            <div className="stat-kv" style={{ gridColumn: '1 / -1' }}>
+              <span className="stat-kv-label">Attached Mag</span>
+              <span className="stat-kv-val text-emerald">{attachedMagDef.shortName}</span>
+            </div>
+          )}
           <div className="stat-kv">
             <span className="stat-kv-label">Snap/Aim/Burst AP</span>
             <span className="stat-kv-val text-cyan">
@@ -317,6 +334,15 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             <span className="stat-kv-label">Fits Weapon</span>
             <span className="stat-kv-val">{compatNames}</span>
           </div>
+          {mag.snapAccBonusBp ? (
+            <div className="stat-kv" style={{ gridColumn: '1 / -1' }}>
+              <span className="stat-kv-label">Handling</span>
+              <span className={`stat-kv-val ${mag.snapAccBonusBp > 0 ? 'text-cyan' : 'text-amber'}`}>
+                {mag.snapAccBonusBp > 0 ? '+' : ''}
+                {Math.round(mag.snapAccBonusBp / 100)}% Snap Accuracy
+              </span>
+            </div>
+          ) : null}
         </div>
       );
     }
@@ -656,13 +682,36 @@ export const StashPanel: React.FC<StashPanelProps> = ({
                     </button>
                   )}
                   {selectedDef.category === 'magazine' && (
-                    <button
-                      type="button"
-                      className="tac-btn tac-btn-primary"
-                      onClick={() => onMoveToOperator(selectedOp.id, selectedItem.id, 'rigMags')}
-                    >
-                      Move to {selectedOp.name} Rig ({selectedOpRigSpace?.usedSlots}/{selectedOpRigSpace?.maxSlots})
-                    </button>
+                    <>
+                      {onAttachMod &&
+                        selectedOp.loadout.weapon &&
+                        isMagCompatibleWithWeapon(
+                          selectedItem.defId,
+                          selectedOp.loadout.weapon.defId
+                        ) && (
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-cyan"
+                            onClick={() =>
+                              onAttachMod(
+                                selectedOp.id,
+                                selectedItem.id,
+                                selectedOp.loadout.weapon!.id
+                              )
+                            }
+                          >
+                            Attach to {selectedOp.name}&apos;s{' '}
+                            {getWeaponDef(selectedOp.loadout.weapon.defId)?.shortName ?? 'Weapon'}
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        className="tac-btn tac-btn-primary"
+                        onClick={() => onMoveToOperator(selectedOp.id, selectedItem.id, 'rigMags')}
+                      >
+                        Move to {selectedOp.name} Rig ({selectedOpRigSpace?.usedSlots}/{selectedOpRigSpace?.maxSlots})
+                      </button>
+                    </>
                   )}
                   {selectedDef.category === 'med' && (
                     <>

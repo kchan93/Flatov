@@ -1,4 +1,4 @@
-import type { ItemDefId } from '../types/common';
+import type { ItemDefId, ItemInstanceId } from '../types/common';
 import { MOD_SLOTS } from '../types/items';
 import type {
   AmmoDef,
@@ -14,6 +14,7 @@ import type {
   ValuableDef,
   WeaponDef,
 } from '../types/items';
+import type { Loadout } from '../types/unit';
 
 export const WEAPON_DEFS: readonly WeaponDef[] = [
   // --- SMGs (9x19) ---
@@ -42,7 +43,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_laser_sight',
       'mod_foregrip',
     ],
-    compatibleMagDefIds: ['mag_mp5_24'],
+    compatibleMagDefIds: ['mag_mp5_24', 'mag_mp9_30'],
     burstRecoilBp: 700,
     reloadPoolAp: 3,
     reloadTacticalAp: 3,
@@ -76,7 +77,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_holo_sight',
       'mod_laser_sight',
     ],
-    compatibleMagDefIds: ['mag_mp9_30'],
+    compatibleMagDefIds: ['mag_mp9_30', 'mag_mp5_24'],
     burstRecoilBp: 950,
     reloadPoolAp: 2,
     reloadTacticalAp: 2,
@@ -153,7 +154,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_laser_sight',
       'mod_foregrip',
     ],
-    compatibleMagDefIds: ['mag_ak74_30'],
+    compatibleMagDefIds: ['mag_ak74_30', 'mag_aks74u_20', 'mag_an94_45'],
     burstRecoilBp: 850,
     reloadPoolAp: 3,
     reloadTacticalAp: 3,
@@ -187,7 +188,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_holo_sight',
       'mod_laser_sight',
     ],
-    compatibleMagDefIds: ['mag_aks74u_20'],
+    compatibleMagDefIds: ['mag_aks74u_20', 'mag_ak74_30', 'mag_an94_45'],
     burstRecoilBp: 950,
     reloadPoolAp: 2,
     reloadTacticalAp: 2,
@@ -224,7 +225,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_foregrip',
       'mod_bipod',
     ],
-    compatibleMagDefIds: ['mag_an94_45'],
+    compatibleMagDefIds: ['mag_an94_45', 'mag_ak74_30', 'mag_aks74u_20'],
     burstRecoilBp: 350,
     reloadPoolAp: 4,
     reloadTacticalAp: 4,
@@ -263,7 +264,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_laser_sight',
       'mod_bipod',
     ],
-    compatibleMagDefIds: ['mag_sr25_10'],
+    compatibleMagDefIds: ['mag_sr25_10', 'mag_rfb_15'],
     burstRecoilBp: 0,
     reloadPoolAp: 3,
     reloadTacticalAp: 3,
@@ -298,7 +299,7 @@ export const WEAPON_DEFS: readonly WeaponDef[] = [
       'mod_acog_4x',
       'mod_laser_sight',
     ],
-    compatibleMagDefIds: ['mag_rfb_15'],
+    compatibleMagDefIds: ['mag_rfb_15', 'mag_sr25_10'],
     burstRecoilBp: 0,
     reloadPoolAp: 3,
     reloadTacticalAp: 3,
@@ -620,11 +621,13 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '9x19',
     capacity: 24,
-    compatibleWeaponDefIds: ['wpn_mp5k'],
+    compatibleWeaponDefIds: ['wpn_mp5k', 'wpn_mp9'],
+    snapAccBonusBp: 200,
     weightG: 180,
     valueCredits: 160,
     slotSize: 2,
-    description: 'Detachable 24-round curved magazine for the MP5-K.',
+    description:
+      'Compact 24-round curved 9x19mm magazine interchangeable between MP5-K and MP9-N (+2% Snap handling).',
   },
   {
     id: 'mag_mp9_30',
@@ -633,11 +636,12 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '9x19',
     capacity: 30,
-    compatibleWeaponDefIds: ['wpn_mp9'],
+    compatibleWeaponDefIds: ['wpn_mp9', 'wpn_mp5k'],
     weightG: 200,
     valueCredits: 180,
     slotSize: 2,
-    description: 'Lightweight 30-round polymer stick magazine for the MP9-N Rapid.',
+    description:
+      'Lightweight 30-round polymer stick magazine interchangeable between MP9-N and MP5-K.',
   },
   {
     id: 'mag_pp19_30',
@@ -650,7 +654,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     weightG: 210,
     valueCredits: 190,
     slotSize: 2,
-    description: 'Reinforced 30-round curved magazine for the PP-19 Vityaz.',
+    description: 'Proprietary 30-round curved magazine exclusive to the PP-19 Vityaz.',
   },
   {
     id: 'mag_ak74_30',
@@ -659,11 +663,12 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '5.45x39',
     capacity: 30,
-    compatibleWeaponDefIds: ['wpn_ak74m'],
+    compatibleWeaponDefIds: ['wpn_ak74m', 'wpn_aks74u', 'wpn_an94'],
     weightG: 230,
     valueCredits: 220,
     slotSize: 2,
-    description: 'Polymer 30-round magazine for the AK-74M.',
+    description:
+      'Standard 30-round 5.45x39mm polymer magazine interchangeable across AK-74M, AKS-74U, and AN-94.',
   },
   {
     id: 'mag_aks74u_20',
@@ -672,11 +677,13 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '5.45x39',
     capacity: 20,
-    compatibleWeaponDefIds: ['wpn_aks74u'],
+    compatibleWeaponDefIds: ['wpn_aks74u', 'wpn_ak74m', 'wpn_an94'],
+    snapAccBonusBp: 300,
     weightG: 170,
     valueCredits: 175,
     slotSize: 1,
-    description: 'Compact 20-round 5.45x39mm magazine that fits in a single rig slot.',
+    description:
+      'Compact 20-round 5.45x39mm magazine interchangeable across AKS-74U, AK-74M, and AN-94 (+3% Snap handling, 1 rig slot).',
   },
   {
     id: 'mag_an94_45',
@@ -685,11 +692,13 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '5.45x39',
     capacity: 45,
-    compatibleWeaponDefIds: ['wpn_an94'],
+    compatibleWeaponDefIds: ['wpn_an94', 'wpn_ak74m', 'wpn_aks74u'],
+    snapAccBonusBp: -300,
     weightG: 340,
     valueCredits: 320,
     slotSize: 3,
-    description: 'Extended 45-round casket magazine built for sustained hyperburst fire.',
+    description:
+      'Extended 45-round casket magazine interchangeable across AN-94, AK-74M, and AKS-74U (-3% Snap handling, 3 rig slots).',
   },
   {
     id: 'mag_sr25_10',
@@ -698,11 +707,13 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '7.62x51',
     capacity: 10,
-    compatibleWeaponDefIds: ['wpn_sr25'],
+    compatibleWeaponDefIds: ['wpn_sr25', 'wpn_rfb'],
+    snapAccBonusBp: 300,
     weightG: 190,
     valueCredits: 280,
     slotSize: 1,
-    description: 'Precision steel 10-round box magazine for the SR-25.',
+    description:
+      'Compact 10-round 7.62x51mm steel box magazine interchangeable between SR-25 and RFB (+3% Snap handling, 1 rig slot).',
   },
   {
     id: 'mag_rfb_15',
@@ -711,11 +722,12 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     category: 'magazine',
     caliber: '7.62x51',
     capacity: 15,
-    compatibleWeaponDefIds: ['wpn_rfb'],
+    compatibleWeaponDefIds: ['wpn_rfb', 'wpn_sr25'],
     weightG: 240,
     valueCredits: 300,
     slotSize: 2,
-    description: 'Balanced 15-round 7.62x51mm magazine for the Kel-Tec RFB bullpup.',
+    description:
+      'Balanced 15-round 7.62x51mm magazine interchangeable between RFB and SR-25.',
   },
   {
     id: 'mag_mk14_20',
@@ -728,7 +740,7 @@ export const MAGAZINE_DEFS: readonly MagazineDef[] = [
     weightG: 290,
     valueCredits: 340,
     slotSize: 2,
-    description: 'Heavy 20-round steel battle rifle magazine for the Mk 14 EBR.',
+    description: 'Proprietary 20-round steel battle rifle magazine exclusive to the Mk 14 EBR.',
   },
   {
     id: 'mag_saiga_8',
@@ -1392,6 +1404,41 @@ export function isAmmoCompatibleWithWeapon(ammoDefId: ItemDefId, weaponDefId: It
     return false;
   }
   return ammo.caliber === weapon.caliber;
+}
+
+export function getWeaponMagCapacity(
+  weaponItem?: ItemInstance | null,
+  weaponDef?: WeaponDef | null
+): number {
+  const resolvedWeaponDef = weaponDef ?? (weaponItem ? getWeaponDef(weaponItem.defId) : undefined);
+  if (!resolvedWeaponDef) {
+    return 0;
+  }
+  const attachedMag = weaponItem?.attachedMods?.magazine;
+  if (attachedMag && isMagCompatibleWithWeapon(attachedMag.defId, resolvedWeaponDef.id)) {
+    return getMagDef(attachedMag.defId)?.capacity ?? resolvedWeaponDef.magCapacity;
+  }
+  return resolvedWeaponDef.magCapacity;
+}
+
+export function getActiveMagDefForUnit(
+  loadout: Pick<Loadout, 'weapon' | 'rigMags'>,
+  activeMagItemId?: ItemInstanceId
+): MagazineDef | undefined {
+  if (!loadout.weapon) {
+    return undefined;
+  }
+  if (activeMagItemId !== undefined) {
+    const rigMag = loadout.rigMags.find((m) => m.id === activeMagItemId);
+    if (rigMag && isMagCompatibleWithWeapon(rigMag.defId, loadout.weapon.defId)) {
+      return getMagDef(rigMag.defId);
+    }
+  }
+  const attachedMag = loadout.weapon.attachedMods?.magazine;
+  if (attachedMag && isMagCompatibleWithWeapon(attachedMag.defId, loadout.weapon.defId)) {
+    return getMagDef(attachedMag.defId);
+  }
+  return undefined;
 }
 
 export function getAttachedModDefs(weaponItem?: ItemInstance | null): ModDef[] {

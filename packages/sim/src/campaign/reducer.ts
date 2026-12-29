@@ -7,6 +7,7 @@ import {
   getMedDef,
   getModDef,
   getWeaponDef,
+  getWeaponMagCapacity,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
   isModCompatibleWithWeapon,
@@ -148,6 +149,9 @@ export function getItemSellPrice(item: ItemInstance): Credits {
     }
     if (item.attachedMods.underbarrel) {
       total += getItemSellPrice(item.attachedMods.underbarrel);
+    }
+    if (item.attachedMods.magazine) {
+      total += getItemSellPrice(item.attachedMods.magazine);
     }
   }
 
@@ -337,6 +341,61 @@ function returnIncompatiblePoolRounds(
   }
 }
 
+function reconcilePoolLoadedToMagCapacity(next: CampaignState, op: OperatorRosterEntry): void {
+  if (next.reloadMode !== 'pool') {
+    return;
+  }
+  const weapon = op.loadout.weapon;
+  const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
+  if (!weapon || !weaponDef) {
+    return;
+  }
+  const targetCap = getWeaponMagCapacity(weapon, weaponDef);
+  const current = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
+  if (current > targetCap && op.poolLoadedAmmoDefId) {
+    const excess = current - targetCap;
+    next.nextItemSeq = addAmmoToStacks(
+      op.loadout.ammoPool,
+      op.poolLoadedAmmoDefId,
+      excess,
+      next.nextItemSeq
+    );
+    spillRigOverflowToStash(next, op);
+    op.poolLoadedCount = targetCap;
+    return;
+  }
+  if (current < targetCap) {
+    let ammoDefId: ItemDefId | undefined;
+    if (
+      current > 0 &&
+      op.poolLoadedAmmoDefId &&
+      isAmmoCompatibleWithWeapon(op.poolLoadedAmmoDefId, weaponDef.id)
+    ) {
+      ammoDefId = op.poolLoadedAmmoDefId;
+    } else if (
+      op.activeAmmoDefId &&
+      isAmmoCompatibleWithWeapon(op.activeAmmoDefId, weaponDef.id) &&
+      op.loadout.ammoPool.some(
+        (s) => s.defId === op.activeAmmoDefId && Math.trunc(s.quantity ?? 0) > 0
+      )
+    ) {
+      ammoDefId = op.activeAmmoDefId;
+    } else {
+      ammoDefId = op.loadout.ammoPool.find(
+        (s) => isAmmoCompatibleWithWeapon(s.defId, weaponDef.id) && Math.trunc(s.quantity ?? 0) > 0
+      )?.defId;
+    }
+    if (ammoDefId) {
+      const taken = consumeAmmoFromStacks(op.loadout.ammoPool, ammoDefId, targetCap - current);
+      if (taken > 0) {
+        op.poolLoadedAmmoDefId = ammoDefId;
+        op.poolLoadedCount = current + taken;
+        op.activeAmmoDefId = ammoDefId;
+      }
+    }
+  }
+}
+
 function deriveRefreshedSeed(currentSeed: string, nextRaidSeq: number, historyLen: number): string {
   const baseHash = fnv1a32(`${currentSeed}|${nextRaidSeq}|${historyLen}`);
   const code = String((baseHash % 900000) + 100000);
@@ -487,7 +546,25 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (op.activeAmmoDefId && !isAmmoCompatibleWithWeapon(op.activeAmmoDefId, item.defId)) {
           delete op.activeAmmoDefId;
         }
-        if (next.reloadMode === 'magazines') {
+        if (next.reloadMode === 'pool') {
+          reconcilePoolLoadedToMagCapacity(next, op);
+        } else if (next.reloadMode === 'magazines') {
+          if (item.attachedMods?.magazine) {
+            const attachedMag = item.attachedMods.magazine;
+            const nextAttached: AttachedMods = { ...item.attachedMods };
+            delete nextAttached.magazine;
+            item.attachedMods = nextAttached;
+            if (isMagCompatibleWithWeapon(attachedMag.defId, item.defId)) {
+              if (canFitItemInRig(op.loadout, attachedMag, undefined, op.perks)) {
+                op.loadout.rigMags.unshift(attachedMag);
+                op.activeMagItemId = attachedMag.id;
+              } else {
+                next.stash.push(attachedMag);
+              }
+            } else {
+              next.stash.push(attachedMag);
+            }
+          }
           refreshOperatorActiveMag(op);
         }
       } else if (cmd.slot === 'rig') {
@@ -527,36 +604,134 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (!op) {
         return fail(state, `Operator not found: ${cmd.operatorId}`);
       }
-      const modIdx = next.stash.findIndex((item) => item.id === cmd.modItemId);
-      if (modIdx === -1) {
-        return fail(state, `Mod not found in stash: ${cmd.modItemId}`);
+      const stashIdx = next.stash.findIndex((item) => item.id === cmd.modItemId);
+      const rigIdx =
+        stashIdx === -1 ? op.loadout.rigMags.findIndex((item) => item.id === cmd.modItemId) : -1;
+      if (stashIdx === -1 && rigIdx === -1) {
+        return fail(state, `Mod or magazine not found: ${cmd.modItemId}`);
       }
-      const modItem = next.stash[modIdx];
-      if (!modItem) {
-        return fail(state, `Mod not found in stash: ${cmd.modItemId}`);
-      }
-      const modDef = getModDef(modItem.defId);
-      if (!modDef) {
-        return fail(state, `Item ${modItem.id} is not a weapon mod`);
+      const item = stashIdx !== -1 ? next.stash[stashIdx] : op.loadout.rigMags[rigIdx];
+      if (!item) {
+        return fail(state, `Mod or magazine not found: ${cmd.modItemId}`);
       }
       const weapon = resolveTargetWeapon(next, op, cmd.weaponItemId);
       if (!weapon) {
         return fail(state, 'No target weapon available for mod attachment');
       }
-      if (!isModCompatibleWithWeapon(modItem.defId, weapon.defId)) {
-        return fail(state, `${modDef.name} is not compatible with ${weapon.defId}`);
+
+      const modDef = getModDef(item.defId);
+      if (modDef) {
+        if (stashIdx === -1) {
+          return fail(state, `Mod not found in stash: ${cmd.modItemId}`);
+        }
+        if (!isModCompatibleWithWeapon(item.defId, weapon.defId)) {
+          return fail(state, `${modDef.name} is not compatible with ${weapon.defId}`);
+        }
+        next.stash.splice(stashIdx, 1);
+        const attachedMods: AttachedMods = weapon.attachedMods ? { ...weapon.attachedMods } : {};
+        const previousMod = attachedMods[modDef.slot];
+        if (previousMod) {
+          next.stash.push(previousMod);
+        }
+        attachedMods[modDef.slot] = item;
+        weapon.attachedMods = attachedMods;
+        return succeed(next);
       }
 
-      next.stash.splice(modIdx, 1);
-      const attachedMods: AttachedMods = weapon.attachedMods ? { ...weapon.attachedMods } : {};
-      const previousMod = attachedMods[modDef.slot];
-      if (previousMod) {
-        next.stash.push(previousMod);
-      }
-      attachedMods[modDef.slot] = modItem;
-      weapon.attachedMods = attachedMods;
+      const magDef = getMagDef(item.defId);
+      if (magDef) {
+        if (!isMagCompatibleWithWeapon(magDef.id, weapon.defId)) {
+          return fail(state, `${magDef.name} is not compatible with ${weapon.defId}`);
+        }
+        const isEquippedWeapon = op.loadout.weapon !== null && weapon.id === op.loadout.weapon.id;
 
-      return succeed(next);
+        if (next.reloadMode === 'magazines' && isEquippedWeapon) {
+          if (rigIdx !== -1) {
+            op.activeMagItemId = item.id;
+            if (Math.trunc(item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
+              op.activeAmmoDefId = item.loadedAmmoDefId;
+            }
+            return succeed(next);
+          }
+
+          next.stash.splice(stashIdx, 1);
+          if (canFitItemInRig(op.loadout, item, undefined, op.perks)) {
+            op.loadout.rigMags.push(item);
+            op.activeMagItemId = item.id;
+            if (Math.trunc(item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
+              op.activeAmmoDefId = item.loadedAmmoDefId;
+            }
+            return succeed(next);
+          }
+
+          const prevIdx = op.loadout.rigMags.findIndex((m) => m.id === op.activeMagItemId);
+          if (prevIdx !== -1) {
+            const [prevMag] = op.loadout.rigMags.splice(prevIdx, 1);
+            if (prevMag && canFitItemInRig(op.loadout, item, undefined, op.perks)) {
+              next.stash.push(prevMag);
+              op.loadout.rigMags.push(item);
+              op.activeMagItemId = item.id;
+              if (Math.trunc(item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
+                op.activeAmmoDefId = item.loadedAmmoDefId;
+              }
+              return succeed(next);
+            }
+          }
+          return fail(
+            state,
+            `Not enough rig/pocket slots to fit ${magDef.shortName}. Equip a larger rig or free slots.`
+          );
+        }
+
+        // Pool mode or stashed weapon: attach physically onto weapon.attachedMods.magazine.
+        if (stashIdx !== -1) {
+          next.stash.splice(stashIdx, 1);
+        } else {
+          op.loadout.rigMags.splice(rigIdx, 1);
+          if (op.activeMagItemId === item.id) {
+            delete op.activeMagItemId;
+            if (next.reloadMode === 'magazines') {
+              refreshOperatorActiveMag(op);
+            }
+          }
+        }
+
+        const magLoaded = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+        if (magLoaded > 0 && item.loadedAmmoDefId) {
+          if (rigIdx !== -1) {
+            next.nextItemSeq = addAmmoToStacks(
+              op.loadout.ammoPool,
+              item.loadedAmmoDefId,
+              magLoaded,
+              next.nextItemSeq
+            );
+            spillRigOverflowToStash(next, op);
+          } else {
+            next.nextItemSeq = addAmmoToStacks(
+              next.stash,
+              item.loadedAmmoDefId,
+              magLoaded,
+              next.nextItemSeq
+            );
+          }
+          item.loadedCount = 0;
+          delete item.loadedAmmoDefId;
+        }
+
+        const attachedMods: AttachedMods = weapon.attachedMods ? { ...weapon.attachedMods } : {};
+        if (attachedMods.magazine) {
+          next.stash.push(attachedMods.magazine);
+        }
+        attachedMods.magazine = item;
+        weapon.attachedMods = attachedMods;
+
+        if (isEquippedWeapon && next.reloadMode === 'pool') {
+          reconcilePoolLoadedToMagCapacity(next, op);
+        }
+        return succeed(next);
+      }
+
+      return fail(state, `Item ${item.id} is not a weapon mod or magazine`);
     }
 
     case 'DETACH_MOD': {
@@ -569,6 +744,35 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (!weapon) {
         return fail(state, 'No target weapon available for mod detachment');
       }
+      const isEquippedWeapon = op.loadout.weapon !== null && weapon.id === op.loadout.weapon.id;
+
+      if (cmd.slot === 'magazine') {
+        const existingMag = weapon.attachedMods?.magazine;
+        if (existingMag) {
+          next.stash.push(existingMag);
+          const attachedMods: AttachedMods = { ...weapon.attachedMods };
+          delete attachedMods.magazine;
+          weapon.attachedMods = attachedMods;
+          if (isEquippedWeapon && next.reloadMode === 'pool') {
+            reconcilePoolLoadedToMagCapacity(next, op);
+          }
+          return succeed(next);
+        }
+        if (isEquippedWeapon && next.reloadMode === 'magazines' && op.activeMagItemId) {
+          const activeIdx = op.loadout.rigMags.findIndex((m) => m.id === op.activeMagItemId);
+          if (activeIdx !== -1) {
+            const [ejected] = op.loadout.rigMags.splice(activeIdx, 1);
+            if (ejected) {
+              next.stash.push(ejected);
+            }
+            delete op.activeMagItemId;
+            refreshOperatorActiveMag(op);
+            return succeed(next);
+          }
+        }
+        return fail(state, 'No magazine attached in magazine slot');
+      }
+
       const existing = weapon.attachedMods?.[cmd.slot];
       if (!existing) {
         return fail(state, `No mod attached in ${cmd.slot} slot`);

@@ -324,6 +324,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onUnloadMag={onUnloadMag}
             onLoadMag={onLoadMag}
             onQuickUseMed={onQuickUseMed}
+            onAttachMod={onAttachMod}
           />
         )}
 

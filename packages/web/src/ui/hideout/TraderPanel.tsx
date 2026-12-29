@@ -82,6 +82,7 @@ function fallbackSellPrice(item: ItemInstance): Credits {
     if (item.attachedMods.muzzle) total += fallbackSellPrice(item.attachedMods.muzzle);
     if (item.attachedMods.optic) total += fallbackSellPrice(item.attachedMods.optic);
     if (item.attachedMods.underbarrel) total += fallbackSellPrice(item.attachedMods.underbarrel);
+    if (item.attachedMods.magazine) total += fallbackSellPrice(item.attachedMods.magazine);
   }
   return total;
 }
@@ -220,6 +221,9 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                       {magDef && (
                         <span className="mono text-cyan" style={{ fontSize: 10 }}>
                           {magDef.capacity}rd · {magDef.slotSize}s
+                          {magDef.snapAccBonusBp
+                            ? ` · ${magDef.snapAccBonusBp > 0 ? '+' : ''}${Math.round(magDef.snapAccBonusBp / 100)}% Snap`
+                            : ''}
                         </span>
                       )}
                       {rigDef && (

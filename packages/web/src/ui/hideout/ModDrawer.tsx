@@ -1,6 +1,22 @@
 import React from 'react';
-import { MOD_SLOTS, getModDef, getWeaponDef, isModCompatibleWithWeapon } from '@flatov/sim';
-import type { EntityId, ItemInstance, ItemInstanceId, ModDef, ModSlot } from '@flatov/sim';
+import {
+  MOD_SLOTS,
+  getAmmoDef,
+  getMagDef,
+  getModDef,
+  getWeaponDef,
+  isMagCompatibleWithWeapon,
+  isModCompatibleWithWeapon,
+} from '@flatov/sim';
+import type {
+  EntityId,
+  ItemInstance,
+  ItemInstanceId,
+  MagazineDef,
+  ModDef,
+  ModSlot,
+  ReloadMode,
+} from '@flatov/sim';
 
 export interface ModDrawerProps {
   open: boolean;
@@ -8,6 +24,9 @@ export interface ModDrawerProps {
   operatorName: string;
   weapon: ItemInstance | null;
   stash: ItemInstance[];
+  reloadMode?: ReloadMode;
+  rigMags?: ItemInstance[];
+  activeMagItemId?: ItemInstanceId;
   onAttachMod: (operatorId: EntityId, modItemId: ItemInstanceId, weaponItemId: ItemInstanceId) => void;
   onDetachMod: (operatorId: EntityId, slot: ModSlot, weaponItemId: ItemInstanceId) => void;
   onClose: () => void;
@@ -63,12 +82,35 @@ function formatModDeltas(modDef: ModDef): string[] {
   return deltas;
 }
 
+function formatMagDeltas(magDef: MagazineDef): string[] {
+  const deltas = [`${magDef.capacity} rd`, `${magDef.slotSize}s`];
+  if (magDef.snapAccBonusBp) {
+    const sign = magDef.snapAccBonusBp > 0 ? '+' : '';
+    deltas.push(`${sign}${Math.round(magDef.snapAccBonusBp / 100)}% Snap`);
+  }
+  return deltas;
+}
+
+function formatMagLoadedBadge(item: ItemInstance, magDef: MagazineDef): string {
+  const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+  if (loadedCount <= 0) {
+    return 'EMPTY';
+  }
+  const ammoDef = item.loadedAmmoDefId ? getAmmoDef(item.loadedAmmoDefId) : undefined;
+  return ammoDef
+    ? `${loadedCount}/${magDef.capacity} ${ammoDef.shortName}`
+    : `${loadedCount}/${magDef.capacity} rd`;
+}
+
 export const ModDrawer: React.FC<ModDrawerProps> = ({
   open,
   operatorId,
   operatorName,
   weapon,
   stash,
+  reloadMode = 'pool',
+  rigMags = [],
+  activeMagItemId,
   onAttachMod,
   onDetachMod,
   onClose,
@@ -85,6 +127,9 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
   const compatibleStashMods = stash.filter(
     (item) => getModDef(item.defId) !== undefined && isModCompatibleWithWeapon(item.defId, weaponDef.id)
   );
+  const compatibleMagNames = weaponDef.compatibleMagDefIds
+    .map((id) => getMagDef(id)?.shortName ?? id)
+    .join(', ');
 
   return (
     <div
@@ -113,10 +158,167 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
         </div>
 
         <div className="slot-item-sub">
-          Muzzle, optic, and underbarrel attachments can only be fitted or swapped inside the Hideout before deployment.
+          Muzzle, optic, underbarrel, and magazine attachments can be fitted or swapped in the Hideout before deployment.
         </div>
 
         {MOD_SLOTS.map((slot) => {
+          if (slot === 'magazine') {
+            const isMagMode = reloadMode === 'magazines';
+            const activeMag = isMagMode
+              ? rigMags.find((m) => m.id === activeMagItemId)
+              : weapon.attachedMods?.magazine;
+            const activeMagDef = activeMag ? getMagDef(activeMag.defId) : undefined;
+            const rigCandidates = rigMags.filter(
+              (item) =>
+                getMagDef(item.defId) !== undefined &&
+                isMagCompatibleWithWeapon(item.defId, weaponDef.id) &&
+                !(isMagMode && item.id === activeMagItemId)
+            );
+            const stashCandidates = stash.filter(
+              (item) =>
+                getMagDef(item.defId) !== undefined &&
+                isMagCompatibleWithWeapon(item.defId, weaponDef.id)
+            );
+
+            return (
+              <section key={slot} className="mod-slot-box" aria-label="magazine mod slot">
+                <div className="slot-header">
+                  <span className="tac-section-title">MAGAZINE SLOT</span>
+                  {activeMag && (
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm tac-btn-danger"
+                      onClick={() => onDetachMod(operatorId, 'magazine', weapon.id)}
+                    >
+                      {isMagMode ? 'Eject to Stash' : 'Detach'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="slot-item-sub" style={{ fontSize: 11 }}>
+                  Accepts: {compatibleMagNames}
+                </div>
+
+                {activeMag && activeMagDef ? (
+                  <div className="slot-item-row" style={{ borderColor: 'var(--emerald-border)' }}>
+                    <div className="slot-item-meta">
+                      <span className="slot-item-name text-emerald">
+                        {activeMagDef.name}
+                        {isMagMode ? ' (IN GUN)' : ''}
+                      </span>
+                      <div className="mod-chips" style={{ marginTop: 4 }}>
+                        {formatMagDeltas(activeMagDef).map((delta) => (
+                          <span key={delta} className="tac-pill tac-pill-emerald">
+                            {delta}
+                          </span>
+                        ))}
+                        {isMagMode && (
+                          <span className="tac-pill tac-pill-amber">
+                            {formatMagLoadedBadge(activeMag, activeMagDef)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span className="mono dim" style={{ fontSize: 11 }}>
+                      {(activeMagDef.weightG / 1000).toFixed(2)} kg
+                    </span>
+                  </div>
+                ) : (
+                  <div className="slot-item-sub dim">
+                    {isMagMode
+                      ? 'No magazine seated in gun.'
+                      : `Standard Magazine (${weaponDef.magCapacity} rd — default).`}
+                  </div>
+                )}
+
+                {rigCandidates.length > 0 && (
+                  <>
+                    <span className="stat-kv-label" style={{ marginTop: 4 }}>
+                      Compatible in Rig ({rigCandidates.length})
+                    </span>
+                    <div className="bucket-list">
+                      {rigCandidates.map((item) => {
+                        const magDef = getMagDef(item.defId);
+                        if (!magDef) return null;
+                        const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+                        return (
+                          <div key={item.id} className="mod-option-card">
+                            <div className="slot-item-meta">
+                              <span className="slot-item-name">{magDef.name}</span>
+                              <div className="mod-chips" style={{ marginTop: 4 }}>
+                                {formatMagDeltas(magDef).map((delta) => (
+                                  <span key={delta} className="tac-pill tac-pill-cyan">
+                                    {delta}
+                                  </span>
+                                ))}
+                                {(isMagMode || loadedCount > 0) && (
+                                  <span className="tac-pill tac-pill-muted">
+                                    {formatMagLoadedBadge(item, magDef)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="tac-btn tac-btn-sm tac-btn-primary"
+                              onClick={() => onAttachMod(operatorId, item.id, weapon.id)}
+                            >
+                              {isMagMode ? 'Insert' : activeMag ? 'Swap' : 'Attach'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+
+                <span className="stat-kv-label" style={{ marginTop: 4 }}>
+                  Compatible in Stash ({stashCandidates.length})
+                </span>
+
+                {stashCandidates.length === 0 ? (
+                  <div className="tac-empty" style={{ padding: 12 }}>
+                    No compatible magazines in stash.
+                  </div>
+                ) : (
+                  <div className="bucket-list">
+                    {stashCandidates.map((item) => {
+                      const magDef = getMagDef(item.defId);
+                      if (!magDef) return null;
+                      const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
+                      return (
+                        <div key={item.id} className="mod-option-card">
+                          <div className="slot-item-meta">
+                            <span className="slot-item-name">{magDef.name}</span>
+                            <div className="mod-chips" style={{ marginTop: 4 }}>
+                              {formatMagDeltas(magDef).map((delta) => (
+                                <span key={delta} className="tac-pill tac-pill-cyan">
+                                  {delta}
+                                </span>
+                              ))}
+                              {(isMagMode || loadedCount > 0) && (
+                                <span className="tac-pill tac-pill-muted">
+                                  {formatMagLoadedBadge(item, magDef)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm tac-btn-primary"
+                            onClick={() => onAttachMod(operatorId, item.id, weapon.id)}
+                          >
+                            {isMagMode ? 'Swap in' : activeMag ? 'Swap' : 'Attach'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          }
+
           const weaponSupportsSlot = weaponDef.compatibleMods.some(
             (id) => getModDef(id)?.slot === slot
           );

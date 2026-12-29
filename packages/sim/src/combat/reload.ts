@@ -1,6 +1,7 @@
 import {
   getAmmoDef,
   getMagDef,
+  getWeaponMagCapacity,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
@@ -160,11 +161,12 @@ export function resolveReloadPool<T extends UnitState>(
     };
   }
 
+  const magCap = getWeaponMagCapacity(unit.loadout.weapon, weaponDef);
   const currentCount = Math.max(0, Math.trunc(unit.poolLoadedCount ?? 0));
   const currentAmmoId = unit.poolLoadedAmmoDefId;
   const sameAmmo = currentAmmoId === ammoDefId || currentCount === 0;
 
-  if (sameAmmo && currentCount >= weaponDef.magCapacity) {
+  if (sameAmmo && currentCount >= magCap) {
     return {
       ok: false,
       error: 'Weapon magazine pool is already full.',
@@ -205,7 +207,7 @@ export function resolveReloadPool<T extends UnitState>(
     baseLoaded = 0;
   }
 
-  const needed = weaponDef.magCapacity - baseLoaded;
+  const needed = Math.max(0, magCap - baseLoaded);
   const roundsConsumed = Math.min(needed, available);
   nextPool = deductAmmoFromPool(nextPool, ammoDefId, roundsConsumed);
   const loadedCount = baseLoaded + roundsConsumed;

@@ -88,6 +88,9 @@ export function cloneItemInstance(item: ItemInstance): ItemInstance {
     if (item.attachedMods.underbarrel !== undefined) {
       attachedMods.underbarrel = cloneItemInstance(item.attachedMods.underbarrel);
     }
+    if (item.attachedMods.magazine !== undefined) {
+      attachedMods.magazine = cloneItemInstance(item.attachedMods.magazine);
+    }
     cloned.attachedMods = attachedMods;
   }
   if (item.carrierOperatorId !== undefined) {
@@ -226,6 +229,9 @@ export function createItemInstance(
     }
     if (overrides.attachedMods?.underbarrel !== undefined) {
       attachedMods.underbarrel = cloneItemInstance(overrides.attachedMods.underbarrel);
+    }
+    if (overrides.attachedMods?.magazine !== undefined) {
+      attachedMods.magazine = cloneItemInstance(overrides.attachedMods.magazine);
     }
     item.attachedMods = attachedMods;
   }
@@ -500,6 +506,7 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     if (item.attachedMods?.muzzle) trackSeq(item.attachedMods.muzzle);
     if (item.attachedMods?.optic) trackSeq(item.attachedMods.optic);
     if (item.attachedMods?.underbarrel) trackSeq(item.attachedMods.underbarrel);
+    if (item.attachedMods?.magazine) trackSeq(item.attachedMods.magazine);
   };
 
   for (const item of next.stash) trackSeq(item);

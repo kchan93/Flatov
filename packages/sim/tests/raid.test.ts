@@ -1560,5 +1560,63 @@ describe('enemy directional vision alerts and in-raid perks', () => {
     expect(verified.actualHash).toBe(hashBefore);
     expect(verified.expectedHash).toBe(hashBefore);
   });
+
+  it('deploys pool-mode 45rd mag on AK-74M and reloads SR-25 into interchangeable RFB 15rd mag with replay determinism', () => {
+    // Pool mode: Rifleman deploys with AN-94 45rd magazine fitted on AK-74M.
+    const poolCampaign = createInitialCampaign('FLATOV-MAG-POOL');
+    const rifleman = poolCampaign.roster[1]!;
+    rifleman.loadout.weapon!.attachedMods = {
+      magazine: createItemInstance('mag_an94_45', poolCampaign.nextItemSeq++),
+    };
+    rifleman.poolLoadedCount = 0; // force raid initialization to chamber from ammoPool up to 45
+    rifleman.loadout.ammoPool.push(
+      createItemInstance('ammo_545_fmj', poolCampaign.nextItemSeq++, { quantity: 60 })
+    );
+    const poolRaid = createInitialRaidState(sanitizeCampaignState(poolCampaign));
+    expect(poolRaid.operators[1]!.poolLoadedCount).toBe(45);
+    const poolCmds: RaidCommand[] = [{ type: 'END_TURN' }];
+    const poolAfter = runCmd(poolRaid, poolCmds[0]!).nextState;
+    const poolLog = createReplayLog(poolRaid, poolCmds, poolAfter);
+    const poolVerified = verifyReplay(JSON.parse(JSON.stringify(poolLog)));
+    expect(poolVerified.ok).toBe(true);
+    expect(poolVerified.actualHash).toBe(hashRaidState(poolAfter));
+
+    // Magazines mode: Marksman deploys with SR-25 holding both SR-25 10rd and RFB 15rd loaded mags.
+    const magCampaign = syncCampaignToReloadMode(
+      createInitialCampaign('FLATOV-MAG-TACTICAL'),
+      'magazines'
+    );
+    const mrk = magCampaign.roster[2]!;
+    const srMag = createItemInstance('mag_sr25_10', magCampaign.nextItemSeq++, {
+      loadedAmmoDefId: 'ammo_762_fmj',
+      loadedCount: 10,
+    });
+    const rfbMag = createItemInstance('mag_rfb_15', magCampaign.nextItemSeq++, {
+      loadedAmmoDefId: 'ammo_762_ap',
+      loadedCount: 15,
+    });
+    mrk.loadout.rigMags = [srMag, rfbMag];
+    mrk.activeMagItemId = srMag.id;
+
+    const magRaid = createInitialRaidState(sanitizeCampaignState(magCampaign));
+    expect(magRaid.operators[2]!.activeMagItemId).toBe(srMag.id);
+    const magCmds: RaidCommand[] = [
+      { type: 'RELOAD_TACTICAL', unitId: mrk.id, magItemId: rfbMag.id },
+      { type: 'END_TURN' },
+    ];
+    let cur = magRaid;
+    for (const cmd of magCmds) {
+      cur = runCmd(cur, cmd).nextState;
+    }
+    expect(cur.operators[2]!.activeMagItemId).toBe(rfbMag.id);
+    expect(cur.operators[2]!.activeAmmoDefId).toBe('ammo_762_ap');
+
+    const magHash = hashRaidState(cur);
+    const magLog = createReplayLog(magRaid, magCmds, cur);
+    const magVerified = verifyReplay(JSON.parse(JSON.stringify(magLog)));
+    expect(magVerified.ok).toBe(true);
+    expect(magVerified.actualHash).toBe(magHash);
+    expect(magVerified.expectedHash).toBe(magHash);
+  });
 });
 

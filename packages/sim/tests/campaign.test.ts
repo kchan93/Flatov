@@ -10,6 +10,7 @@ import {
   RIG_DEFS,
   WEAPON_DEFS,
   getBackpackCapacitySlots,
+  getItemInstanceWeightG,
   getLevelBonuses,
   getMagDef,
   getOperatorLimbMaxHp,
@@ -17,6 +18,7 @@ import {
   getOperatorRigSpace,
   getUnspentPerkTiers,
   getWeaponDef,
+  getWeaponMagCapacity,
   isMagCompatibleWithWeapon,
 } from '../src/data/index';
 import {
@@ -53,6 +55,7 @@ function collectAllItemIds(state: CampaignState): string[] {
     push(item.attachedMods?.muzzle);
     push(item.attachedMods?.optic);
     push(item.attachedMods?.underbarrel);
+    push(item.attachedMods?.magazine);
   };
   for (const item of state.stash) {
     push(item);
@@ -1205,5 +1208,160 @@ describe('operator perks and v2 -> v3 save migration', () => {
     ]) {
       expect(migrated.traderOffers.some((o) => o.id === offerId)).toBe(true);
     }
+  });
+});
+
+describe('magazines as weapon attachments', () => {
+  it('attaches and detaches interchangeable magazines in pool mode with lossless ammo reconciliation, weight, and resale value', () => {
+    let state = createInitialCampaign();
+    const rfl = state.roster.find((op) => op.role === 'rifleman')!;
+    const mrk = state.roster.find((op) => op.role === 'marksman')!;
+    const ptm = state.roster.find((op) => op.role === 'pointman')!;
+    const initialTotals = countTotalAmmoByDefId(state);
+
+    // Put test magazines in stash.
+    const mag20 = createItemInstance('mag_aks74u_20', state.nextItemSeq++);
+    const mag45 = createItemInstance('mag_an94_45', state.nextItemSeq++);
+    const magRfb = createItemInstance('mag_rfb_15', state.nextItemSeq++);
+    const magEbr = createItemInstance('mag_mk14_20', state.nextItemSeq++);
+    const magPp19 = createItemInstance('mag_pp19_30', state.nextItemSeq++);
+    state.stash.push(mag20, mag45, magRfb, magEbr, magPp19);
+
+    const baseWeapon = rfl.loadout.weapon!;
+    const baseWeight = getItemInstanceWeightG(baseWeapon);
+    const basePrice = getItemSellPrice(baseWeapon);
+
+    // Attach 20rd AKS-74U mag to AK-74M -> capacity drops 30 -> 20, 10 rounds returned to pool losslessly.
+    const att20 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rfl.id,
+      modItemId: mag20.id,
+      weaponItemId: baseWeapon.id,
+    });
+    expect(att20.ok).toBe(true);
+    state = att20.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+    const rflAfter20 = state.roster.find((op) => op.id === rfl.id)!;
+    expect(getWeaponMagCapacity(rflAfter20.loadout.weapon)).toBe(20);
+    expect(rflAfter20.poolLoadedCount).toBe(20);
+    expect(getItemInstanceWeightG(rflAfter20.loadout.weapon)).toBe(
+      baseWeight + getMagDef('mag_aks74u_20')!.weightG
+    );
+    expect(getItemSellPrice(rflAfter20.loadout.weapon!)).toBe(basePrice + getItemSellPrice(mag20));
+
+    // Swap 20rd -> 45rd AN-94 mag -> 20rd returns to stash, capacity becomes 45, tops up from ammoPool.
+    const att45 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rfl.id,
+      modItemId: mag45.id,
+      weaponItemId: baseWeapon.id,
+    });
+    expect(att45.ok).toBe(true);
+    state = att45.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+    expect(state.stash.some((i) => i.id === mag20.id)).toBe(true);
+    const rflAfter45 = state.roster.find((op) => op.id === rfl.id)!;
+    expect(getWeaponMagCapacity(rflAfter45.loadout.weapon)).toBe(45);
+    expect(rflAfter45.poolLoadedCount).toBe(45);
+
+    // Interchangeable SR-25 <- RFB mag succeeds; incompatible EBR & Vityaz cross-fits fail.
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magEbr.id }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: ptm.id, modItemId: magPp19.id }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magRfb.id }).ok
+    ).toBe(true);
+
+    // Detach 45rd mag -> restores default 30rd and returns excess rounds cleanly.
+    const detached = stepCampaign(state, {
+      type: 'DETACH_MOD',
+      operatorId: rfl.id,
+      slot: 'magazine',
+      weaponItemId: baseWeapon.id,
+    });
+    expect(detached.ok).toBe(true);
+    state = detached.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+    expect(state.stash.some((i) => i.id === mag45.id)).toBe(true);
+    const rflRestored = state.roster.find((op) => op.id === rfl.id)!;
+    expect(getWeaponMagCapacity(rflRestored.loadout.weapon)).toBe(30);
+    expect(rflRestored.poolLoadedCount).toBe(30);
+  });
+
+  it('seats and ejects magazines in magazines mode and preserves non-default fitted mag across pool<->magazines round-trips', () => {
+    let state = createInitialCampaign();
+    const rfl = state.roster.find((op) => op.role === 'rifleman')!;
+    const mrk = state.roster.find((op) => op.role === 'marksman')!;
+    const mag45 = createItemInstance('mag_an94_45', state.nextItemSeq++);
+    const magRfb = createItemInstance('mag_rfb_15', state.nextItemSeq++, {
+      loadedAmmoDefId: 'ammo_762_ap',
+      loadedCount: 15,
+    });
+    const magEbr = createItemInstance('mag_mk14_20', state.nextItemSeq++);
+    state.stash.push(mag45, magRfb, magEbr);
+    const totalsBefore = countTotalAmmoByDefId(state);
+
+    // Fit AN-94 45rd onto AK-74M in pool mode, then switch pool -> magazines -> pool.
+    const fitted = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rfl.id,
+      modItemId: mag45.id,
+    });
+    expect(fitted.ok).toBe(true);
+    state = fitted.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
+
+    const toMags = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' });
+    expect(toMags.ok).toBe(true);
+    state = toMags.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
+    const rflMags = state.roster.find((op) => op.id === rfl.id)!;
+    expect(rflMags.loadout.weapon!.attachedMods!.magazine).toBeUndefined();
+    expect(rflMags.activeMagItemId).toBe(mag45.id);
+    expect(rflMags.loadout.rigMags.some((m) => m.id === mag45.id)).toBe(true);
+
+    // Insert RFB 15rd mag into SR-25 from stash in magazines mode; reject EBR mag.
+    const mrkTotals = countTotalAmmoByDefId(state);
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magEbr.id }).ok
+    ).toBe(false);
+    const insertRfb = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: mrk.id,
+      modItemId: magRfb.id,
+    });
+    expect(insertRfb.ok).toBe(true);
+    state = insertRfb.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(mrkTotals);
+    const mrkAfterInsert = state.roster.find((op) => op.id === mrk.id)!;
+    expect(mrkAfterInsert.activeMagItemId).toBe(magRfb.id);
+    expect(mrkAfterInsert.activeAmmoDefId).toBe('ammo_762_ap');
+
+    // Eject active mag via DETACH_MOD in magazines mode -> moves to stash and promotes next compatible mag.
+    const ejected = stepCampaign(state, {
+      type: 'DETACH_MOD',
+      operatorId: mrk.id,
+      slot: 'magazine',
+    });
+    expect(ejected.ok).toBe(true);
+    state = ejected.nextState;
+    expect(state.stash.some((i) => i.id === magRfb.id)).toBe(true);
+    expect(countTotalAmmoByDefId(state)).toEqual(mrkTotals);
+    const mrkAfterEject = state.roster.find((op) => op.id === mrk.id)!;
+    expect(mrkAfterEject.activeMagItemId).toBeDefined();
+    expect(mrkAfterEject.activeMagItemId).not.toBe(magRfb.id);
+
+    // Switch back to pool mode -> Rifleman's non-default 45rd mag stays attached on AK-74M and chambers up to 45.
+    const backToPool = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'pool' });
+    expect(backToPool.ok).toBe(true);
+    state = backToPool.nextState;
+    expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
+    const rflPool = state.roster.find((op) => op.id === rfl.id)!;
+    expect(rflPool.loadout.weapon!.attachedMods!.magazine!.id).toBe(mag45.id);
+    expect(getWeaponMagCapacity(rflPool.loadout.weapon)).toBe(45);
+    expect(rflPool.poolLoadedCount).toBe(45);
   });
 });

@@ -6,6 +6,7 @@ import {
   PERK_TIERS,
   XP_LEVEL_THRESHOLDS,
   getAmmoDef,
+  getActiveMagDefForUnit,
   getArmorDef,
   getAttachedModDefs,
   getBackpackCapacitySlots,
@@ -28,6 +29,8 @@ import {
   getRoleDef,
   getUnspentPerkTiers,
   getWeaponDef,
+  getWeaponMagCapacity,
+  isMagCompatibleWithWeapon,
 } from '@flatov/sim';
 import type {
   CampaignState,
@@ -156,6 +159,10 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   const underbarrelDef = weapon?.attachedMods?.underbarrel
     ? getModDef(weapon.attachedMods.underbarrel.defId)
     : undefined;
+  const activeMagDef = getActiveMagDefForUnit(selectedOp.loadout, selectedOp.activeMagItemId);
+  const effMagCapacity =
+    activeMagDef?.capacity ??
+    (weapon && weaponDef ? getWeaponMagCapacity(weapon, weaponDef) : 0);
   const totalModVision = attachedModDefs.reduce((sum, m) => sum + (m.visionBonus ?? 0), 0);
   const effWeaponNoise = weaponDef ? getGunshotNoiseRadius(weaponDef, weapon) : 0;
   const effWeaponOptRange = weaponDef
@@ -470,7 +477,7 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   <div className="slot-item-meta">
                     <span className="slot-item-name">{weaponDef.name}</span>
                     <span className="slot-item-sub mono">
-                      {weaponDef.caliber} · {weaponDef.magCapacity}rd · Noise {effWeaponNoise}t · Rng{' '}
+                      {weaponDef.caliber} · {effMagCapacity}rd · Noise {effWeaponNoise}t · Rng{' '}
                       {effWeaponOptRange}/{effWeaponMaxRange}t
                     </span>
                     <span className="slot-item-sub mono">
@@ -495,6 +502,11 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                     className={`tac-pill ${underbarrelDef ? 'tac-pill-emerald' : 'tac-pill-muted'}`}
                   >
                     Underbarrel: {underbarrelDef?.shortName ?? 'None'}
+                  </span>
+                  <span
+                    className={`tac-pill ${activeMagDef ? 'tac-pill-emerald' : 'tac-pill-muted'}`}
+                  >
+                    Mag: {activeMagDef?.shortName ?? `Std ${weaponDef.magCapacity}rd`}
                   </span>
                 </div>
               </div>
@@ -693,6 +705,8 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                     : undefined;
                   const isActive =
                     campaign.reloadMode === 'magazines' && selectedOp.activeMagItemId === mag.id;
+                  const isCompatWithWeapon =
+                    weaponDef !== undefined && isMagCompatibleWithWeapon(mag.defId, weaponDef.id);
                   const compatAmmoDefs = AMMO_DEFS.filter(
                     (a) =>
                       a.caliber === magDef.caliber &&
@@ -713,7 +727,18 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                             <span className="slot-item-name">{magDef.shortName}</span>
                             <span className="slot-badge mono">{getItemSlotSize(mag)}s</span>
+                            {magDef.snapAccBonusBp ? (
+                              <span
+                                className={`tac-pill ${magDef.snapAccBonusBp > 0 ? 'tac-pill-cyan' : 'tac-pill-muted'}`}
+                              >
+                                {magDef.snapAccBonusBp > 0 ? '+' : ''}
+                                {Math.round(magDef.snapAccBonusBp / 100)}% Snap
+                              </span>
+                            ) : null}
                             {isActive && <span className="tac-pill tac-pill-amber">IN GUN</span>}
+                            {weaponDef && !isCompatWithWeapon && (
+                              <span className="tac-pill tac-pill-crimson">NO FIT</span>
+                            )}
                           </div>
                           <span className="slot-item-sub mono">
                             {loadedCount}/{magDef.capacity} rd
@@ -722,13 +747,27 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                               : ' · EMPTY'}
                           </span>
                         </div>
-                        <button
-                          type="button"
-                          className="tac-btn tac-btn-sm"
-                          onClick={() => onMoveItemToStash(selectedOp.id, mag.id, 'rigMags')}
-                        >
-                          Stash
-                        </button>
+                        <div className="slot-actions">
+                          {campaign.reloadMode === 'magazines' &&
+                            weapon &&
+                            isCompatWithWeapon &&
+                            !isActive && (
+                              <button
+                                type="button"
+                                className="tac-btn tac-btn-sm tac-btn-primary"
+                                onClick={() => onAttachMod(selectedOp.id, mag.id, weapon.id)}
+                              >
+                                Insert
+                              </button>
+                            )}
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm"
+                            onClick={() => onMoveItemToStash(selectedOp.id, mag.id, 'rigMags')}
+                          >
+                            Stash
+                          </button>
+                        </div>
                       </div>
 
                       <div className="mag-controls-row">
@@ -882,6 +921,9 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
         operatorName={selectedOp.name}
         weapon={weapon}
         stash={campaign.stash}
+        reloadMode={campaign.reloadMode}
+        rigMags={selectedOp.loadout.rigMags}
+        activeMagItemId={selectedOp.activeMagItemId}
         onAttachMod={onAttachMod}
         onDetachMod={onDetachMod}
         onClose={() => setModDrawerOpen(false)}

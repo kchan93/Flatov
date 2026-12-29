@@ -207,10 +207,14 @@ describe('catalog integrity', () => {
       }
 
       expect(weapon.compatibleMagDefIds.length).toBeGreaterThanOrEqual(1);
+      const defaultMag = getMagDef(weapon.compatibleMagDefIds[0]!);
+      expect(defaultMag?.capacity).toBe(weapon.magCapacity);
       for (const magId of weapon.compatibleMagDefIds) {
         const mag = getMagDef(magId);
         expect(mag).toBeDefined();
-        expect(mag?.capacity).toBe(weapon.magCapacity);
+        expect(mag!.capacity).toBeGreaterThan(0);
+        expect(mag!.caliber).toBe(weapon.caliber);
+        expect(mag!.compatibleWeaponDefIds.includes(weapon.id)).toBe(true);
         expect(isMagCompatibleWithWeapon(magId, weapon.id)).toBe(true);
       }
 
@@ -219,6 +223,32 @@ describe('catalog integrity', () => {
         expect(isModCompatibleWithWeapon(modId, weapon.id)).toBe(true);
       }
     }
+
+    // Verify interchangeable magazine families and exclusive platforms.
+    for (const wpnId of ['wpn_ak74m', 'wpn_aks74u', 'wpn_an94']) {
+      for (const magId of ['mag_aks74u_20', 'mag_ak74_30', 'mag_an94_45']) {
+        expect(isMagCompatibleWithWeapon(magId, wpnId)).toBe(true);
+      }
+    }
+    expect(isMagCompatibleWithWeapon('mag_sr25_10', 'wpn_rfb')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_rfb_15', 'wpn_sr25')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_mk14_20', 'wpn_mk14_ebr')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_mk14_20', 'wpn_sr25')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_mk14_20', 'wpn_rfb')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_sr25_10', 'wpn_mk14_ebr')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_rfb_15', 'wpn_mk14_ebr')).toBe(false);
+
+    expect(isMagCompatibleWithWeapon('mag_mp5_24', 'wpn_mp9')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_mp9_30', 'wpn_mp5k')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_pp19_30', 'wpn_pp19')).toBe(true);
+    expect(isMagCompatibleWithWeapon('mag_pp19_30', 'wpn_mp5k')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_pp19_30', 'wpn_mp9')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_mp5_24', 'wpn_pp19')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_mp9_30', 'wpn_pp19')).toBe(false);
+
+    expect(isMagCompatibleWithWeapon('mag_saiga_8', 'wpn_m870')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_saiga_8', 'wpn_aa12')).toBe(false);
+    expect(isMagCompatibleWithWeapon('mag_m870_6', 'wpn_aa12')).toBe(false);
 
     // Validate varied weapon AP economies and burst counts.
     for (const weapon of WEAPON_DEFS) {

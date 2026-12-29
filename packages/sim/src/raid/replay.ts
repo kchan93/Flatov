@@ -34,6 +34,9 @@ function countItemTree(item: ItemInstance | null | undefined): number {
   if (item.attachedMods?.underbarrel) {
     count += countItemTree(item.attachedMods.underbarrel);
   }
+  if (item.attachedMods?.magazine) {
+    count += countItemTree(item.attachedMods.magazine);
+  }
   return count;
 }
 
@@ -131,6 +134,7 @@ function scanMaxRosterSeq(roster: readonly OperatorRosterEntry[]): number {
     if (item.attachedMods?.muzzle) track(item.attachedMods.muzzle);
     if (item.attachedMods?.optic) track(item.attachedMods.optic);
     if (item.attachedMods?.underbarrel) track(item.attachedMods.underbarrel);
+    if (item.attachedMods?.magazine) track(item.attachedMods.magazine);
   };
   for (const op of roster) {
     track(op.loadout.weapon);

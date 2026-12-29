@@ -1,4 +1,4 @@
-import { getArmorDef, getAttachedModDefs } from '../data/catalog';
+import { getActiveMagDefForUnit, getArmorDef, getAttachedModDefs } from '../data/catalog';
 import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS, getLevelBonuses } from '../data/roles';
 import { nextRange, rollBp } from '../rng';
@@ -472,6 +472,13 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       rawAccBp -= mod.cqbPenaltyBp;
       modifiers.push({ label: `${mod.shortName} CQB`, bp: -mod.cqbPenaltyBp });
     }
+  }
+
+  // Active magazine handling modifier on SNAP shots.
+  const activeMagDef = getActiveMagDefForUnit(attacker.loadout, attacker.activeMagItemId);
+  if (mode === 'SNAP' && activeMagDef?.snapAccBonusBp) {
+    rawAccBp += activeMagDef.snapAccBonusBp;
+    modifiers.push({ label: activeMagDef.shortName, bp: activeMagDef.snapAccBonusBp });
   }
 
   // Role passives.

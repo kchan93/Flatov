@@ -44,6 +44,9 @@ export function getItemInstanceWeightG(item: ItemInstance | null | undefined): G
     if (item.attachedMods?.underbarrel) {
       total += getItemInstanceWeightG(item.attachedMods.underbarrel);
     }
+    if (item.attachedMods?.magazine) {
+      total += getItemInstanceWeightG(item.attachedMods.magazine);
+    }
     return total;
   }
   if (def.category === 'magazine') {

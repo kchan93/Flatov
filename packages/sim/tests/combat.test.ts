@@ -1452,3 +1452,255 @@ describe('medical', () => {
     expect(zeroTick.killed).toBe(false);
   });
 });
+
+describe('interchangeable magazines and handling modifiers', () => {
+  it('honors attached magazine capacity in resolveReloadPool across AK and DMR families', () => {
+    const akDef = getWeaponDef('wpn_ak74m')!;
+    const srDef = getWeaponDef('wpn_sr25')!;
+
+    // AK-74M fitted with compact 20rd AKS-74U magazine caps pool reload at 20.
+    const op20 = makeOperator({
+      poolLoadedAmmoDefId: 'ammo_545_fmj',
+      poolLoadedCount: 0,
+      loadout: {
+        weapon: {
+          id: 'w_ak_20',
+          defId: 'wpn_ak74m',
+          attachedMods: { magazine: { id: 'mag_20', defId: 'mag_aks74u_20' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [{ id: 'a1', defId: 'ammo_545_fmj', quantity: 60 }],
+        rigMags: [],
+      },
+    });
+    const res20 = resolveReloadPool(op20, akDef, 'ammo_545_fmj');
+    expect(res20.ok).toBe(true);
+    expect(res20.loadedCount).toBe(20);
+    expect(res20.roundsConsumed).toBe(20);
+    expect(resolveReloadPool(res20.unit, akDef, 'ammo_545_fmj').ok).toBe(false);
+
+    // AK-74M fitted with extended 45rd AN-94 magazine reloads up to 45.
+    const op45 = makeOperator({
+      poolLoadedAmmoDefId: 'ammo_545_fmj',
+      poolLoadedCount: 10,
+      loadout: {
+        weapon: {
+          id: 'w_ak_45',
+          defId: 'wpn_ak74m',
+          attachedMods: { magazine: { id: 'mag_45', defId: 'mag_an94_45' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [{ id: 'a2', defId: 'ammo_545_fmj', quantity: 60 }],
+        rigMags: [],
+      },
+    });
+    const res45 = resolveReloadPool(op45, akDef, 'ammo_545_fmj');
+    expect(res45.ok).toBe(true);
+    expect(res45.loadedCount).toBe(45);
+    expect(res45.roundsConsumed).toBe(35);
+
+    // SR-25 fitted with RFB 15rd magazine reloads up to 15.
+    const opRfbMag = makeOperator({
+      poolLoadedAmmoDefId: 'ammo_762_fmj',
+      poolLoadedCount: 0,
+      loadout: {
+        weapon: {
+          id: 'w_sr_15',
+          defId: 'wpn_sr25',
+          attachedMods: { magazine: { id: 'mag_rfb', defId: 'mag_rfb_15' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [{ id: 'a3', defId: 'ammo_762_fmj', quantity: 30 }],
+        rigMags: [],
+      },
+    });
+    const res15 = resolveReloadPool(opRfbMag, srDef, 'ammo_762_fmj');
+    expect(res15.ok).toBe(true);
+    expect(res15.loadedCount).toBe(15);
+  });
+
+  it('swaps between interchangeable mags in resolveReloadTactical and rejects EBR/Vityaz cross-fit', () => {
+    const akDef = getWeaponDef('wpn_ak74m')!;
+    const srDef = getWeaponDef('wpn_sr25')!;
+    const mp5Def = getWeaponDef('wpn_mp5k')!;
+
+    const akOp = makeOperator({
+      activeMagItemId: 'm_20',
+      loadout: {
+        weapon: { id: 'w_ak', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [
+          { id: 'm_20', defId: 'mag_aks74u_20', loadedAmmoDefId: 'ammo_545_fmj', loadedCount: 20 },
+          { id: 'm_45', defId: 'mag_an94_45', loadedAmmoDefId: 'ammo_545_ap', loadedCount: 45 },
+        ],
+      },
+    });
+    const akSwap = resolveReloadTactical(akOp, akDef, 'm_45');
+    expect(akSwap.ok).toBe(true);
+    expect(akSwap.newMagItemId).toBe('m_45');
+    expect(akSwap.loadedCount).toBe(45);
+
+    const srOp = makeOperator({
+      activeMagItemId: 'm_sr10',
+      loadout: {
+        weapon: { id: 'w_sr', defId: 'wpn_sr25' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [
+          { id: 'm_sr10', defId: 'mag_sr25_10', loadedAmmoDefId: 'ammo_762_fmj', loadedCount: 10 },
+          { id: 'm_rfb15', defId: 'mag_rfb_15', loadedAmmoDefId: 'ammo_762_ap', loadedCount: 15 },
+          { id: 'm_ebr20', defId: 'mag_mk14_20', loadedAmmoDefId: 'ammo_762_ap', loadedCount: 20 },
+        ],
+      },
+    });
+    expect(resolveReloadTactical(srOp, srDef, 'm_rfb15').ok).toBe(true);
+    expect(resolveReloadTactical(srOp, srDef, 'm_ebr20').ok).toBe(false);
+
+    const mp5Op = makeOperator({
+      loadout: {
+        weapon: { id: 'w_mp5', defId: 'wpn_mp5k' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [
+          { id: 'm_pp19', defId: 'mag_pp19_30', loadedAmmoDefId: 'ammo_9x19_fmj', loadedCount: 30 },
+          { id: 'm_mp9', defId: 'mag_mp9_30', loadedAmmoDefId: 'ammo_9x19_fmj', loadedCount: 30 },
+        ],
+      },
+    });
+    expect(resolveReloadTactical(mp5Op, mp5Def, 'm_mp9').ok).toBe(true);
+    expect(resolveReloadTactical(mp5Op, mp5Def, 'm_pp19').ok).toBe(false);
+  });
+
+  it('applies magazine snapAccBonusBp only on SNAP shots', () => {
+    const akDef = getWeaponDef('wpn_ak74m')!;
+    const ammoDef = getAmmoDef('ammo_545_fmj')!;
+    const defender = makeEnemy({ pos: { x: 5, y: 0, z: 0 } });
+
+    const bareOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: { id: 'w_ak', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const compactOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: {
+          id: 'w_ak',
+          defId: 'wpn_ak74m',
+          attachedMods: { magazine: { id: 'm20', defId: 'mag_aks74u_20' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const extendedOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: {
+          id: 'w_ak',
+          defId: 'wpn_ak74m',
+          attachedMods: { magazine: { id: 'm45', defId: 'mag_an94_45' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+
+    const bareSnap = computeShotBreakdown({
+      attacker: bareOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const compactSnap = computeShotBreakdown({
+      attacker: compactOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const extendedSnap = computeShotBreakdown({
+      attacker: extendedOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(compactSnap.hitChanceBp - bareSnap.hitChanceBp).toBe(300);
+    expect(extendedSnap.hitChanceBp - bareSnap.hitChanceBp).toBe(-300);
+
+    const bareAimed = computeShotBreakdown({
+      attacker: bareOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const compactAimed = computeShotBreakdown({
+      attacker: compactOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const extendedAimed = computeShotBreakdown({
+      attacker: extendedOp,
+      defender,
+      weaponDef: akDef,
+      ammoDef,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(compactAimed.hitChanceBp).toBe(bareAimed.hitChanceBp);
+    expect(extendedAimed.hitChanceBp).toBe(bareAimed.hitChanceBp);
+  });
+});

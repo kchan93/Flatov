@@ -7,8 +7,8 @@ export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun';
 
 export type AmmoGrade = 'fmj' | 'ap';
 
-export type ModSlot = 'muzzle' | 'optic' | 'underbarrel';
-export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel'] as const;
+export type ModSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
+export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'] as const;
 
 export type ItemCategory =
   | 'weapon'
@@ -79,6 +79,8 @@ export interface MagazineDef extends ItemDefBase {
   caliber: Caliber;
   capacity: number;
   compatibleWeaponDefIds: ItemDefId[];
+  /** Handling accuracy modifier in bp applied on SNAP shots (positive for compact mags, negative for extended mags). */
+  snapAccBonusBp?: BasisPoints;
 }
 
 export interface ModDef extends ItemDefBase {
@@ -164,6 +166,7 @@ export interface AttachedMods {
   muzzle?: ItemInstance;
   optic?: ItemInstance;
   underbarrel?: ItemInstance;
+  magazine?: ItemInstance;
 }
 
 export interface ItemInstance {
