@@ -62,7 +62,13 @@ export const SquadStrip: React.FC<SquadStripProps> = ({
             <MiniLimbSvg limbs={op.limbs} size="sm" />
             <div className="squad-card-body">
               <div className="squad-card-top">
-                <span className="tac-pill tac-pill-muted">{roleDef.shortName}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                  <span className="tac-pill tac-pill-muted">{roleDef.shortName}</span>
+                  <span className="tac-pill tac-pill-amber">Lv {op.level}</span>
+                  {(op.perks?.length ?? 0) > 0 && (
+                    <span className="tac-pill tac-pill-emerald">{op.perks!.length}P</span>
+                  )}
+                </div>
                 <span className="hotkey-hint" aria-hidden="true">
                   {index + 1}
                 </span>

@@ -14,6 +14,8 @@ import {
   MED_DEFS,
   MOD_DEFS,
   OPERATOR_ROLE_LIST,
+  PERK_DEFS,
+  PERK_TIERS,
   RIG_DEFS,
   VALUABLE_DEFS,
   WEAPON_DEFS,
@@ -31,10 +33,15 @@ import {
   getMagDef,
   getMedDef,
   getModDef,
+  getOperatorLimbMaxHp,
   getOperatorMaxAp,
   getOperatorMaxCarryCapacityG,
+  getOperatorVisionRange,
+  getPerkDef,
+  getPerkModifiers,
   getRigDef,
   getRoleDef,
+  getUnspentPerkTiers,
   getValuableDef,
   getWeaponDef,
   hashRaidState,
@@ -46,6 +53,7 @@ import {
   nextRange,
   nextUint32,
   rollBp,
+  sanitizePerks,
   splitmix32,
 } from '../src/index';
 import type { RaidState, Tile } from '../src/index';
@@ -258,13 +266,17 @@ describe('catalog integrity', () => {
 
     expect(getLevelBonuses(5)).toEqual({
       level: 5,
-      accuracyBonusBp: 800,
-      carryCapacityBonusG: 2000,
-      thoraxHpBonus: 12,
-      maxApBonus: 1,
+      accuracyBonusBp: 1600,
+      carryCapacityBonusG: 4000,
+      thoraxHpBonus: 20,
+      maxApBonus: 3,
     });
-    expect(getOperatorMaxAp(4)).toBe(12);
-    expect(getOperatorMaxAp(5)).toBe(13);
+    expect(getOperatorMaxAp(1)).toBe(12);
+    expect(getOperatorMaxAp(2)).toBe(13);
+    expect(getOperatorMaxAp(3)).toBe(13);
+    expect(getOperatorMaxAp(4)).toBe(14);
+    expect(getOperatorMaxAp(5)).toBe(15);
+    expect(getOperatorMaxAp(5, ['perk_quickdraw'])).toBe(16);
     expect(getOperatorMaxCarryCapacityG('medic', 1)).toBe(BASE_CARRY_CAPACITY_G + 4000);
     expect(getRoleDef('pointman').breachApDiscount).toBe(1);
     expect(getRoleDef('pointman').cqbAccBonusBp).toBe(1000);
@@ -319,6 +331,57 @@ describe('catalog integrity', () => {
     expect(scavMedium?.limbsMaxHp.THORAX).toBe(60);
     expect(scavMedium?.vestDefId).toBeNull();
     expect(scavMedium?.accuracyBonusBp).toBe(-1100);
+  });
+
+  it('validates perk catalog, sanitization, modifiers, limb HP, and vision range helpers', () => {
+    expect(PERK_DEFS).toHaveLength(8);
+    expect(new Set(PERK_DEFS.map((p) => p.id)).size).toBe(8);
+    expect(PERK_TIERS).toHaveLength(4);
+    expect(PERK_TIERS.map((t) => t.unlockLevel)).toEqual([2, 3, 4, 5]);
+    for (const tier of PERK_TIERS) {
+      expect(tier.choices).toHaveLength(2);
+      for (const choice of tier.choices) {
+        expect(getPerkDef(choice.id)).toBe(choice);
+      }
+    }
+
+    expect(
+      sanitizePerks(3, [
+        'perk_ghost_step',
+        'unknown_perk',
+        'perk_deadeye',
+        'perk_tactical_stride', // duplicate tier 1 -> ignored
+        'perk_quickdraw', // locked at Lv 3 -> ignored
+      ])
+    ).toEqual(['perk_deadeye', 'perk_ghost_step']);
+
+    expect(getUnspentPerkTiers(1, [])).toEqual([]);
+    expect(getUnspentPerkTiers(3, [])).toEqual([1, 2]);
+    expect(getUnspentPerkTiers(3, ['perk_deadeye'])).toEqual([2]);
+
+    const mods = getPerkModifiers([
+      'perk_tactical_stride',
+      'perk_ghost_step',
+      'perk_mule_frame',
+      'perk_quickdraw',
+    ]);
+    expect(mods.walkApDiscount).toBe(1);
+    expect(mods.visionBonus).toBe(2);
+    expect(mods.silentHeavyAndStairs).toBe(true);
+    expect(mods.sprintNoiseReduction).toBe(3);
+    expect(mods.carryCapacityBonusG).toBe(6000);
+    expect(mods.backpackSlotsBonus).toBe(4);
+    expect(mods.heavyApPenaltyReduction).toBe(1);
+    expect(mods.shotApDiscount).toBe(1);
+    expect(mods.maxApBonus).toBe(1);
+
+    expect(getOperatorLimbMaxHp(4, ['perk_iron_nerves'])).toEqual({
+      HEAD: 45,
+      THORAX: 115,
+      ARMS: 80,
+      LEGS: 80,
+    });
+    expect(getOperatorVisionRange('marksman', 2, ['perk_ghost_step'])).toBe(16);
   });
 });
 

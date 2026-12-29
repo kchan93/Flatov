@@ -9,6 +9,7 @@ import {
   NOISE_POWER_SWITCH,
   NOISE_UNLOAD_MAG,
   applyRaidResult,
+  canEnemySeePos,
   chooseNextEnemyCommand,
   createInitialCampaign,
   createInitialRaidState,
@@ -24,13 +25,17 @@ import {
   getOperatorLootUsedSlots,
   getOperatorMaxCarryCapacityG,
   getOperatorRigSpace,
+  getOperatorVisionRange,
   getRigUsedSlots,
+  getShotApCost,
   getSquadWeightSummary,
+  getWeaponDef,
   hashRaidState,
   planEnemyTurnCommands,
   previewMove,
   previewOverwatch,
   previewShot,
+  sanitizeCampaignState,
   setMirroredEdge,
   stepRaid,
   syncCampaignToReloadMode,
@@ -1170,6 +1175,246 @@ describe('Tarkov rigs, backpacks, mid-raid equip, transfers, and mag unload/load
       containerId: dropContainer.id,
       itemId: packId,
     });
+    push({ type: 'END_TURN' });
+
+    const hashBefore = hashRaidState(cur);
+    const replayLog = createReplayLog(initial, cmds, cur);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(replayLog)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashBefore);
+    expect(verified.expectedHash).toBe(hashBefore);
+  });
+});
+
+describe('enemy directional vision alerts and in-raid perks', () => {
+  function clearCorridorRow(state: RaidState, xStart: number, xEnd: number, y: number, z = 0): void {
+    for (let x = xStart; x <= xEnd; x++) {
+      const tile = state.map.tiles[z]![y]![x]!;
+      tile.walkable = true;
+      tile.hasFloor = true;
+      tile.stairTo = undefined;
+      if (x < xEnd) {
+        setMirroredEdge(state.map, { x, y, z }, 'E', 'open');
+      }
+    }
+  }
+
+  it('keeps patrol enemies unalerted behind their 120° cone, alerts on forward sight/proximity, and rotates on noise', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-VISION-01'), 'magazines');
+    const state = createInitialRaidState(campaign);
+
+    // Clear a flat open corridor at y = 12, x = 4..12 on floor 0, and place one PATROL enemy at (8,12,0) facing East (+1,0).
+    clearCorridorRow(state, 4, 12, 12, 0);
+    // Keep other operators & enemies far away / inactive so alerts are isolated.
+    for (let i = 1; i < state.operators.length; i++) {
+      state.operators[i]!.status = 'EXTRACTED';
+    }
+    const enemy = state.enemies[0]!;
+    for (let i = 1; i < state.enemies.length; i++) {
+      state.enemies[i]!.status = 'KIA';
+    }
+    enemy.status = 'ACTIVE';
+    enemy.aiState = 'PATROL';
+    enemy.pos = { x: 8, y: 12, z: 0 };
+    enemy.facing = { x: 1, y: 0 };
+    enemy.visionRange = 7;
+    enemy.lastKnownTargetPos = undefined;
+    enemy.investigateTarget = undefined;
+
+    const op0 = state.operators[0]!;
+    op0.pos = { x: 4, y: 12, z: 0 };
+    op0.ap = 20;
+
+    // Move behind the enemy (4,12 -> 5,12): 3 tiles behind, outside 120° cone and > 1 tile proximity.
+    expect(canEnemySeePos(state.map, enemy, { x: 5, y: 12, z: 0 })).toBe(false);
+    const sneak = runCmd(state, {
+      type: 'MOVE',
+      unitId: op0.id,
+      path: [
+        { x: 4, y: 12, z: 0 },
+        { x: 5, y: 12, z: 0 },
+      ],
+      sprint: false,
+    });
+    const sneakEnemy = sneak.nextState.enemies[0]!;
+    expect(sneakEnemy.aiState).toBe('PATROL');
+    expect(sneakEnemy.facing).toEqual({ x: 1, y: 0 });
+    expect(sneak.events.some((e) => e.type === 'ENEMY_ALERTED' && e.enemyId === enemy.id)).toBe(false);
+
+    // Emit noise behind the enemy (sprinting 5,12 -> 6,12) -> switches to INVESTIGATING and turns West (-1,0).
+    const noisy = runCmd(sneak.nextState, {
+      type: 'MOVE',
+      unitId: op0.id,
+      path: [
+        { x: 5, y: 12, z: 0 },
+        { x: 6, y: 12, z: 0 },
+      ],
+      sprint: true,
+    });
+    const heardEnemy = noisy.nextState.enemies[0]!;
+    expect(heardEnemy.aiState).toBe('INVESTIGATING');
+    expect(heardEnemy.facing).toEqual({ x: -1, y: 0 });
+    expect(noisy.events.some((e) => e.type === 'ENEMY_ALERTED' && e.enemyId === enemy.id && e.aiState === 'INVESTIGATING')).toBe(true);
+
+    // Test forward 120° sight transition directly from PATROL.
+    const frontState = createInitialRaidState(campaign);
+    clearCorridorRow(frontState, 4, 13, 12, 0);
+    for (let i = 1; i < frontState.operators.length; i++) {
+      frontState.operators[i]!.status = 'EXTRACTED';
+    }
+    const fEnemy = frontState.enemies[0]!;
+    for (let i = 1; i < frontState.enemies.length; i++) {
+      frontState.enemies[i]!.status = 'KIA';
+    }
+    fEnemy.status = 'ACTIVE';
+    fEnemy.aiState = 'PATROL';
+    fEnemy.pos = { x: 8, y: 12, z: 0 };
+    fEnemy.facing = { x: 1, y: 0 };
+    fEnemy.visionRange = 7;
+    fEnemy.lastKnownTargetPos = undefined;
+    fEnemy.investigateTarget = undefined;
+
+    const fOp = frontState.operators[0]!;
+    fOp.pos = { x: 13, y: 12, z: 0 }; // 5 tiles ahead inside cone
+    fOp.ap = 20;
+    const spotted = runCmd(frontState, {
+      type: 'MOVE',
+      unitId: fOp.id,
+      path: [
+        { x: 13, y: 12, z: 0 },
+        { x: 12, y: 12, z: 0 },
+      ],
+      sprint: false,
+    });
+    const combEnemy = spotted.nextState.enemies[0]!;
+    expect(combEnemy.aiState).toBe('COMBAT');
+    expect(combEnemy.facing).toEqual({ x: 1, y: 0 });
+    expect(combEnemy.lastKnownTargetPos).toEqual({ x: 12, y: 12, z: 0 });
+    expect(
+      spotted.events.some((e) => e.type === 'ENEMY_ALERTED' && e.enemyId === fEnemy.id && e.aiState === 'COMBAT')
+    ).toBe(true);
+
+    // Test 1-tile proximity alert from behind a PATROL enemy.
+    const proxState = createInitialRaidState(campaign);
+    clearCorridorRow(proxState, 4, 12, 12, 0);
+    for (let i = 1; i < proxState.operators.length; i++) {
+      proxState.operators[i]!.status = 'EXTRACTED';
+    }
+    const pEnemy = proxState.enemies[0]!;
+    for (let i = 1; i < proxState.enemies.length; i++) {
+      proxState.enemies[i]!.status = 'KIA';
+    }
+    pEnemy.status = 'ACTIVE';
+    pEnemy.aiState = 'PATROL';
+    pEnemy.pos = { x: 8, y: 12, z: 0 };
+    pEnemy.facing = { x: 1, y: 0 };
+    pEnemy.visionRange = 7;
+    pEnemy.lastKnownTargetPos = undefined;
+    pEnemy.investigateTarget = undefined;
+
+    const pOp = proxState.operators[0]!;
+    pOp.pos = { x: 6, y: 12, z: 0 };
+    pOp.ap = 20;
+    const proxRes = runCmd(proxState, {
+      type: 'MOVE',
+      unitId: pOp.id,
+      path: [
+        { x: 6, y: 12, z: 0 },
+        { x: 7, y: 12, z: 0 },
+      ],
+      sprint: false,
+    });
+    const alertedProx = proxRes.nextState.enemies[0]!;
+    expect(alertedProx.aiState).toBe('COMBAT');
+    expect(alertedProx.facing).toEqual({ x: -1, y: 0 });
+    expect(alertedProx.lastKnownTargetPos).toEqual({ x: 7, y: 12, z: 0 });
+    expect(
+      proxRes.events.some((e) => e.type === 'ENEMY_ALERTED' && e.enemyId === pEnemy.id && e.aiState === 'COMBAT')
+    ).toBe(true);
+  });
+
+  it('applies Lv 5 operator perks in raid previews/actions and replays deterministically', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-PERKS-01'), 'magazines');
+    const op0Def = campaign.roster[0]!;
+    op0Def.xp = 1000;
+    op0Def.level = 5;
+    op0Def.perks = ['perk_tactical_stride', 'perk_sleight_of_hand', 'perk_mule_frame', 'perk_quickdraw'];
+
+    const op1Def = campaign.roster[1]!;
+    op1Def.xp = 1000;
+    op1Def.level = 5;
+    op1Def.perks = ['perk_deadeye', 'perk_ghost_step', 'perk_iron_nerves', 'perk_armor_piercer'];
+
+    const initial = createInitialRaidState(sanitizeCampaignState(campaign));
+    const op0 = initial.operators[0]!;
+    const op1 = initial.operators[1]!;
+
+    // Lv 5 (15 AP) + Quickdraw (+1 AP) = 16 Max AP.
+    expect(op0.maxAp).toBe(16);
+    expect(op0.ap).toBe(16);
+    expect(op0.carryCapacityG).toBe(
+      getOperatorMaxCarryCapacityG(op0.role, 5, op0.loadout, op0.perks)
+    );
+    expect(op0.carryCapacityG).toBe(
+      getOperatorMaxCarryCapacityG(op0.role, 5, op0.loadout) + 6000
+    );
+
+    // Lv 5 Thorax (85 + 20 = 105) + Iron Nerves (+15) = 120 maxHp; Ghost Step adds +2 vision.
+    expect(op1.limbs.THORAX.maxHp).toBe(120);
+    expect(op1.visionRange).toBe(
+      getOperatorVisionRange(
+        op1.role,
+        op1.loadout.weapon?.attachedMods?.optic ? 2 : 0,
+        op1.perks
+      )
+    );
+    expect(op1.visionRange).toBe(
+      getOperatorVisionRange(op1.role, op1.loadout.weapon?.attachedMods?.optic ? 2 : 0) + 2
+    );
+
+    // Tactical Stride reduces orthogonal walk cost 2 -> 1 AP in previewMove & MOVE.
+    const dirs: Vec3[] = [
+      { x: op0.pos.x + 1, y: op0.pos.y, z: op0.pos.z },
+      { x: op0.pos.x - 1, y: op0.pos.y, z: op0.pos.z },
+      { x: op0.pos.x, y: op0.pos.y + 1, z: op0.pos.z },
+      { x: op0.pos.x, y: op0.pos.y - 1, z: op0.pos.z },
+    ];
+    const adj = dirs.find((p) => {
+      const m = previewMove(initial, op0.id, p, false);
+      return m.ok && m.path.length === 2;
+    })!;
+    expect(adj).toBeDefined();
+    const movePreview = previewMove(initial, op0.id, adj, false);
+    expect(movePreview.apCost).toBe(1);
+
+    // Quickdraw reflected in previewShot (on a clone so `initial` stays pure for verifyReplay).
+    const shotState = JSON.parse(JSON.stringify(initial)) as RaidState;
+    const enemy = shotState.enemies[0]!;
+    enemy.status = 'ACTIVE';
+    enemy.pos = { x: op0.pos.x + 4, y: op0.pos.y, z: op0.pos.z };
+    clearCorridorRow(shotState, op0.pos.x, op0.pos.x + 4, op0.pos.y, op0.pos.z);
+    const shotPrev = previewShot(shotState, op0.id, enemy.id, 'SNAP');
+    expect(shotPrev.ok).toBe(true);
+    expect(shotPrev.apCost).toBe(
+      getShotApCost(getWeaponDef(op0.loadout.weapon!.defId)!, 'SNAP', op0.perks)
+    );
+
+    const cmds: RaidCommand[] = [];
+    let cur = initial;
+    const push = (cmd: RaidCommand) => {
+      const res = runCmd(cur, cmd);
+      cmds.push(cmd);
+      cur = res.nextState;
+    };
+
+    push({ type: 'MOVE', unitId: op0.id, path: movePreview.path, sprint: false });
+    expect(cur.operators[0]!.ap).toBe(15);
+
+    // Sleight of Hand reduces UNLOAD_MAG 2 -> 1 AP.
+    const spareMagId = cur.operators[0]!.loadout.rigMags[1]!.id;
+    push({ type: 'UNLOAD_MAG', unitId: op0.id, magItemId: spareMagId });
+    expect(cur.operators[0]!.ap).toBe(14);
+
     push({ type: 'END_TURN' });
 
     const hashBefore = hashRaidState(cur);

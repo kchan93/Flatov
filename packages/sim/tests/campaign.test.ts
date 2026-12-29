@@ -12,8 +12,10 @@ import {
   getBackpackCapacitySlots,
   getLevelBonuses,
   getMagDef,
+  getOperatorLimbMaxHp,
   getOperatorMaxCarryCapacityG,
   getOperatorRigSpace,
+  getUnspentPerkTiers,
   getWeaponDef,
   isMagCompatibleWithWeapon,
 } from '../src/data/index';
@@ -659,12 +661,12 @@ describe('applyRaidResult and emergency grant recovery', () => {
     expect(next.credits).toBe(DEFAULT_INITIAL_CREDITS + 250);
     expect(next.contract.completed).toBe(true);
 
-    // Extracted op0 banked 100% XP -> Lv 2 -> Thorax maxHp 85 + 3 = 88, hp bumped 60 -> 63, bleed kept
+    // Extracted op0 banked 100% XP -> Lv 2 -> Thorax maxHp 85 + 5 = 90, hp bumped 60 -> 65, bleed kept
     const nextOp0 = next.roster[0]!;
     expect(nextOp0.xp).toBe(200);
     expect(nextOp0.level).toBe(2);
     expect(nextOp0.limbs.THORAX.maxHp).toBe(BASE_OPERATOR_LIMBS.THORAX + getLevelBonuses(2).thoraxHpBonus);
-    expect(nextOp0.limbs.THORAX.hp).toBe(63);
+    expect(nextOp0.limbs.THORAX.hp).toBe(65);
     expect(nextOp0.limbs.THORAX.bleeding).toBe(true);
     expect(nextOp0.loadout.weapon).not.toBeNull();
 
@@ -872,7 +874,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(2);
+    expect(migrated.version).toBe(3);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -950,5 +952,153 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     state = unloadStash.nextState;
     expect(state.stash.find((i) => i.id === stashMag.id)!.loadedCount).toBe(0);
     expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
+  });
+});
+
+describe('operator perks and v2 -> v3 save migration', () => {
+  it('validates SELECT_PERK unlock levels, duplicate tiers, immediate HP and rig slot effects', () => {
+    let state = createInitialCampaign();
+    const op0Id = state.roster[0]!.id;
+
+    // Lv 1 cannot pick any perk, and unknown perk IDs are rejected.
+    expect(
+      stepCampaign(state, { type: 'SELECT_PERK', operatorId: op0Id, perkId: 'perk_deadeye' }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, {
+        type: 'SELECT_PERK',
+        operatorId: op0Id,
+        perkId: 'perk_missing' as unknown as 'perk_deadeye',
+      }).ok
+    ).toBe(false);
+
+    // Promote op0 to Lv 4 (650 XP -> Tiers 1, 2, 3 unlocked).
+    state.roster[0]!.xp = 650;
+    state.roster[0]!.level = 4;
+    const baseLimbs = getOperatorLimbMaxHp(4);
+    state.roster[0]!.limbs = {
+      HEAD: { hp: baseLimbs.HEAD, maxHp: baseLimbs.HEAD, bleeding: false, fractured: false, blacked: false },
+      THORAX: { hp: baseLimbs.THORAX, maxHp: baseLimbs.THORAX, bleeding: false, fractured: false, blacked: false },
+      ARMS: { hp: baseLimbs.ARMS, maxHp: baseLimbs.ARMS, bleeding: false, fractured: false, blacked: false },
+      LEGS: { hp: baseLimbs.LEGS, maxHp: baseLimbs.LEGS, bleeding: false, fractured: false, blacked: false },
+    };
+    const rigSlotsBefore = getOperatorRigSpace(
+      state.roster[0]!.loadout,
+      state.roster[0]!.perks
+    ).maxSlots;
+
+    // Pick Tier 1, duplicate Tier 1 rejected, Tier 2 (+2 rig slots), Tier 3 (+HP).
+    const pick1 = stepCampaign(state, {
+      type: 'SELECT_PERK',
+      operatorId: op0Id,
+      perkId: 'perk_tactical_stride',
+    });
+    expect(pick1.ok).toBe(true);
+    state = pick1.nextState;
+
+    expect(
+      stepCampaign(state, { type: 'SELECT_PERK', operatorId: op0Id, perkId: 'perk_deadeye' }).ok
+    ).toBe(false);
+    // Tier 4 still locked at Lv 4.
+    expect(
+      stepCampaign(state, { type: 'SELECT_PERK', operatorId: op0Id, perkId: 'perk_quickdraw' }).ok
+    ).toBe(false);
+
+    const pick2 = stepCampaign(state, {
+      type: 'SELECT_PERK',
+      operatorId: op0Id,
+      perkId: 'perk_sleight_of_hand',
+    });
+    expect(pick2.ok).toBe(true);
+    state = pick2.nextState;
+
+    const pick3 = stepCampaign(state, {
+      type: 'SELECT_PERK',
+      operatorId: op0Id,
+      perkId: 'perk_iron_nerves',
+    });
+    expect(pick3.ok).toBe(true);
+    state = pick3.nextState;
+
+    const op0 = state.roster[0]!;
+    expect(op0.perks).toEqual(['perk_tactical_stride', 'perk_sleight_of_hand', 'perk_iron_nerves']);
+    expect(getOperatorRigSpace(op0.loadout, op0.perks).maxSlots).toBe(rigSlotsBefore + 2);
+    expect(op0.limbs.HEAD.maxHp).toBe(baseLimbs.HEAD + 10);
+    expect(op0.limbs.HEAD.hp).toBe(baseLimbs.HEAD + 10);
+    expect(op0.limbs.THORAX.maxHp).toBe(baseLimbs.THORAX + 15);
+    expect(op0.limbs.THORAX.hp).toBe(baseLimbs.THORAX + 15);
+    expect(op0.limbs.ARMS.maxHp).toBe(baseLimbs.ARMS + 10);
+    expect(op0.limbs.ARMS.hp).toBe(baseLimbs.ARMS + 10);
+    expect(op0.limbs.LEGS.maxHp).toBe(baseLimbs.LEGS + 10);
+    expect(op0.limbs.LEGS.hp).toBe(baseLimbs.LEGS + 10);
+
+    // applyRaidResult preserves perks and upgraded maxHp for both EXTRACTED and KIA operators.
+    state.roster[1]!.xp = 200;
+    state.roster[1]!.level = 2;
+    state.roster[1]!.perks = ['perk_deadeye'];
+    const summary: RaidSummary = {
+      raidId: 'raid_perks',
+      seed: state.raidSeed,
+      reloadMode: state.reloadMode,
+      turnsElapsed: 4,
+      extractedOperatorCount: 1,
+      kiaOperatorCount: 1,
+      miaOperatorCount: 2,
+      contractItemRecovered: false,
+      contractCompleted: false,
+      extractedLoot: [],
+      extractedLootValueCredits: 0,
+      creditDelta: 0,
+      totalXpEarned: 100,
+      totalXpKept: 50,
+      bossKilled: false,
+      powerActivated: false,
+      operatorOutcomes: state.roster.map((op, i) => ({
+        operatorId: op.id,
+        name: op.name,
+        role: op.role,
+        status: i === 0 ? 'EXTRACTED' : i === 1 ? 'KIA' : 'MIA',
+        kills: 0,
+        xpEarned: 25,
+        xpKept: i === 0 ? 25 : 6,
+        levelBefore: op.level,
+        levelAfter: op.level,
+        lostGearIds: [],
+      })),
+    };
+    const after = applyRaidResult(state, summary, {
+      returnedOperators: [
+        { id: op0.id, limbs: op0.limbs, pendingRaidXp: 25 },
+      ],
+    });
+    expect(after.roster[0]!.perks).toEqual([
+      'perk_tactical_stride',
+      'perk_sleight_of_hand',
+      'perk_iron_nerves',
+    ]);
+    expect(after.roster[0]!.limbs.THORAX.maxHp).toBe(getOperatorLimbMaxHp(4, after.roster[0]!.perks).THORAX);
+    expect(after.roster[1]!.perks).toEqual(['perk_deadeye']);
+    expect(after.roster[1]!.limbs.THORAX.maxHp).toBe(getOperatorLimbMaxHp(2, ['perk_deadeye']).THORAX);
+  });
+
+  it('migrates legacy v2 saves with Lv 3 operators to v3 and upgrades Thorax maxHp', () => {
+    const base = createInitialCampaign();
+    const v2 = JSON.parse(JSON.stringify(base)) as CampaignState;
+    v2.version = 2;
+    const op0 = v2.roster[0]!;
+    op0.xp = 400;
+    op0.level = 3;
+    op0.limbs.THORAX.maxHp = 91; // old Lv 3 Thorax (85 + 6)
+    op0.limbs.THORAX.hp = 91;
+    delete (op0 as unknown as Record<string, unknown>).perks;
+
+    const migrated = sanitizeCampaignState(v2);
+    expect(migrated.version).toBe(3);
+    const migOp = migrated.roster[0]!;
+    expect(migOp.level).toBe(3);
+    expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
+    expect(migOp.limbs.THORAX.hp).toBe(95);
+    expect(migOp.perks).toEqual([]);
+    expect(getUnspentPerkTiers(migOp.level, migOp.perks)).toEqual([1, 2]);
   });
 });

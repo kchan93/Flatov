@@ -5,6 +5,7 @@ import {
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
 import { getAdditionalSlotsNeededForAmmo, getOperatorRigSpace } from '../data/inventory';
+import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS } from '../data/roles';
 import type { ItemDefId, ItemInstanceId, ReloadMode } from '../types/common';
 import type { ItemInstance, WeaponDef } from '../types/items';
@@ -21,17 +22,19 @@ export type ReloadActionKind =
   | 'RELOAD_FAST_DROP'
   | 'PACK_MAG';
 
-export function getPackMagApCost(): number {
-  return PACK_MAG_AP_COST;
+export function getPackMagApCost(unit?: Pick<UnitState, 'perks'>): number {
+  const discount = getPerkModifiers(unit?.perks).reloadApDiscount;
+  return Math.max(1, PACK_MAG_AP_COST - discount);
 }
 
-export function getUnloadMagApCost(): number {
-  return UNLOAD_MAG_AP_COST;
+export function getUnloadMagApCost(unit?: Pick<UnitState, 'perks'>): number {
+  const discount = getPerkModifiers(unit?.perks).reloadApDiscount;
+  return Math.max(1, UNLOAD_MAG_AP_COST - discount);
 }
 
 export function getReloadApCost(
   actionKind: ReloadActionKind,
-  unit: Pick<UnitState, 'role' | 'limbs' | 'analgesiaTurns'>,
+  unit: Pick<UnitState, 'role' | 'limbs' | 'analgesiaTurns' | 'perks'>,
   weaponDef: WeaponDef
 ): number {
   let baseCost: number;
@@ -51,10 +54,11 @@ export function getReloadApCost(
   }
 
   const roleDiscount = unit.role ? ROLE_DEFS[unit.role].reloadApDiscount : 0;
+  const perkDiscount = getPerkModifiers(unit.perks).reloadApDiscount;
   const armBlackedPenalty =
     Math.trunc(unit.analgesiaTurns) <= 0 && unit.limbs.ARMS.blacked ? 1 : 0;
 
-  return Math.max(1, Math.trunc(baseCost) - roleDiscount + armBlackedPenalty);
+  return Math.max(1, Math.trunc(baseCost) - roleDiscount - perkDiscount + armBlackedPenalty);
 }
 
 function cloneAmmoPool(ammoPool: readonly ItemInstance[]): ItemInstance[] {
@@ -425,7 +429,7 @@ export function resolvePackMag<T extends UnitState>(
   magItemId: ItemInstanceId,
   ammoDefId?: ItemDefId
 ): PackMagResult<T> {
-  const apCost = getPackMagApCost();
+  const apCost = getPackMagApCost(unit);
   const rigMags = cloneRigMags(unit.loadout.rigMags);
   const mag = rigMags.find((m) => m.id === magItemId);
 
@@ -601,7 +605,7 @@ export function resolveUnloadMag<T extends UnitState>(
   unit: T,
   magItemId: ItemInstanceId
 ): UnloadMagResult<T> {
-  const apCost = getUnloadMagApCost();
+  const apCost = getUnloadMagApCost(unit);
   const rigMags = cloneRigMags(unit.loadout.rigMags);
   const mag = rigMags.find((m) => m.id === magItemId);
 
@@ -655,7 +659,7 @@ export function resolveUnloadMag<T extends UnitState>(
     ...unit.loadout,
     rigMags,
   };
-  const space = getOperatorRigSpace(tempLoadout);
+  const space = getOperatorRigSpace(tempLoadout, unit.perks);
   const extraSlots = getAdditionalSlotsNeededForAmmo(
     unit.loadout.ammoPool,
     ammoDefId,

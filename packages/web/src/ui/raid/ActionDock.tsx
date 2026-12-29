@@ -7,6 +7,7 @@ import {
   getOperatorBackpackSpace,
   getOperatorEncumbrance,
   getPackMagApCost,
+  getReloadApCost,
   getRoleDef,
   getUnloadMagApCost,
   getWeaponDef,
@@ -112,12 +113,6 @@ function getLoadedCount(raidState: RaidState, op: OperatorState): number {
   if (!op.activeMagItemId) return 0;
   const mag = op.loadout.rigMags.find((m) => m.id === op.activeMagItemId);
   return Math.max(0, mag?.loadedCount ?? 0);
-}
-
-function getReloadAp(baseAp: number, op: OperatorState): number {
-  const discount = getRoleDef(op.role).reloadApDiscount;
-  const armPenalty = op.analgesiaTurns <= 0 && op.limbs.ARMS.blacked ? 1 : 0;
-  return Math.max(1, baseAp - discount + armPenalty);
 }
 
 export const ActionDock: React.FC<ActionDockProps> = ({
@@ -247,7 +242,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   );
   const squadWeightRawPct = totalCapG > 0 ? (totalLootG / totalCapG) * 100 : 0;
   const activePackSpace = operator
-    ? getOperatorBackpackSpace(operator.id, operator.loadout, raidState.squadLoot)
+    ? getOperatorBackpackSpace(operator.id, operator.loadout, raidState.squadLoot, operator.perks)
     : null;
 
   const adjacentDoors = operator ? getAdjacentDoors(raidState, operator) : [];
@@ -255,11 +250,14 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const unsearchedContainers = adjacentContainers.filter((c) => !c.searched);
   const canSwitch = operator ? isPowerSwitchAdjacent(raidState, operator) : false;
 
-  const poolReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadPoolAp, operator) : 3;
-  const tacReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadTacticalAp, operator) : 3;
-  const dropReloadAp = operator && weaponDef ? getReloadAp(weaponDef.reloadFastDropAp, operator) : 2;
-  const packMagAp = getPackMagApCost();
-  const unloadMagAp = getUnloadMagApCost();
+  const poolReloadAp =
+    operator && weaponDef ? getReloadApCost('RELOAD_POOL', operator, weaponDef) : 3;
+  const tacReloadAp =
+    operator && weaponDef ? getReloadApCost('RELOAD_TACTICAL', operator, weaponDef) : 3;
+  const dropReloadAp =
+    operator && weaponDef ? getReloadApCost('RELOAD_FAST_DROP', operator, weaponDef) : 2;
+  const packMagAp = getPackMagApCost(operator ?? undefined);
+  const unloadMagAp = getUnloadMagApCost(operator ?? undefined);
   const breachAp = roleDef ? Math.max(1, 2 - roleDef.breachApDiscount) : 2;
 
   const handleEndTurnClick = () => {

@@ -1,6 +1,7 @@
 import type { BasisPoints, Grams, ItemDefId } from '../types/common';
-import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
+import type { LimbState, LimbZone, Loadout, OperatorRole, PerkId } from '../types/unit';
 import { getLoadoutCarryBonusG } from './inventory';
+import { getPerkModifiers } from './perks';
 
 export const BASE_OPERATOR_LIMBS: Readonly<Record<LimbZone, number>> = {
   HEAD: 35,
@@ -160,21 +161,48 @@ export function getLevelFromXp(xp: number): number {
 
 /**
  * Per-level bonuses above Lv 1:
- * - +200 bp accuracy
- * - +500 g carry capacity
- * - +3 Thorax HP
- * - +1 Max AP at Lv 5
+ * - +400 bp accuracy (+4%/level)
+ * - +1000 g carry capacity (+1 kg/level)
+ * - +5 Thorax HP (+5/level)
+ * - Max AP scaling: Lv 1=12, Lv 2=13, Lv 3=13, Lv 4=14, Lv 5=15 (+1/+1/+2/+3)
  */
 export function getLevelBonuses(level: number): LevelBonuses {
   const clamped = Math.max(1, Math.min(5, Math.floor(level)));
   const levelsAboveOne = clamped - 1;
   return {
     level: clamped,
-    accuracyBonusBp: levelsAboveOne * 200,
-    carryCapacityBonusG: levelsAboveOne * 500,
-    thoraxHpBonus: levelsAboveOne * 3,
-    maxApBonus: clamped >= 5 ? 1 : 0,
+    accuracyBonusBp: levelsAboveOne * 400,
+    carryCapacityBonusG: levelsAboveOne * 1000,
+    thoraxHpBonus: levelsAboveOne * 5,
+    maxApBonus: clamped >= 5 ? 3 : clamped >= 4 ? 2 : clamped >= 2 ? 1 : 0,
   };
+}
+
+export function getOperatorLimbMaxHp(
+  level: number,
+  perks?: readonly PerkId[]
+): Record<LimbZone, number> {
+  const lvl = getLevelBonuses(level);
+  const pMods = getPerkModifiers(perks);
+  return {
+    HEAD: BASE_OPERATOR_LIMBS.HEAD + pMods.otherLimbHpBonus,
+    THORAX: BASE_OPERATOR_LIMBS.THORAX + lvl.thoraxHpBonus + pMods.thoraxHpBonus,
+    ARMS: BASE_OPERATOR_LIMBS.ARMS + pMods.otherLimbHpBonus,
+    LEGS: BASE_OPERATOR_LIMBS.LEGS + pMods.otherLimbHpBonus,
+  };
+}
+
+export function getOperatorVisionRange(
+  role: OperatorRole,
+  opticVision = 0,
+  perks?: readonly PerkId[]
+): number {
+  return (
+    BASE_VISION_RANGE +
+    ROLE_DEFS[role].visionBonus +
+    Math.max(0, Math.trunc(opticVision)) +
+    getPerkModifiers(perks).visionBonus
+  );
 }
 
 export function createBaseLimbs(thoraxHpBonus = 0): Record<LimbZone, LimbState> {
@@ -214,16 +242,18 @@ export function createBaseLimbs(thoraxHpBonus = 0): Record<LimbZone, LimbState> 
 export function getOperatorMaxCarryCapacityG(
   role: OperatorRole,
   level: number,
-  loadout?: Pick<Loadout, 'rig' | 'backpack'> | null
+  loadout?: Pick<Loadout, 'rig' | 'backpack'> | null,
+  perks?: readonly PerkId[]
 ): Grams {
   return (
     BASE_CARRY_CAPACITY_G +
     ROLE_DEFS[role].carryCapacityBonusG +
     getLevelBonuses(level).carryCapacityBonusG +
-    getLoadoutCarryBonusG(loadout)
+    getLoadoutCarryBonusG(loadout) +
+    getPerkModifiers(perks).carryCapacityBonusG
   );
 }
 
-export function getOperatorMaxAp(level: number): number {
-  return BASE_MAX_AP + getLevelBonuses(level).maxApBonus;
+export function getOperatorMaxAp(level: number, perks?: readonly PerkId[]): number {
+  return BASE_MAX_AP + getLevelBonuses(level).maxApBonus + getPerkModifiers(perks).maxApBonus;
 }

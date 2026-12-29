@@ -2,6 +2,7 @@ import React from 'react';
 import {
   XP_LEVEL_THRESHOLDS,
   getItemDef,
+  getLevelBonuses,
   getRoleDef,
   getValuableDef,
 } from '@flatov/sim';
@@ -176,11 +177,28 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
                     </div>
                   </div>
 
-                  {leveledUp && (
-                    <span className="tac-pill tac-pill-amber" style={{ alignSelf: 'flex-start' }}>
-                      LEVEL UP! Lv {op.levelBefore} → {op.levelAfter}
-                    </span>
-                  )}
+                  {leveledUp && (() => {
+                    const before = getLevelBonuses(op.levelBefore);
+                    const after = getLevelBonuses(op.levelAfter);
+                    const accDelta = Math.round((after.accuracyBonusBp - before.accuracyBonusBp) / 100);
+                    const hpDelta = after.thoraxHpBonus - before.thoraxHpBonus;
+                    const kgDelta = Math.round((after.carryCapacityBonusG - before.carryCapacityBonusG) / 1000);
+                    const apDelta = after.maxApBonus - before.maxApBonus;
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span className="tac-pill tac-pill-amber" style={{ alignSelf: 'flex-start' }}>
+                          LEVEL UP! Lv {op.levelBefore} → {op.levelAfter}
+                        </span>
+                        <div className="slot-item-sub mono text-emerald">
+                          +{accDelta}% Acc · +{hpDelta} Thorax HP · +{kgDelta} kg
+                          {apDelta > 0 ? ` · +${apDelta} Max AP` : ''}
+                        </div>
+                        <div className="slot-item-sub text-amber">
+                          New Perk Ready in Hideout!
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {isLost ? (
                     <div className="slot-item-sub text-crimson">

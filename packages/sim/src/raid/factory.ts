@@ -17,11 +17,11 @@ import {
 } from '../data/catalog';
 import { getEnemyTemplate } from '../data/enemies';
 import { sanitizeLoadout } from '../data/inventory';
+import { sanitizePerks } from '../data/perks';
 import {
-  BASE_VISION_RANGE,
   getOperatorMaxAp,
   getOperatorMaxCarryCapacityG,
-  getRoleDef,
+  getOperatorVisionRange,
 } from '../data/roles';
 import { computeFogOfWar, createEmptyFog, generateRaidMap } from '../map';
 import type { GeneratedContainerSpawn } from '../map';
@@ -197,16 +197,16 @@ function buildOperatorFromRoster(
   mapHeight: number,
   reloadMode: RaidRulesConfig['reloadMode']
 ): OperatorState {
-  const roleDef = getRoleDef(entry.role);
+  const perks = sanitizePerks(entry.level, entry.perks);
   const loadout = cloneLoadout(entry.loadout);
   const limbs = cloneLimbs(entry.limbs);
   const weaponDef = loadout.weapon ? getWeaponDef(loadout.weapon.defId) : undefined;
   const opticItem = loadout.weapon?.attachedMods?.optic;
   const opticVision = opticItem ? (getModDef(opticItem.defId)?.visionBonus ?? 0) : 0;
 
-  const visionRange = BASE_VISION_RANGE + roleDef.visionBonus + opticVision;
-  const carryCapacityG = getOperatorMaxCarryCapacityG(entry.role, entry.level, loadout);
-  const maxAp = getOperatorMaxAp(entry.level);
+  const visionRange = getOperatorVisionRange(entry.role, opticVision, perks);
+  const carryCapacityG = getOperatorMaxCarryCapacityG(entry.role, entry.level, loadout, perks);
+  const maxAp = getOperatorMaxAp(entry.level, perks);
 
   let activeAmmoDefId = entry.activeAmmoDefId;
   let activeMagItemId = entry.activeMagItemId;
@@ -305,6 +305,7 @@ function buildOperatorFromRoster(
     carryCapacityG,
     xp: Math.max(0, Math.trunc(entry.xp)),
     level: Math.max(1, Math.trunc(entry.level)),
+    perks,
     pendingRaidXp: 0,
     pendingCombatXp: 0,
     loadout,
@@ -520,6 +521,15 @@ export function createInitialRaidState(
         ? spawn.patrolWaypoints.map((pt) => ({ x: pt.x, y: pt.y, z: pt.z }))
         : [{ x: spawn.pos.x, y: spawn.pos.y, z: spawn.pos.z }];
 
+    const enemyWpTarget = waypoints[1];
+    const enemyFacing: Vec2 =
+      enemyWpTarget && (enemyWpTarget.x !== spawn.pos.x || enemyWpTarget.y !== spawn.pos.y)
+        ? {
+            x: Math.sign(enemyWpTarget.x - spawn.pos.x),
+            y: Math.sign(enemyWpTarget.y - spawn.pos.y),
+          }
+        : facingTowardCenter(spawn.pos, gen.map.width, gen.map.height);
+
     return {
       id: enemyId,
       name: tpl.name,
@@ -548,7 +558,7 @@ export function createInitialRaidState(
         rigMags,
       },
       overwatch: clearOverwatchState(),
-      facing: { x: 0, y: 1 },
+      facing: enemyFacing.x === 0 && enemyFacing.y === 0 ? { x: 0, y: 1 } : enemyFacing,
       extractHoldTurns: 0,
       status: 'ACTIVE',
       aiState: 'PATROL',
@@ -625,13 +635,15 @@ export function sanitizeRaidState(raw: RaidState): RaidState {
     operators: Array.isArray(raw.operators)
       ? raw.operators.map((op) => {
           const loadout = sanitizeLoadout(op.loadout);
+          const perks = sanitizePerks(op.level, op.perks);
           return {
             ...op,
+            perks,
             loadout,
             carryCapacityG:
               op.carryCapacityG > 0
                 ? op.carryCapacityG
-                : getOperatorMaxCarryCapacityG(op.role, op.level, loadout),
+                : getOperatorMaxCarryCapacityG(op.role, op.level, loadout, perks),
           };
         })
       : [],

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getUnspentPerkTiers } from '@flatov/sim';
 import type {
   CampaignState,
   Credits,
@@ -10,6 +11,7 @@ import type {
   LoadoutBucket,
   ModSlot,
   OperatorRosterEntry,
+  PerkId,
   ReloadMode,
 } from '@flatov/sim';
 import { SquadLoadout } from './SquadLoadout';
@@ -54,6 +56,7 @@ export interface HideoutScreenProps {
   onClinicHealOperator: (operatorId: EntityId) => void;
   onClinicHealAll: () => void;
   onClaimContract: () => void;
+  onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onClaimEmergencyGrant: () => void;
   onResetCampaign?: () => void;
 }
@@ -84,6 +87,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onClinicHealOperator,
   onClinicHealAll,
   onClaimContract,
+  onSelectPerk,
   onClaimEmergencyGrant,
   onResetCampaign,
 }) => {
@@ -143,6 +147,10 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   };
 
   const contractReady = campaign.contract.completed && !campaign.contract.claimed;
+  const totalUnspentPerks = campaign.roster.reduce(
+    (sum, op) => sum + getUnspentPerkTiers(op.level, op.perks).length,
+    0
+  );
 
   return (
     <div className="hideout-shell">
@@ -260,6 +268,11 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           onClick={() => setActiveTab('loadout')}
         >
           Loadout
+          {totalUnspentPerks > 0 && (
+            <span className="tac-pill tac-pill-amber" style={{ marginLeft: 6 }}>
+              +{totalUnspentPerks} PERK
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -296,6 +309,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onMoveItemToStash={onMoveItemToStash}
             onAttachMod={onAttachMod}
             onDetachMod={onDetachMod}
+            onSelectPerk={onSelectPerk}
           />
         )}
 

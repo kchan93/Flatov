@@ -34,13 +34,16 @@ import {
   getGunshotNoiseRadius,
   getLoadedAmmoState,
   getMedApCost,
+  getMoveStepNoise,
   getOverwatchFireMode,
   getPackMagApCost,
   getReloadApCost,
+  getShotApCost,
   getUnloadMagApCost,
   hasEffectiveArmPenalty,
   hasEffectiveLegPenalty,
   integerDistanceTiles,
+  isInForwardVisionCone,
   isInOverwatchCone,
   isWeaponSuppressed,
   isWithinNoiseRadius,
@@ -98,6 +101,7 @@ function makeOperator(overrides: Partial<OperatorState> = {}): OperatorState {
     activeMagItemId: overrides.activeMagItemId,
     poolLoadedAmmoDefId: overrides.poolLoadedAmmoDefId,
     poolLoadedCount: overrides.poolLoadedCount,
+    perks: overrides.perks,
   };
 }
 
@@ -546,7 +550,7 @@ describe('ballistics', () => {
     });
     expect(farShot.hitChanceBp).toBe(500);
 
-    // Level 5 adds +800 bp accuracy.
+    // Level 5 adds +1600 bp accuracy.
     const lv5 = makeOperator({ level: 5 });
     expect(
       computeShotBreakdown({
@@ -557,7 +561,202 @@ describe('ballistics', () => {
         mode: 'SNAP',
         coverLevel: 'NONE',
       }).hitChanceBp
-    ).toBe(7800);
+    ).toBe(8600);
+  });
+
+  it('applies Deadeye, Iron Nerves, Quickdraw, and Armor Piercer perks accurately', () => {
+    const ak = getWeaponDef('wpn_ak74m')!; // base 7000, snap 3 AP, aimed 5 AP, burst 6 AP
+    const fmj = getAmmoDef('ammo_545_fmj')!; // pen 19, dmg 46
+    const target = makeEnemy({
+      pos: { x: 6, y: 0, z: 0 },
+      loadout: {
+        weapon: null,
+        helmet: makeArmorItem('h_perk', 'hlm_c4_altyn'),
+        vest: makeArmorItem('v_perk', 'arm_c4_heavy'),
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const baseOp = makeOperator({ pos: { x: 0, y: 0, z: 0 } });
+    const deadeyeOp = makeOperator({ pos: { x: 0, y: 0, z: 0 }, perks: ['perk_deadeye'] });
+    const ironOp = makeOperator({ pos: { x: 0, y: 0, z: 0 }, perks: ['perk_iron_nerves'] });
+    const apOp = makeOperator({ pos: { x: 0, y: 0, z: 0 }, perks: ['perk_armor_piercer'] });
+
+    // Deadeye adds +800 bp across SNAP, AIMED, and BURST.
+    for (const mode of ['SNAP', 'AIMED', 'BURST'] as const) {
+      const b0 = computeShotBreakdown({
+        attacker: baseOp,
+        defender: target,
+        weaponDef: ak,
+        ammoDef: fmj,
+        mode,
+        coverLevel: 'NONE',
+      });
+      const b1 = computeShotBreakdown({
+        attacker: deadeyeOp,
+        defender: target,
+        weaponDef: ak,
+        ammoDef: fmj,
+        mode,
+        coverLevel: 'NONE',
+      });
+      expect(b1.hitChanceBp).toBe(Math.min(9800, b0.hitChanceBp + 800));
+    }
+
+    // Iron Nerves adds +1000 bp on AIMED and overwatch reaction SNAP, NOT regular SNAP.
+    const snapBase = computeShotBreakdown({
+      attacker: baseOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const snapIron = computeShotBreakdown({
+      attacker: ironOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const owIron = computeShotBreakdown({
+      attacker: ironOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+      isOverwatchReaction: true,
+    });
+    const aimedBase = computeShotBreakdown({
+      attacker: baseOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const aimedIron = computeShotBreakdown({
+      attacker: ironOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(snapIron.hitChanceBp).toBe(snapBase.hitChanceBp);
+    expect(owIron.hitChanceBp).toBe(snapBase.hitChanceBp + 1000);
+    expect(aimedIron.hitChanceBp).toBe(aimedBase.hitChanceBp + 1000);
+
+    // Quickdraw reduces SNAP/AIMED by 1 AP (min 2), leaves BURST unchanged.
+    expect(getShotApCost(ak, 'SNAP', ['perk_quickdraw'])).toBe(2);
+    expect(getShotApCost(ak, 'AIMED', ['perk_quickdraw'])).toBe(4);
+    expect(getShotApCost(ak, 'BURST', ['perk_quickdraw'])).toBe(6);
+    expect(getShotApCost({ ...ak, snapAp: 2 }, 'SNAP', ['perk_quickdraw'])).toBe(2);
+
+    // Armor Piercer adds +8 penPower and +15% flesh damage (11500 bp) in breakdown & resolveShot.
+    const baseBreak = computeShotBreakdown({
+      attacker: baseOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const apBreak = computeShotBreakdown({
+      attacker: apOp,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const baseThorax = baseBreak.limbOdds.find((l) => l.limb === 'THORAX')!;
+    const apThorax = apBreak.limbOdds.find((l) => l.limb === 'THORAX')!;
+    expect(apThorax.penChanceBp).toBeGreaterThan(baseThorax.penChanceBp);
+    expect(apThorax.penChanceBp).toBe(
+      computeArmorPenChanceBp(fmj.penPower + 8, 4, 85, 85)
+    );
+    const unarmored = makeEnemy({ pos: { x: 6, y: 0, z: 0 } });
+    const baseFleshBreak = computeShotBreakdown({
+      attacker: baseOp,
+      defender: unarmored,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const apFleshBreak = computeShotBreakdown({
+      attacker: apOp,
+      defender: unarmored,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const expectedBoostedDmg = Math.floor((fmj.fleshDamage * 11500) / 10000);
+    expect(apFleshBreak.expectedDamage).toBe(
+      Math.floor((apFleshBreak.hitChanceBp * expectedBoostedDmg) / 10000)
+    );
+    expect(apFleshBreak.expectedDamage).toBeGreaterThan(baseFleshBreak.expectedDamage);
+
+    // Confirm resolveShot applies the +15% flesh damage boost on a penetrating hit.
+    const pointBlank = makeEnemy({ pos: { x: 1, y: 0, z: 0 } });
+    let rng = createRng('perk-ap-resolve');
+    let foundHit = false;
+    for (let i = 0; i < 30; i++) {
+      const res = resolveShot({
+        rng,
+        attacker: apOp,
+        defender: pointBlank,
+        weaponDef: ak,
+        ammoDef: fmj,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+      });
+      rng = res.nextRng;
+      const hitRound = res.rounds.find((r) => r.hit);
+      if (hitRound) {
+        foundHit = true;
+        expect(hitRound.fleshDamage).toBe(expectedBoostedDmg);
+        break;
+      }
+    }
+    expect(foundHit).toBe(true);
+  });
+
+  it('applies Sleight of Hand reload/pack/unload discounts and Ghost Step noise reduction', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const mrkSleight = makeOperator({ role: 'marksman', perks: ['perk_sleight_of_hand'] });
+    const rflSleight = makeOperator({ role: 'rifleman', perks: ['perk_sleight_of_hand'] });
+
+    expect(getReloadApCost('RELOAD_TACTICAL', mrkSleight, ak)).toBe(2);
+    expect(getReloadApCost('RELOAD_POOL', rflSleight, ak)).toBe(1);
+    expect(getReloadApCost('RELOAD_FAST_DROP', rflSleight, ak)).toBe(1); // clamped min 1
+    expect(getPackMagApCost(mrkSleight)).toBe(PACK_MAG_AP_COST - 1);
+    expect(getUnloadMagApCost(mrkSleight)).toBe(UNLOAD_MAG_AP_COST - 1);
+
+    // Ghost Step silences stairs and heavy walk, cuts sprint noise by 3 tiles.
+    expect(getMoveStepNoise(true, false, false, ['perk_ghost_step'])).toBe(0);
+    expect(getMoveStepNoise(false, false, true, ['perk_ghost_step'])).toBe(0);
+    expect(getMoveStepNoise(false, true, false, ['perk_ghost_step'])).toBe(NOISE_SPRINT - 3);
+    expect(getMoveStepNoise(true, true, false, ['perk_ghost_step'])).toBe(NOISE_STAIRS_SPRINT - 3);
+  });
+
+  it('evaluates exact 120-degree forward vision cone math for patrol enemies', () => {
+    const origin = { x: 5, y: 5, z: 0 };
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 9, y: 5, z: 0 })).toBe(true);
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 8, y: 8, z: 0 })).toBe(true); // 45 deg
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 6, y: 6, z: 0 })).toBe(true); // 45 deg
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 5, y: 9, z: 0 })).toBe(false); // 90 deg
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 2, y: 5, z: 0 })).toBe(false); // behind
+    expect(isInForwardVisionCone(origin, { x: 1, y: 0 }, { x: 9, y: 5, z: 2 })).toBe(false); // |dz| > 1
+    expect(isInForwardVisionCone(origin, { x: 1, y: 1 }, { x: 8, y: 8, z: 0 })).toBe(true);
+    expect(isInForwardVisionCone(origin, { x: 1, y: 1 }, { x: 2, y: 2, z: 0 })).toBe(false);
   });
 });
 

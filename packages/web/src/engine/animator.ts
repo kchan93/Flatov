@@ -264,8 +264,9 @@ export class RaidAnimator {
       case 'UNIT_KIA':
         return 280;
       case 'ENEMY_SPOTTED':
+      case 'ENEMY_ALERTED':
       case 'OVERWATCH_TRIGGERED':
-        return 150;
+        return 160;
       case 'UNIT_STAGGERED':
         return 150;
       default:
@@ -458,6 +459,23 @@ export class RaidAnimator {
         const pt = this.getUnitScreen(ev.unitId);
         if (pt) {
           this.spawnPopup(pt.sx, pt.sy - 38, 'OVERWATCH!', PALETTE.overlay.overwatch, 820);
+        }
+        break;
+      }
+      case 'ENEMY_ALERTED': {
+        if (!this.anchors.isUnitVisible?.(ev.enemyId)) {
+          break;
+        }
+        const pt = this.getUnitScreen(ev.enemyId);
+        if (pt) {
+          const isCombat = ev.aiState === 'COMBAT';
+          this.spawnPopup(
+            pt.sx,
+            pt.sy - 46,
+            isCombat ? '! ALERTED' : '? HEARD',
+            isCombat ? 0xef4444 : 0xf59e0b,
+            850
+          );
         }
         break;
       }

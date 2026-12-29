@@ -6,7 +6,7 @@ import type {
   ReloadMode,
 } from './common';
 import type { ItemCategory, ItemInstance, ModSlot } from './items';
-import type { LimbState, LimbZone, Loadout, OperatorRole, UnitStatus } from './unit';
+import type { LimbState, LimbZone, Loadout, OperatorRole, PerkId, UnitStatus } from './unit';
 
 export interface ContractState {
   id: string;
@@ -35,6 +35,7 @@ export interface OperatorRosterEntry {
   role: OperatorRole;
   level: number;
   xp: number;
+  perks?: PerkId[];
   limbs: Record<LimbZone, LimbState>;
   analgesiaTurns: number;
   loadout: Loadout;
@@ -176,6 +177,11 @@ export type CampaignCommand =
     }
   | {
       type: 'CLAIM_CONTRACT';
+    }
+  | {
+      type: 'SELECT_PERK';
+      operatorId: EntityId;
+      perkId: PerkId;
     }
   | {
       type: 'EMERGENCY_GRANT';

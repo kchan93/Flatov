@@ -148,7 +148,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
   const selectedDef = selectedItem ? getItemDef(selectedItem.defId) : undefined;
   const selectedOp =
     roster.find((op) => op.id === selectedOperatorId) ?? roster[0] ?? null;
-  const selectedOpRigSpace = selectedOp ? getOperatorRigSpace(selectedOp.loadout) : null;
+  const selectedOpRigSpace = selectedOp ? getOperatorRigSpace(selectedOp.loadout, selectedOp.perks) : null;
 
   const renderDetailStats = (item: ItemInstance) => {
     const wpn = getWeaponDef(item.defId);
@@ -458,7 +458,7 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             onChange={(e) => onSelectOperator(e.target.value)}
           >
             {roster.map((op) => {
-              const sp = getOperatorRigSpace(op.loadout);
+              const sp = getOperatorRigSpace(op.loadout, op.perks);
               return (
                 <option key={op.id} value={op.id}>
                   {op.name} ({getRoleDef(op.role).shortName}) · Rig {sp.usedSlots}/{sp.maxSlots}

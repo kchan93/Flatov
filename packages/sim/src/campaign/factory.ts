@@ -14,7 +14,8 @@ import {
   getMedDef,
 } from '../data/catalog';
 import { sanitizeLoadout } from '../data/inventory';
-import { createBaseLimbs, getRoleDef } from '../data/roles';
+import { sanitizePerks } from '../data/perks';
+import { createBaseLimbs, getOperatorLimbMaxHp, getRoleDef } from '../data/roles';
 import type {
   CampaignState,
   ContractState,
@@ -23,9 +24,10 @@ import type {
 } from '../types/campaign';
 import type { Credits, EntityId, ItemDefId } from '../types/common';
 import type { AttachedMods, ItemInstance } from '../types/items';
+import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 2;
+export const CAMPAIGN_VERSION = 3;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
@@ -112,6 +114,7 @@ export function cloneOperatorRosterEntry(entry: OperatorRosterEntry): OperatorRo
     role: entry.role,
     level: entry.level,
     xp: entry.xp,
+    perks: [...(entry.perks ?? [])],
     limbs: cloneLimbs(entry.limbs),
     analgesiaTurns: entry.analgesiaTurns,
     loadout: cloneLoadout(entry.loadout),
@@ -368,6 +371,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
       role,
       level: 1,
       xp: 0,
+      perks: [],
       limbs: createBaseLimbs(0),
       analgesiaTurns: 0,
       loadout: {
@@ -491,6 +495,18 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
 
   for (const item of next.stash) trackSeq(item);
   for (const op of next.roster) {
+    op.perks = sanitizePerks(op.level, op.perks);
+    const expectedMax = getOperatorLimbMaxHp(op.level, op.perks);
+    for (const zone of LIMB_ZONES) {
+      const limb = op.limbs[zone];
+      if (limb.maxHp < expectedMax[zone]) {
+        const delta = expectedMax[zone] - limb.maxHp;
+        limb.maxHp = expectedMax[zone];
+        if (!limb.blacked && limb.hp > 0) {
+          limb.hp = Math.min(limb.maxHp, limb.hp + delta);
+        }
+      }
+    }
     op.loadout = sanitizeLoadout(op.loadout);
     trackSeq(op.loadout.weapon);
     trackSeq(op.loadout.helmet);

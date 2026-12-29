@@ -5,6 +5,8 @@ import type { OverwatchState } from '../types/unit';
 export const MIN_OVERWATCH_AP = 4;
 export const AIMED_OVERWATCH_AP = 6;
 export const OVERWATCH_HALF_ANGLE_DEG = OVERWATCH_CONE_HALF_ANGLE_DEG;
+export const ENEMY_PATROL_VISION_HALF_ANGLE_DEG = 60;
+export const ENEMY_PROXIMITY_DETECT_SQ = 2;
 
 /**
  * Checks whether `target` lies inside the 90-degree (+/- 45 deg) overwatch cone
@@ -29,6 +31,31 @@ export function isInOverwatchCone(origin: Vec3, facing: Vec2, target: Vec3): boo
 
   const dot = fx * dx + fy * dy;
   return dot > 0 && dot * dot * 2 >= facingMagSq * deltaMagSq;
+}
+
+/**
+ * Checks whether `target` lies inside an unalerted enemy's 120-degree (+/- 60 deg)
+ * forward vision cone using exact integer math (`cos^2(60 deg) = 1/4`), with `|dz| <= 1`.
+ */
+export function isInForwardVisionCone(origin: Vec3, facing: Vec2, target: Vec3): boolean {
+  const dz = Math.abs(Math.trunc(target.z) - Math.trunc(origin.z));
+  if (dz > 1) {
+    return false;
+  }
+
+  const fx = Math.trunc(facing.x);
+  const fy = Math.trunc(facing.y);
+  const dx = Math.trunc(target.x) - Math.trunc(origin.x);
+  const dy = Math.trunc(target.y) - Math.trunc(origin.y);
+
+  const facingMagSq = fx * fx + fy * fy;
+  const deltaMagSq = dx * dx + dy * dy;
+  if (facingMagSq === 0 || deltaMagSq === 0) {
+    return false;
+  }
+
+  const dot = fx * dx + fy * dy;
+  return dot > 0 && dot * dot * 4 >= facingMagSq * deltaMagSq;
 }
 
 export function getOverwatchFireMode(reservedAp: number): 'AIMED' | 'SNAP' {

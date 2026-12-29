@@ -33,6 +33,16 @@ export type EnemyArchetype = 'scav' | 'raider' | 'boss';
 
 export type AiState = 'PATROL' | 'INVESTIGATING' | 'COMBAT';
 
+export type PerkId =
+  | 'perk_tactical_stride'
+  | 'perk_deadeye'
+  | 'perk_ghost_step'
+  | 'perk_sleight_of_hand'
+  | 'perk_mule_frame'
+  | 'perk_iron_nerves'
+  | 'perk_quickdraw'
+  | 'perk_armor_piercer';
+
 export interface Loadout {
   weapon: ItemInstance | null;
   helmet: ItemInstance | null;
@@ -57,6 +67,7 @@ export interface BaseUnitState {
   carryCapacityG: Grams;
   xp: number;
   level: number;
+  perks?: PerkId[];
   pendingRaidXp: number;
   pendingCombatXp: number;
   loadout: Loadout;

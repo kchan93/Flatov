@@ -1,8 +1,9 @@
 import { getModDef } from '../data/catalog';
+import { getPerkModifiers } from '../data/perks';
 import type { EntityId, Vec3 } from '../types/common';
 import type { ItemInstance, WeaponDef } from '../types/items';
 import type { NoiseEventRecord, NoiseKind } from '../types/raid';
-import type { EnemyState } from '../types/unit';
+import type { EnemyState, PerkId } from '../types/unit';
 
 export const NOISE_WALK = 0;
 export const NOISE_WALK_HEAVY = 2;
@@ -19,6 +20,28 @@ export const NOISE_SEARCH = 2;
 export const NOISE_MED = 1;
 export const NOISE_POWER_SWITCH = 16;
 export const NOISE_SUPPRESSED = 5;
+
+export function getMoveStepNoise(
+  isStair: boolean,
+  sprint: boolean,
+  heavyEncumbered: boolean,
+  perks?: readonly PerkId[]
+): number {
+  const mods = getPerkModifiers(perks);
+  if (isStair) {
+    if (sprint) {
+      return Math.max(0, NOISE_STAIRS_SPRINT - mods.sprintNoiseReduction);
+    }
+    return mods.silentHeavyAndStairs ? 0 : NOISE_STAIRS_WALK;
+  }
+  if (sprint) {
+    return Math.max(0, NOISE_SPRINT - mods.sprintNoiseReduction);
+  }
+  if (heavyEncumbered) {
+    return mods.silentHeavyAndStairs ? 0 : NOISE_WALK_HEAVY;
+  }
+  return NOISE_WALK;
+}
 
 /**
  * Exact integer squared-distance hearing check across floors.

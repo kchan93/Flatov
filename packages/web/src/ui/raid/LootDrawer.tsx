@@ -147,11 +147,11 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
   const liveOperators = operators.filter((op) => op.status === 'ACTIVE');
   const activeOp = operators.find((op) => op.id === activeOperatorId) ?? null;
   const activeOpActive = activeOp !== null && activeOp.status === 'ACTIVE';
-  const activeRigSpace = activeOp ? getOperatorRigSpace(activeOp.loadout) : null;
+  const activeRigSpace = activeOp ? getOperatorRigSpace(activeOp.loadout, activeOp.perks) : null;
   const activePackSpace = activeOp
-    ? getOperatorBackpackSpace(activeOp.id, activeOp.loadout, squadLoot)
+    ? getOperatorBackpackSpace(activeOp.id, activeOp.loadout, squadLoot, activeOp.perks)
     : null;
-  const unloadAp = getUnloadMagApCost();
+  const unloadAp = getUnloadMagApCost(activeOp ?? undefined);
 
   const totalCarriedG = liveOperators.reduce(
     (sum, op) => sum + getOperatorEncumbrance(op, squadLoot).carriedWeightG,
@@ -288,7 +288,8 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                   activeOp.id,
                   activeOp.loadout,
                   squadLoot,
-                  mag
+                  mag,
+                  activeOp.perks
                 );
                 return (
                   <div key={mag.id} className="slot-item-row">
@@ -332,7 +333,8 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                   activeOp.id,
                   activeOp.loadout,
                   squadLoot,
-                  stack
+                  stack,
+                  activeOp.perks
                 );
                 return (
                   <div key={stack.id} className="slot-item-row">
@@ -362,7 +364,8 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                   activeOp.id,
                   activeOp.loadout,
                   squadLoot,
-                  med
+                  med,
+                  activeOp.perks
                 );
                 return (
                   <div key={med.id} className="slot-item-row">
@@ -469,10 +472,18 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                 const isContract = valDef?.isContractItem === true;
                 const equipSlot = getEquipSlotForItem(item);
                 const canRig =
-                  activeOp !== null && isRigEligible(item) && canFitItemInRig(activeOp.loadout, item);
+                  activeOp !== null &&
+                  isRigEligible(item) &&
+                  canFitItemInRig(activeOp.loadout, item, undefined, activeOp.perks);
                 const canPack =
                   activeOp !== null &&
-                  canFitItemInBackpack(activeOp.id, activeOp.loadout, squadLoot, item);
+                  canFitItemInBackpack(
+                    activeOp.id,
+                    activeOp.loadout,
+                    squadLoot,
+                    item,
+                    activeOp.perks
+                  );
 
                 return (
                   <div
@@ -551,7 +562,7 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                 isCarriedByActive &&
                 activeOp !== null &&
                 isRigEligible(item) &&
-                canFitItemInRig(activeOp.loadout, item);
+                canFitItemInRig(activeOp.loadout, item, undefined, activeOp.perks);
               const isLoadedMag =
                 reloadMode === 'magazines' &&
                 isCarriedByActive &&
@@ -628,7 +639,12 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                     {operators.map((op) => {
                       const roleDef = getRoleDef(op.role);
                       const isCarrier = item.carrierOperatorId === op.id;
-                      const packSpace = getOperatorBackpackSpace(op.id, op.loadout, squadLoot);
+                      const packSpace = getOperatorBackpackSpace(
+                        op.id,
+                        op.loadout,
+                        squadLoot,
+                        op.perks
+                      );
                       const noRoom = !isCarrier && packSpace.freeSlots < slotSize;
                       const isDisabled = op.status !== 'ACTIVE' || isCarrier || noRoom;
                       return (

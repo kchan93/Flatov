@@ -1,7 +1,8 @@
 import type { EntityId, Grams, ItemDefId } from '../types/common';
 import type { ItemInstance } from '../types/items';
-import type { Loadout } from '../types/unit';
+import type { Loadout, PerkId } from '../types/unit';
 import { getAmmoDef, getBackpackDef, getItemDef, getRigDef } from './catalog';
+import { getPerkModifiers } from './perks';
 
 export const BASE_POCKET_SLOTS = 4;
 export const BASE_LOOT_POUCH_SLOTS = 2;
@@ -56,16 +57,30 @@ export function getItemInstanceWeightG(item: ItemInstance | null | undefined): G
   return def.weightG * Math.max(1, Math.trunc(item.quantity ?? 1));
 }
 
-export function getRigCapacitySlots(loadout: Pick<Loadout, 'rig'>): number {
+export function getRigCapacitySlots(
+  loadout: Pick<Loadout, 'rig'>,
+  perks?: readonly PerkId[]
+): number {
   const bonus = loadout.rig ? (getRigDef(loadout.rig.defId)?.rigSlots ?? 0) : 0;
-  return BASE_POCKET_SLOTS + Math.max(0, Math.trunc(bonus));
+  return (
+    BASE_POCKET_SLOTS +
+    Math.max(0, Math.trunc(bonus)) +
+    getPerkModifiers(perks).rigSlotsBonus
+  );
 }
 
-export function getBackpackCapacitySlots(loadout: Pick<Loadout, 'backpack'>): number {
+export function getBackpackCapacitySlots(
+  loadout: Pick<Loadout, 'backpack'>,
+  perks?: readonly PerkId[]
+): number {
   const bonus = loadout.backpack
     ? (getBackpackDef(loadout.backpack.defId)?.backpackSlots ?? 0)
     : 0;
-  return BASE_LOOT_POUCH_SLOTS + Math.max(0, Math.trunc(bonus));
+  return (
+    BASE_LOOT_POUCH_SLOTS +
+    Math.max(0, Math.trunc(bonus)) +
+    getPerkModifiers(perks).backpackSlotsBonus
+  );
 }
 
 export function getLoadoutCarryBonusG(
@@ -100,10 +115,11 @@ export function getRigUsedSlots(
 }
 
 export function getOperatorRigSpace(
-  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags'>
+  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags'>,
+  perks?: readonly PerkId[]
 ): SlotCapacitySummary {
   const usedSlots = getRigUsedSlots(loadout);
-  const maxSlots = getRigCapacitySlots(loadout);
+  const maxSlots = getRigCapacitySlots(loadout, perks);
   return {
     usedSlots,
     maxSlots,
@@ -127,10 +143,11 @@ export function getOperatorLootUsedSlots(
 export function getOperatorBackpackSpace(
   operatorId: EntityId,
   loadout: Pick<Loadout, 'backpack'>,
-  squadLoot: readonly ItemInstance[]
+  squadLoot: readonly ItemInstance[],
+  perks?: readonly PerkId[]
 ): SlotCapacitySummary {
   const usedSlots = getOperatorLootUsedSlots(operatorId, squadLoot);
-  const maxSlots = getBackpackCapacitySlots(loadout);
+  const maxSlots = getBackpackCapacitySlots(loadout, perks);
   return {
     usedSlots,
     maxSlots,
@@ -176,9 +193,10 @@ export function getAdditionalSlotsNeededForAmmo(
 export function canFitItemInRig(
   loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags'>,
   item: ItemInstance,
-  quantityOverride?: number
+  quantityOverride?: number,
+  perks?: readonly PerkId[]
 ): boolean {
-  const space = getOperatorRigSpace(loadout);
+  const space = getOperatorRigSpace(loadout, perks);
   const def = getItemDef(item.defId);
   if (!def) {
     return false;
@@ -201,9 +219,10 @@ export function canFitItemInBackpack(
   operatorId: EntityId,
   loadout: Pick<Loadout, 'backpack'>,
   squadLoot: readonly ItemInstance[],
-  item: ItemInstance
+  item: ItemInstance,
+  perks?: readonly PerkId[]
 ): boolean {
-  const space = getOperatorBackpackSpace(operatorId, loadout, squadLoot);
+  const space = getOperatorBackpackSpace(operatorId, loadout, squadLoot, perks);
   return space.usedSlots + getItemSlotSize(item) <= space.maxSlots;
 }
 

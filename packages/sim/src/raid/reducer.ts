@@ -1,4 +1,9 @@
-import { MAX_AI_ACTIONS_PER_TURN, chooseNextEnemyCommand, getSortedActiveEnemies } from '../ai/planner';
+import {
+  MAX_AI_ACTIONS_PER_TURN,
+  canEnemySeePos,
+  chooseNextEnemyCommand,
+  getSortedActiveEnemies,
+} from '../ai/planner';
 import {
   CONTRACT_INTEL_DEF_ID,
   cloneItemInstance,
@@ -18,12 +23,7 @@ import {
   NOISE_RELOAD,
   NOISE_RELOAD_DROP,
   NOISE_SEARCH,
-  NOISE_SPRINT,
-  NOISE_STAIRS_SPRINT,
-  NOISE_STAIRS_WALK,
   NOISE_UNLOAD_MAG,
-  NOISE_WALK,
-  NOISE_WALK_HEAVY,
   applyMedItem,
   clearOverwatchState,
   computeShotBreakdown,
@@ -32,6 +32,7 @@ import {
   getAlertedEnemyIds,
   getLoadedAmmoState,
   getMedApCost,
+  getMoveStepNoise,
   getOverwatchFireMode,
   getPackMagApCost,
   getReloadApCost,
@@ -48,26 +49,25 @@ import {
 } from '../combat';
 import {
   getAmmoDef,
-  getBackpackDef,
   getItemDef,
   getMagDef,
   getMedDef,
-  getRigDef,
   getWeaponDef,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
 import {
-  BASE_LOOT_POUCH_SLOTS,
-  BASE_POCKET_SLOTS,
   canFitItemInBackpack,
   canFitItemInRig,
+  getBackpackCapacitySlots,
   getItemSlotSize,
   getOperatorBackpackSpace,
   getOperatorLootUsedSlots,
   getOperatorRigSpace,
+  getRigCapacitySlots,
   getRigUsedSlots,
 } from '../data/inventory';
+import { getPerkModifiers } from '../data/perks';
 import { ENEMY_TEMPLATE_LIST } from '../data/enemies';
 import { getLevelFromXp, getOperatorMaxCarryCapacityG, getRoleDef } from '../data/roles';
 import {
@@ -150,6 +150,7 @@ function cloneMap(map: MapGrid): MapGrid {
 function cloneOperator(op: OperatorState): OperatorState {
   const cloned: OperatorState = {
     ...op,
+    perks: [...(op.perks ?? [])],
     pos: { ...op.pos },
     limbs: cloneLimbs(op.limbs),
     loadout: cloneLoadout(op.loadout),
@@ -296,6 +297,54 @@ function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): number 
   return newlySpotted;
 }
 
+function updateEnemySightAlerts(state: RaidState, events: RaidEvent[]): void {
+  const activeOps = state.operators
+    .filter((op) => op.status === 'ACTIVE')
+    .sort((a, b) => compareIds(a.id, b.id));
+  if (activeOps.length === 0) {
+    return;
+  }
+
+  for (const enemy of state.enemies) {
+    if (enemy.status !== 'ACTIVE') {
+      continue;
+    }
+    let bestOp: OperatorState | null = null;
+    let bestDistSq = Number.MAX_SAFE_INTEGER;
+    for (const op of activeOps) {
+      if (!canEnemySeePos(state.map, enemy, op.pos)) {
+        continue;
+      }
+      const dx = op.pos.x - enemy.pos.x;
+      const dy = op.pos.y - enemy.pos.y;
+      const dz = op.pos.z - enemy.pos.z;
+      const d2 = dx * dx + dy * dy + dz * dz * 4;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestOp = op;
+      }
+    }
+    if (!bestOp) {
+      continue;
+    }
+    const dx = bestOp.pos.x - enemy.pos.x;
+    const dy = bestOp.pos.y - enemy.pos.y;
+    if (dx !== 0 || dy !== 0) {
+      enemy.facing = { x: sign(dx), y: sign(dy) };
+    }
+    enemy.lastKnownTargetPos = { ...bestOp.pos };
+    if (enemy.aiState !== 'COMBAT') {
+      enemy.aiState = 'COMBAT';
+      events.push({
+        type: 'ENEMY_ALERTED',
+        enemyId: enemy.id,
+        aiState: 'COMBAT',
+        targetPos: { ...bestOp.pos },
+      });
+    }
+  }
+}
+
 function emitNoiseAndAlertEnemies(
   state: RaidState,
   events: RaidEvent[],
@@ -338,6 +387,13 @@ function emitNoiseAndAlertEnemies(
       !samePos(enemy.investigateTarget, targetPos);
     if (enemy.aiState === 'PATROL') {
       enemy.aiState = 'INVESTIGATING';
+    }
+    if (enemy.aiState !== 'COMBAT') {
+      const fdx = targetPos.x - enemy.pos.x;
+      const fdy = targetPos.y - enemy.pos.y;
+      if (fdx !== 0 || fdy !== 0) {
+        enemy.facing = { x: sign(fdx), y: sign(fdy) };
+      }
     }
     enemy.investigateTarget = targetPos;
     if (changed) {
@@ -664,6 +720,7 @@ function executeShotBetweenUnits(
     coverLevel,
     hasLos,
     availableRounds: loaded.count,
+    isOverwatchReaction,
   });
 
   if (!breakdown.ok) {
@@ -682,6 +739,7 @@ function executeShotBetweenUnits(
     coverLevel,
     hasLos,
     availableRounds: loaded.count,
+    isOverwatchReaction,
     rng: state.rng,
   });
   if (!shotResult.ok) {
@@ -691,6 +749,9 @@ function executeShotBetweenUnits(
   state.rng = shotResult.nextRng;
   if (!isOverwatchReaction) {
     attacker.ap -= shotResult.apCost;
+  }
+  if (!attackerFound.isOperator) {
+    (attacker as EnemyState).aiState = 'COMBAT';
   }
   const dx = target.pos.x - attacker.pos.x;
   const dy = target.pos.y - attacker.pos.y;
@@ -915,6 +976,7 @@ function executeCommandInternal(
         fracturedLegs: unit.limbs.LEGS.fractured,
         blackedLegs: unit.limbs.LEGS.blacked,
         analgesiaActive: Math.trunc(unit.analgesiaTurns) > 0,
+        walkApDiscount: isOperator ? getPerkModifiers(unit.perks).walkApDiscount : 0,
       };
       const occupiedKeys = buildOccupiedKeys(state, unit.id);
 
@@ -1004,6 +1066,7 @@ function executeCommandInternal(
             delete op.extractZoneId;
           }
           const newlySpotted = updateFogAndSpotEnemies(state, events);
+          updateEnemySightAlerts(state, events);
           if (newlySpotted > 0) {
             spottedInterrupt = true;
           }
@@ -1030,15 +1093,12 @@ function executeCommandInternal(
           }
         }
 
-        const stepNoise = isStair
-          ? cmd.sprint
-            ? NOISE_STAIRS_SPRINT
-            : NOISE_STAIRS_WALK
-          : cmd.sprint
-            ? NOISE_SPRINT
-            : isOperator && enc && enc.tier !== 'NORMAL'
-              ? NOISE_WALK_HEAVY
-              : NOISE_WALK;
+        const stepNoise = getMoveStepNoise(
+          isStair,
+          cmd.sprint,
+          Boolean(isOperator && enc && enc.tier !== 'NORMAL'),
+          isOperator ? liveUnit.perks : undefined
+        );
         if (stepNoise > 0) {
           emitNoiseAndAlertEnemies(state, events, to, stepNoise, 'sprint', liveUnit.id);
         }
@@ -1143,6 +1203,7 @@ function executeCommandInternal(
       emitNoiseAndAlertEnemies(state, events, cmd.pos, NOISE_DOOR_QUIET, 'door', found.unit.id);
       if (found.isOperator) {
         updateFogAndSpotEnemies(state, events);
+        updateEnemySightAlerts(state, events);
       }
       return { ok: true };
     }
@@ -1209,6 +1270,7 @@ function executeCommandInternal(
       );
       if (found.isOperator) {
         updateFogAndSpotEnemies(state, events);
+        updateEnemySightAlerts(state, events);
       }
       return { ok: true };
     }
@@ -1411,7 +1473,7 @@ function executeCommandInternal(
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
       }
-      const apCost = getPackMagApCost();
+      const apCost = getPackMagApCost(found.unit);
       if (found.unit.ap < apCost) {
         return { ok: false, error: `Insufficient AP to pack magazine (need ${apCost}).` };
       }
@@ -1446,7 +1508,7 @@ function executeCommandInternal(
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
       }
-      const apCost = getUnloadMagApCost();
+      const apCost = getUnloadMagApCost(found.unit);
       if (found.unit.ap < apCost) {
         return { ok: false, error: `Insufficient AP to unload magazine (need ${apCost}).` };
       }
@@ -1464,7 +1526,8 @@ function executeCommandInternal(
           const packSpace = getOperatorBackpackSpace(
             found.unit.id,
             found.unit.loadout,
-            state.squadLoot
+            state.squadLoot,
+            found.unit.perks
           );
           if (packSpace.freeSlots < getItemSlotSize(res.ammoDefId)) {
             return {
@@ -1526,14 +1589,22 @@ function executeCommandInternal(
         defId: ammoDefId,
         quantity: roundsRemoved,
       };
-      if (canFitItemInRig(found.unit.loadout, tempAmmo, roundsRemoved)) {
+      if (canFitItemInRig(found.unit.loadout, tempAmmo, roundsRemoved, found.unit.perks)) {
         state.nextItemSeq = addAmmoToStacks(
           found.unit.loadout.ammoPool,
           ammoDefId,
           roundsRemoved,
           state.nextItemSeq
         );
-      } else if (canFitItemInBackpack(found.unit.id, found.unit.loadout, state.squadLoot, tempAmmo)) {
+      } else if (
+        canFitItemInBackpack(
+          found.unit.id,
+          found.unit.loadout,
+          state.squadLoot,
+          tempAmmo,
+          found.unit.perks
+        )
+      ) {
         const stack = createItemInstance(ammoDefId, state.nextItemSeq, {
           quantity: roundsRemoved,
           carrierOperatorId: found.unit.id,
@@ -1656,19 +1727,28 @@ function executeCommandInternal(
         ) {
           return { ok: false, error: `Only meds, ammo, and magazines fit in rig slots.` };
         }
-        if (!canFitItemInRig(found.unit.loadout, candidate)) {
-          const rigSpace = getOperatorRigSpace(found.unit.loadout);
+        if (!canFitItemInRig(found.unit.loadout, candidate, undefined, found.unit.perks)) {
+          const rigSpace = getOperatorRigSpace(found.unit.loadout, found.unit.perks);
           return {
             ok: false,
             error: `Not enough rig/pocket slots (${rigSpace.usedSlots}/${rigSpace.maxSlots}). Equip a larger rig.`,
           };
         }
       } else {
-        if (!canFitItemInBackpack(found.unit.id, found.unit.loadout, state.squadLoot, candidate)) {
+        if (
+          !canFitItemInBackpack(
+            found.unit.id,
+            found.unit.loadout,
+            state.squadLoot,
+            candidate,
+            found.unit.perks
+          )
+        ) {
           const packSpace = getOperatorBackpackSpace(
             found.unit.id,
             found.unit.loadout,
-            state.squadLoot
+            state.squadLoot,
+            found.unit.perks
           );
           return {
             ok: false,
@@ -1746,7 +1826,7 @@ function executeCommandInternal(
         droppedItem = op.loadout.vest;
         op.loadout.vest = null;
       } else if (op.loadout.rig?.id === cmd.itemId) {
-        if (getRigUsedSlots(op.loadout) > BASE_POCKET_SLOTS) {
+        if (getRigUsedSlots(op.loadout) > getRigCapacitySlots({ rig: null }, op.perks)) {
           return {
             ok: false,
             error: 'Move or drop rig items before dropping your rig.',
@@ -1754,9 +1834,12 @@ function executeCommandInternal(
         }
         droppedItem = op.loadout.rig;
         op.loadout.rig = null;
-        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
+        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout, op.perks);
       } else if (op.loadout.backpack?.id === cmd.itemId) {
-        if (getOperatorLootUsedSlots(op.id, state.squadLoot) > BASE_LOOT_POUCH_SLOTS) {
+        if (
+          getOperatorLootUsedSlots(op.id, state.squadLoot) >
+          getBackpackCapacitySlots({ backpack: null }, op.perks)
+        ) {
           return {
             ok: false,
             error: 'Drop or reassign backpack loot before dropping your backpack.',
@@ -1764,7 +1847,7 @@ function executeCommandInternal(
         }
         droppedItem = op.loadout.backpack;
         op.loadout.backpack = null;
-        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
+        op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout, op.perks);
       } else {
         const medIdx = op.loadout.meds.findIndex((m) => m.id === cmd.itemId);
         if (medIdx >= 0) {
@@ -1871,8 +1954,7 @@ function executeCommandInternal(
       }
 
       if (cmd.slot === 'rig') {
-        const rigDef = getRigDef(sourceItem.defId);
-        const newCap = BASE_POCKET_SLOTS + (rigDef?.rigSlots ?? 0);
+        const newCap = getRigCapacitySlots({ rig: sourceItem }, op.perks);
         const usedRig = getRigUsedSlots(op.loadout);
         if (usedRig > newCap) {
           return {
@@ -1881,8 +1963,7 @@ function executeCommandInternal(
           };
         }
       } else if (cmd.slot === 'backpack') {
-        const packDef = getBackpackDef(sourceItem.defId);
-        const newCap = BASE_LOOT_POUCH_SLOTS + (packDef?.backpackSlots ?? 0);
+        const newCap = getBackpackCapacitySlots({ backpack: sourceItem }, op.perks);
         const currentUsed = getOperatorLootUsedSlots(op.id, state.squadLoot);
         const remainingUsed =
           cmd.source === 'backpack' ? currentUsed - getItemSlotSize(sourceItem) : currentUsed;
@@ -1905,14 +1986,14 @@ function executeCommandInternal(
       delete newItem.carrierOperatorId;
       const previous = op.loadout[cmd.slot];
       op.loadout[cmd.slot] = newItem;
-      op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout);
+      op.carryCapacityG = getOperatorMaxCarryCapacityG(op.role, op.level, op.loadout, op.perks);
 
       if (previous) {
         const cleanedPrev = cloneItemInstance(previous);
         delete cleanedPrev.carrierOperatorId;
         if (cmd.source === 'container' && sourceContainer) {
           sourceContainer.items.push(cleanedPrev);
-        } else if (canFitItemInBackpack(op.id, op.loadout, state.squadLoot, cleanedPrev)) {
+        } else if (canFitItemInBackpack(op.id, op.loadout, state.squadLoot, cleanedPrev, op.perks)) {
           cleanedPrev.carrierOperatorId = op.id;
           state.squadLoot.push(cleanedPrev);
         } else {
@@ -1947,7 +2028,7 @@ function executeCommandInternal(
             defId: op.poolLoadedAmmoDefId,
             quantity: chambered,
           };
-          if (canFitItemInRig(op.loadout, tempAmmo, chambered)) {
+          if (canFitItemInRig(op.loadout, tempAmmo, chambered, op.perks)) {
             state.nextItemSeq = addAmmoToStacks(
               op.loadout.ammoPool,
               op.poolLoadedAmmoDefId,
@@ -2014,8 +2095,8 @@ function executeCommandInternal(
         ) {
           return { ok: false, error: 'Only meds, ammo, and magazines can be placed in rig.' };
         }
-        if (!canFitItemInRig(op.loadout, candidate)) {
-          const rigSpace = getOperatorRigSpace(op.loadout);
+        if (!canFitItemInRig(op.loadout, candidate, undefined, op.perks)) {
+          const rigSpace = getOperatorRigSpace(op.loadout, op.perks);
           return {
             ok: false,
             error: `Not enough rig/pocket slots (${rigSpace.usedSlots}/${rigSpace.maxSlots}).`,
@@ -2069,8 +2150,8 @@ function executeCommandInternal(
         return { ok: false, error: 'Item not found in operator rig.' };
       }
       const candidate = op.loadout[sourceBucket][idx]!;
-      if (!canFitItemInBackpack(op.id, op.loadout, state.squadLoot, candidate)) {
-        const packSpace = getOperatorBackpackSpace(op.id, op.loadout, state.squadLoot);
+      if (!canFitItemInBackpack(op.id, op.loadout, state.squadLoot, candidate, op.perks)) {
+        const packSpace = getOperatorBackpackSpace(op.id, op.loadout, state.squadLoot, op.perks);
         return {
           ok: false,
           error: `Not enough backpack space (${packSpace.usedSlots}/${packSpace.maxSlots} slots).`,
@@ -2107,12 +2188,19 @@ function executeCommandInternal(
       }
       if (
         item.carrierOperatorId !== newCarrier.id &&
-        !canFitItemInBackpack(newCarrier.id, newCarrier.loadout, state.squadLoot, item)
+        !canFitItemInBackpack(
+          newCarrier.id,
+          newCarrier.loadout,
+          state.squadLoot,
+          item,
+          newCarrier.perks
+        )
       ) {
         const packSpace = getOperatorBackpackSpace(
           newCarrier.id,
           newCarrier.loadout,
-          state.squadLoot
+          state.squadLoot,
+          newCarrier.perks
         );
         return {
           ok: false,
@@ -2311,6 +2399,7 @@ function executeCommandInternal(
           if (!liveEnemy || liveEnemy.status !== 'ACTIVE' || liveEnemy.overwatch.active || liveEnemy.ap <= 0) {
             break;
           }
+          updateEnemySightAlerts(state, events);
           const aiCmd = chooseNextEnemyCommand(state, enemyId);
           if (!aiCmd) {
             break;
@@ -2324,6 +2413,7 @@ function executeCommandInternal(
             break;
           }
           if (aiCmd.type === 'MOVE') {
+            updateEnemySightAlerts(state, events);
             const afterEnemy = state.enemies.find((e) => e.id === enemyId);
             if (!afterEnemy || samePos(afterEnemy.pos, prevPos)) {
               break;

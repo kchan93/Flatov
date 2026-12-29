@@ -1,5 +1,5 @@
 import { Application, Container, Graphics, Text } from 'pixi.js';
-import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, getRoleDef } from '@flatov/sim';
+import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, canEnemySeePos, getRoleDef } from '@flatov/sim';
 import type {
   CameraRot,
   CoverLevel,
@@ -94,6 +94,7 @@ export interface AnimatorAnchors {
   getTileScreenPos: (pos: Vec3) => { sx: number; sy: number };
   applyCameraShake: (dx: number, dy: number) => void;
   setUnitVisualOverride: (unitId: string, override: UnitVisualOverride | null) => void;
+  isUnitVisible?: (unitId: string) => boolean;
 }
 
 interface DepthRenderItem {
@@ -444,6 +445,15 @@ export class FlatovRenderer {
           this.unitOverrides.delete(unitId);
         }
         this.applyUnitVisualOverride(unitId);
+      },
+      isUnitVisible: (unitId: string) => {
+        if (!this.lastState) return false;
+        if (this.lastState.operators.some((op) => op.id === unitId && op.status === 'ACTIVE')) {
+          return true;
+        }
+        const enemy = this.lastState.enemies.find((e) => e.id === unitId && e.status === 'ACTIVE');
+        if (!enemy) return false;
+        return getFog(this.lastState, enemy.pos.x, enemy.pos.y, toFloorIndex(enemy.pos.z)) === 'VISIBLE';
       },
     };
   }
@@ -864,6 +874,7 @@ export class FlatovRenderer {
       role: isOperator ? (unit as OperatorState).role : undefined,
       archetype: !isOperator ? (unit as EnemyState).archetype : undefined,
       isBoss: !isOperator ? (unit as EnemyState).isBoss : false,
+      aiState: !isOperator ? (unit as EnemyState).aiState : undefined,
       isSelected: view.selectedOperatorId === unit.id,
       isTargeted: view.targetEnemyId === unit.id,
       hpRatio: getUnitHpRatio(unit),
@@ -976,6 +987,32 @@ export class FlatovRenderer {
         getFog(state, enemy.pos.x, enemy.pos.y, toFloorIndex(enemy.pos.z)) === 'VISIBLE'
       ) {
         drawUnitCone(enemy.pos, enemy.overwatch.facing, Math.min(enemy.visionRange, 9), 0.16);
+      }
+    }
+
+    // Forward vision cones for visible unalerted PATROL enemies (so players can sneak behind them)
+    for (const enemy of state.enemies) {
+      if (
+        enemy.status !== 'ACTIVE' ||
+        enemy.aiState !== 'PATROL' ||
+        enemy.overwatch.active ||
+        Math.abs(toFloorIndex(enemy.pos.z) - z) > 1 ||
+        getFog(state, enemy.pos.x, enemy.pos.y, toFloorIndex(enemy.pos.z)) !== 'VISIBLE'
+      ) {
+        continue;
+      }
+      const range = Math.max(1, Math.trunc(enemy.visionRange));
+      for (let ty = Math.max(0, enemy.pos.y - range); ty <= Math.min(h - 1, enemy.pos.y + range); ty++) {
+        for (let tx = Math.max(0, enemy.pos.x - range); tx <= Math.min(w - 1, enemy.pos.x + range); tx++) {
+          const tile = getTile(map, tx, ty, z);
+          if (!tile || !tile.hasFloor) continue;
+          if (getFog(state, tx, ty, z) === 'UNEXPLORED') continue;
+          if (!canEnemySeePos(map, enemy, tile.pos)) continue;
+          const pt = worldToScreen(tile.pos, w, h, this.cameraRot);
+          g.poly(getTileDiamondVertices(pt.sx, pt.sy))
+            .fill({ color: 0x38bdf8, alpha: 0.1 })
+            .stroke({ width: 1, color: 0x38bdf8, alpha: 0.22 });
+        }
       }
     }
 

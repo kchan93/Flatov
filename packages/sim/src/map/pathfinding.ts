@@ -10,6 +10,7 @@ export interface MoveCostOptions {
   analgesiaActive?: boolean;
   allowClosedDoors?: boolean;
   occupiedKeys?: ReadonlySet<string>;
+  walkApDiscount?: number;
 }
 
 export interface PathResult {
@@ -95,8 +96,12 @@ export function getMoveStepApCost(
     return null;
   }
 
+  const strideDiscount = !opts?.overweight
+    ? Math.max(0, Math.trunc(opts?.walkApDiscount ?? 0))
+    : 0;
+
   if (from.stairTo && samePos(from.stairTo, to.pos)) {
-    return STAIR_AP_COST;
+    return Math.max(1, STAIR_AP_COST - strideDiscount);
   }
 
   if (from.pos.z !== to.pos.z) {
@@ -114,7 +119,7 @@ export function getMoveStepApCost(
     return isDiag ? SPRINT_DIAG_AP_COST : SPRINT_ORTHO_AP_COST;
   }
 
-  const base = isDiag ? WALK_DIAG_AP_COST : WALK_ORTHO_AP_COST;
+  const base = Math.max(1, (isDiag ? WALK_DIAG_AP_COST : WALK_ORTHO_AP_COST) - strideDiscount);
   const legPenalty = opts?.blackedLegs && !analgesia ? 1 : 0;
   return base + legPenalty;
 }
@@ -238,10 +243,13 @@ function collectNeighborTiles(
 }
 
 function heuristicAp(a: Vec3, b: Vec3, opts?: MoveCostOptions): number {
+  const strideDiscount = !opts?.overweight
+    ? Math.max(0, Math.trunc(opts?.walkApDiscount ?? 0))
+    : 0;
   const dz = Math.abs(b.z - a.z);
   if (dz > 0) {
     // Stairs may shift horizontal position by 1 tile, so floor-change lower bound stays strictly admissible.
-    return dz * STAIR_AP_COST;
+    return dz * Math.max(1, STAIR_AP_COST - strideDiscount);
   }
   const dx = Math.abs(b.x - a.x);
   const dy = Math.abs(b.y - a.y);
@@ -251,7 +259,9 @@ function heuristicAp(a: Vec3, b: Vec3, opts?: MoveCostOptions): number {
     return dMin * SPRINT_DIAG_AP_COST + (dMax - dMin) * SPRINT_ORTHO_AP_COST;
   }
   const legPenalty = opts?.blackedLegs && !opts?.analgesiaActive ? 1 : 0;
-  return dMin * (WALK_DIAG_AP_COST + legPenalty) + (dMax - dMin) * (WALK_ORTHO_AP_COST + legPenalty);
+  const walkDiag = Math.max(1, WALK_DIAG_AP_COST - strideDiscount) + legPenalty;
+  const walkOrtho = Math.max(1, WALK_ORTHO_AP_COST - strideDiscount) + legPenalty;
+  return dMin * walkDiag + (dMax - dMin) * walkOrtho;
 }
 
 interface HeapNode {

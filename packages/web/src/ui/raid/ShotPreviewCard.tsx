@@ -1,6 +1,6 @@
 import React from 'react';
-import { getAmmoDef, getArmorDef, getModDef, getWeaponDef } from '@flatov/sim';
-import type { EnemyState, FireMode, OperatorState, ShotPreview } from '@flatov/sim';
+import { getAmmoDef, getArmorDef, getModDef, getShotApCost, getWeaponDef } from '@flatov/sim';
+import type { AiState, EnemyState, FireMode, OperatorState, ShotPreview, Vec2 } from '@flatov/sim';
 
 export interface ShotPreviewCardProps {
   preview: ShotPreview;
@@ -24,6 +24,30 @@ function getCoverLabel(cover: ShotPreview['coverLevel']): string {
   return 'EXPOSED';
 }
 
+function getFacingLabel(facing: Vec2): string {
+  const dx = Math.sign(facing.x);
+  const dy = Math.sign(facing.y);
+  if (dx === 0 && dy < 0) return 'N';
+  if (dx > 0 && dy < 0) return 'NE';
+  if (dx > 0 && dy === 0) return 'E';
+  if (dx > 0 && dy > 0) return 'SE';
+  if (dx === 0 && dy > 0) return 'S';
+  if (dx < 0 && dy > 0) return 'SW';
+  if (dx < 0 && dy === 0) return 'W';
+  if (dx < 0 && dy < 0) return 'NW';
+  return '—';
+}
+
+function getAlertBadge(aiState: AiState): { label: string; className: string } {
+  if (aiState === 'COMBAT') {
+    return { label: '! COMBAT', className: 'tac-pill-crimson' };
+  }
+  if (aiState === 'INVESTIGATING') {
+    return { label: '? INVESTIGATING', className: 'tac-pill-amber' };
+  }
+  return { label: 'UNALERTED', className: 'tac-pill-emerald' };
+}
+
 export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
   preview,
   shooter,
@@ -42,6 +66,7 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
   const ammoDef = preview.ammoDefId ? getAmmoDef(preview.ammoDefId) : undefined;
   const helmetDef = target.loadout.helmet ? getArmorDef(target.loadout.helmet.defId) : undefined;
   const vestDef = target.loadout.vest ? getArmorDef(target.loadout.vest.defId) : undefined;
+  const alertBadge = getAlertBadge(target.aiState);
 
   const isSuppressed =
     muzzleDef?.noiseOverride !== undefined || preview.noiseRadius <= 5;
@@ -65,9 +90,7 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
 
   const getModeApCost = (mode: FireMode): number => {
     if (!weaponDef) return 0;
-    if (mode === 'SNAP') return weaponDef.snapAp;
-    if (mode === 'AIMED') return weaponDef.aimedAp;
-    return weaponDef.burstAp;
+    return getShotApCost(weaponDef, mode, shooter.perks);
   };
 
   const canConfirm = preview.ok && preview.hasLos && availableAp >= preview.apCost;
@@ -80,10 +103,12 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{target.name}</strong>
               {target.isBoss && <span className="tac-pill tac-pill-crimson">BOSS</span>}
+              <span className={`tac-pill ${alertBadge.className}`}>{alertBadge.label}</span>
               <span className="tac-pill tac-pill-cyan">{targetArmorLabel}</span>
             </div>
             <div className="slot-item-sub mono">
-              {preview.distanceTiles} tiles · {getCoverLabel(preview.coverLevel)}
+              {preview.distanceTiles} tiles · {getCoverLabel(preview.coverLevel)} · Facing{' '}
+              {getFacingLabel(target.facing)}
               {ammoDef ? ` · ${ammoDef.shortName}` : ''}
             </div>
           </div>

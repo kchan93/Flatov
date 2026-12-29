@@ -1,7 +1,9 @@
-import { BASE_OPERATOR_LIMBS, getLevelBonuses, getLevelFromXp } from '../data/roles';
+import { sanitizePerks } from '../data/perks';
+import { getLevelFromXp, getOperatorLimbMaxHp } from '../data/roles';
 import type { CampaignState, RaidSummary } from '../types/campaign';
 import type { EntityId, ItemDefId, ItemInstanceId } from '../types/common';
 import type { ItemInstance } from '../types/items';
+import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorState } from '../types/unit';
 import { cloneCampaignState, cloneItemInstance, cloneLimbs, cloneLoadout } from './factory';
 
@@ -84,32 +86,32 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
   return { ids, nextSeq };
 }
 
-function createInjuredReturnLimbs(thoraxMaxHp: number): Record<LimbZone, LimbState> {
+function createInjuredReturnLimbs(maxHps: Record<LimbZone, number>): Record<LimbZone, LimbState> {
   return {
     HEAD: {
-      hp: Math.min(INJURED_RETURN_HEAD_HP, BASE_OPERATOR_LIMBS.HEAD),
-      maxHp: BASE_OPERATOR_LIMBS.HEAD,
+      hp: Math.min(INJURED_RETURN_HEAD_HP, maxHps.HEAD),
+      maxHp: maxHps.HEAD,
       bleeding: false,
       fractured: false,
       blacked: false,
     },
     THORAX: {
-      hp: Math.min(INJURED_RETURN_THORAX_HP, thoraxMaxHp),
-      maxHp: thoraxMaxHp,
+      hp: Math.min(INJURED_RETURN_THORAX_HP, maxHps.THORAX),
+      maxHp: maxHps.THORAX,
       bleeding: false,
       fractured: false,
       blacked: false,
     },
     ARMS: {
-      hp: Math.min(INJURED_RETURN_ARMS_HP, BASE_OPERATOR_LIMBS.ARMS),
-      maxHp: BASE_OPERATOR_LIMBS.ARMS,
+      hp: Math.min(INJURED_RETURN_ARMS_HP, maxHps.ARMS),
+      maxHp: maxHps.ARMS,
       bleeding: false,
       fractured: true,
       blacked: false,
     },
     LEGS: {
-      hp: Math.min(INJURED_RETURN_LEGS_HP, BASE_OPERATOR_LIMBS.LEGS),
-      maxHp: BASE_OPERATOR_LIMBS.LEGS,
+      hp: Math.min(INJURED_RETURN_LEGS_HP, maxHps.LEGS),
+      maxHp: maxHps.LEGS,
       bleeding: false,
       fractured: true,
       blacked: false,
@@ -163,18 +165,21 @@ export function applyRaidResult(
 
       op.xp += gainedXp;
       op.level = Math.max(oldLevel, getLevelFromXp(op.xp));
+      op.perks = sanitizePerks(op.level, op.perks);
 
-      const newThoraxBonus = getLevelBonuses(op.level).thoraxHpBonus;
-      const expectedThoraxMax = BASE_OPERATOR_LIMBS.THORAX + newThoraxBonus;
+      const expectedMax = getOperatorLimbMaxHp(op.level, op.perks);
 
       if (returned?.limbs) {
         op.limbs = cloneLimbs(returned.limbs);
       }
-      if (op.limbs.THORAX.maxHp < expectedThoraxMax) {
-        const appliedDelta = expectedThoraxMax - op.limbs.THORAX.maxHp;
-        op.limbs.THORAX.maxHp = expectedThoraxMax;
-        if (!op.limbs.THORAX.blacked && op.limbs.THORAX.hp > 0) {
-          op.limbs.THORAX.hp = Math.min(expectedThoraxMax, op.limbs.THORAX.hp + appliedDelta);
+      for (const zone of LIMB_ZONES) {
+        const limb = op.limbs[zone];
+        if (limb.maxHp < expectedMax[zone]) {
+          const appliedDelta = expectedMax[zone] - limb.maxHp;
+          limb.maxHp = expectedMax[zone];
+          if (!limb.blacked && limb.hp > 0) {
+            limb.hp = Math.min(expectedMax[zone], limb.hp + appliedDelta);
+          }
         }
       }
 
@@ -215,9 +220,10 @@ export function applyRaidResult(
 
       op.xp += gainedXp;
       op.level = Math.max(oldLevel, getLevelFromXp(op.xp));
+      op.perks = sanitizePerks(op.level, op.perks);
 
-      const newThoraxMax = BASE_OPERATOR_LIMBS.THORAX + getLevelBonuses(op.level).thoraxHpBonus;
-      op.limbs = createInjuredReturnLimbs(newThoraxMax);
+      const expectedMax = getOperatorLimbMaxHp(op.level, op.perks);
+      op.limbs = createInjuredReturnLimbs(expectedMax);
       op.analgesiaTurns = 0;
       op.loadout = {
         weapon: null,

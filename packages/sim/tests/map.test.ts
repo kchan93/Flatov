@@ -548,4 +548,70 @@ describe('pathfinding and locked AP costs', () => {
     );
     expect(blocked).toBeNull();
   });
+
+  it('applies walkApDiscount to walking and stairs when not overweight and keeps A* exact', () => {
+    const a: Tile = {
+      pos: { x: 1, y: 1, z: 0 },
+      walkable: true,
+      hasFloor: true,
+      surface: 'concrete',
+      edges: { N: 'open', E: 'open', S: 'open', W: 'open' },
+      stairTo: { x: 1, y: 1, z: 1 },
+    };
+    const ortho: Tile = { ...a, pos: { x: 2, y: 1, z: 0 }, stairTo: undefined };
+    const diag: Tile = { ...a, pos: { x: 2, y: 2, z: 0 }, stairTo: undefined };
+    const stair: Tile = { ...a, pos: { x: 1, y: 1, z: 1 }, stairTo: { x: 1, y: 1, z: 0 } };
+
+    expect(getMoveStepApCost(a, ortho, { walkApDiscount: 1 })).toBe(1);
+    expect(getMoveStepApCost(a, diag, { walkApDiscount: 1 })).toBe(2);
+    expect(getMoveStepApCost(a, stair, { walkApDiscount: 1 })).toBe(2);
+
+    // Overweight disables walkApDiscount.
+    expect(getMoveStepApCost(a, ortho, { walkApDiscount: 1, overweight: true })).toBe(2);
+    expect(getMoveStepApCost(a, diag, { walkApDiscount: 1, overweight: true })).toBe(3);
+
+    // Blacked legs penalty still stacks, and analgesia suppresses it.
+    expect(getMoveStepApCost(a, ortho, { walkApDiscount: 1, blackedLegs: true })).toBe(2);
+    expect(
+      getMoveStepApCost(a, ortho, {
+        walkApDiscount: 1,
+        blackedLegs: true,
+        analgesiaActive: true,
+      })
+    ).toBe(1);
+
+    const map = makeEmptyTestMap(6, 6, 2);
+    map.tiles[1]![2]![2]!.walkable = true;
+    map.tiles[1]![2]![2]!.hasFloor = true;
+    map.tiles[1]![2]![3]!.walkable = true;
+    map.tiles[1]![2]![3]!.hasFloor = true;
+    map.tiles[0]![2]![1]!.stairTo = { x: 2, y: 2, z: 1 };
+    map.tiles[1]![2]![2]!.stairTo = { x: 1, y: 2, z: 0 };
+    setMirroredEdge(map, { x: 0, y: 2, z: 0 }, 'E', 'door_closed');
+
+    // (0,2,0) -> (1,2,0) [1] -> stair (2,2,1) [2] -> (3,2,1) [1] = 4 AP
+    const discounted = findPath(
+      map,
+      { x: 0, y: 2, z: 0 },
+      { x: 3, y: 2, z: 1 },
+      { allowClosedDoors: true, walkApDiscount: 1 }
+    );
+    expect(discounted).not.toBeNull();
+    expect(discounted!.totalAp).toBe(4);
+    expect(discounted!.path).toEqual([
+      { x: 0, y: 2, z: 0 },
+      { x: 1, y: 2, z: 0 },
+      { x: 2, y: 2, z: 1 },
+      { x: 3, y: 2, z: 1 },
+    ]);
+
+    const reachable = getReachableTiles(map, { x: 0, y: 2, z: 0 }, 4, {
+      allowClosedDoors: true,
+      walkApDiscount: 1,
+    });
+    const goalReach = reachable.find((r) => posKey(r.pos) === posKey({ x: 3, y: 2, z: 1 }));
+    expect(goalReach).toBeDefined();
+    expect(goalReach!.apCost).toBe(4);
+    expect(goalReach!.path).toEqual(discounted!.path);
+  });
 });

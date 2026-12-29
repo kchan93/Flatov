@@ -45,6 +45,7 @@ export function App() {
         onClinicHealOperator={ctrl.clinicHealOperator}
         onClinicHealAll={ctrl.clinicHealAll}
         onClaimContract={ctrl.claimContract}
+        onSelectPerk={ctrl.selectPerk}
         onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
         onResetCampaign={ctrl.resetCampaign}
       />

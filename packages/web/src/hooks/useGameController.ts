@@ -7,6 +7,7 @@ import {
   getClinicHealCost,
   getItemSellPrice,
   getOperatorEncumbrance,
+  getPerkModifiers,
   getReachableTiles,
   getSquadClinicHealCost,
   isEmergencyGrantEligible,
@@ -35,6 +36,7 @@ import type {
   ModSlot,
   MovePreview,
   OperatorRosterEntry,
+  PerkId,
   RaidCommand,
   RaidState,
   ShotPreview,
@@ -117,6 +119,7 @@ export interface GameController {
   clinicHealOperator: (operatorId: EntityId) => void;
   clinicHealAll: () => void;
   claimContract: () => void;
+  selectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   claimEmergencyGrant: () => void;
   resetCampaign: () => void;
 
@@ -541,6 +544,7 @@ export function useGameController(): GameController {
       fracturedLegs: activeOperator.limbs.LEGS.fractured,
       blackedLegs: activeOperator.limbs.LEGS.blacked,
       analgesiaActive: activeOperator.analgesiaTurns > 0,
+      walkApDiscount: getPerkModifiers(activeOperator.perks).walkApDiscount,
       occupiedKeys,
     });
     return tiles.map((tile) => ({ pos: tile.pos, apCost: tile.apCost }));
@@ -978,6 +982,15 @@ export function useGameController(): GameController {
   const claimContract = useCallback(() => {
     dispatchCampaign({ type: 'CLAIM_CONTRACT' });
   }, [dispatchCampaign]);
+
+  const selectPerk = useCallback(
+    (operatorId: EntityId, perkId: PerkId) => {
+      if (dispatchCampaign({ type: 'SELECT_PERK', operatorId, perkId })) {
+        showNotice('Perk unlocked!', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
 
   const claimEmergencyGrant = useCallback(() => {
     dispatchCampaign({ type: 'EMERGENCY_GRANT' });
@@ -1478,6 +1491,7 @@ export function useGameController(): GameController {
     clinicHealOperator,
     clinicHealAll,
     claimContract,
+    selectPerk,
     claimEmergencyGrant,
     resetCampaign,
     setFloorMode,

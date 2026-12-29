@@ -1,4 +1,5 @@
 import { getArmorDef, getModDef } from '../data/catalog';
+import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS, getLevelBonuses } from '../data/roles';
 import { nextRange, rollBp } from '../rng';
 import type { RngState } from '../rng';
@@ -7,7 +8,7 @@ import type { AmmoDef, ArmorDef, ItemInstance, WeaponDef } from '../types/items'
 import type { CoverLevel } from '../types/map';
 import type { LimbOdds, ShotModifier } from '../types/raid';
 import { LIMB_ZONES } from '../types/unit';
-import type { FireMode, LimbState, LimbZone, UnitState } from '../types/unit';
+import type { FireMode, LimbState, LimbZone, PerkId, UnitState } from '../types/unit';
 import { getGunshotNoiseRadius, isWeaponSuppressed } from './noise';
 
 export const MIN_HIT_CHANCE_BP: BasisPoints = 500;
@@ -285,6 +286,7 @@ export interface ShotContextInput {
   hasLos?: boolean;
   /** Caps shots fired in a burst when the weapon has fewer rounds left than `burstCount`. */
   availableRounds?: number;
+  isOverwatchReaction?: boolean;
 }
 
 export interface ShotBreakdown {
@@ -306,15 +308,31 @@ export interface ShotBreakdown {
   modifiers: ShotModifier[];
 }
 
-function getFireModeMeta(
+export function getShotApCost(
   weaponDef: WeaponDef,
-  mode: FireMode
-): { ok: boolean; error?: string; apCost: number; shotsFired: number } {
+  mode: FireMode,
+  perks?: readonly PerkId[]
+): number {
+  const discount = getPerkModifiers(perks).shotApDiscount;
   if (mode === 'SNAP') {
-    return { ok: true, apCost: weaponDef.snapAp, shotsFired: 1 };
+    return discount > 0 ? Math.max(2, weaponDef.snapAp - discount) : weaponDef.snapAp;
   }
   if (mode === 'AIMED') {
-    return { ok: true, apCost: weaponDef.aimedAp, shotsFired: 1 };
+    return discount > 0 ? Math.max(2, weaponDef.aimedAp - discount) : weaponDef.aimedAp;
+  }
+  return weaponDef.burstAp;
+}
+
+function getFireModeMeta(
+  weaponDef: WeaponDef,
+  mode: FireMode,
+  perks?: readonly PerkId[]
+): { ok: boolean; error?: string; apCost: number; shotsFired: number } {
+  if (mode === 'SNAP') {
+    return { ok: true, apCost: getShotApCost(weaponDef, mode, perks), shotsFired: 1 };
+  }
+  if (mode === 'AIMED') {
+    return { ok: true, apCost: getShotApCost(weaponDef, mode, perks), shotsFired: 1 };
   }
   if (weaponDef.burstCount <= 0 || weaponDef.burstAp <= 0) {
     return {
@@ -333,7 +351,13 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
   const distanceTiles = integerDistanceTiles(attacker.pos, defender.pos);
   const noiseRadius = getGunshotNoiseRadius(weaponDef, attacker.loadout.weapon);
   const suppressed = isWeaponSuppressed(attacker.loadout.weapon);
-  const modeMeta = getFireModeMeta(weaponDef, mode);
+  const perkMods = getPerkModifiers(attacker.perks);
+  const effPenPower = ammoDef.penPower + perkMods.armorPenBonus;
+  const effFleshDamage =
+    perkMods.fleshDamageMultBp !== 10000
+      ? Math.max(1, Math.floor((ammoDef.fleshDamage * perkMods.fleshDamageMultBp) / 10000))
+      : ammoDef.fleshDamage;
+  const modeMeta = getFireModeMeta(weaponDef, mode, attacker.perks);
   const weights = getCoverLimbWeights(coverLevel);
 
   const limbOdds: LimbOdds[] = [];
@@ -345,24 +369,24 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     const armor = getProtectingArmor(defender.loadout.helmet, defender.loadout.vest, zone);
     let armorClass = 0;
     let penChanceBp = 10000;
-    let expectedFleshDamage = ammoDef.fleshDamage;
+    let expectedFleshDamage = effFleshDamage;
     let expectedBluntDamage = 0;
 
     if (armor) {
       armorClass = armor.def.armorClass;
       penChanceBp = computeArmorPenChanceBp(
-        ammoDef.penPower,
+        effPenPower,
         armor.def.armorClass,
         armor.durability,
         armor.maxDurability
       );
       expectedFleshDamage = Math.max(
         1,
-        Math.floor((ammoDef.fleshDamage * PEN_FLESH_AVG_BP) / 10000)
+        Math.floor((effFleshDamage * PEN_FLESH_AVG_BP) / 10000)
       );
       expectedBluntDamage = Math.max(
         MIN_BLUNT_DAMAGE,
-        Math.floor((ammoDef.fleshDamage * BLUNT_DAMAGE_BP) / 10000)
+        Math.floor((effFleshDamage * BLUNT_DAMAGE_BP) / 10000)
       );
     }
 
@@ -453,6 +477,19 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
   if (levelAccBonus !== 0) {
     rawAccBp += levelAccBonus;
     modifiers.push({ label: `Lv ${attacker.level}`, bp: levelAccBonus });
+  }
+
+  // Operator perk accuracy bonuses.
+  if (perkMods.accuracyBonusBp !== 0) {
+    rawAccBp += perkMods.accuracyBonusBp;
+    modifiers.push({ label: 'Deadeye', bp: perkMods.accuracyBonusBp });
+  }
+  if (
+    perkMods.aimedAndOverwatchAccBonusBp !== 0 &&
+    (mode === 'AIMED' || input.isOverwatchReaction)
+  ) {
+    rawAccBp += perkMods.aimedAndOverwatchAccBonusBp;
+    modifiers.push({ label: 'Iron Nerves', bp: perkMods.aimedAndOverwatchAccBonusBp });
   }
 
   // Enemy template accuracy bonus.
@@ -696,6 +733,13 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
     };
   }
 
+  const perkMods = getPerkModifiers(input.attacker.perks);
+  const effPenPower = input.ammoDef.penPower + perkMods.armorPenBonus;
+  const effFleshDamage =
+    perkMods.fleshDamageMultBp !== 10000
+      ? Math.max(1, Math.floor((input.ammoDef.fleshDamage * perkMods.fleshDamageMultBp) / 10000))
+      : input.ammoDef.fleshDamage;
+
   const rounds: ShotRoundResult[] = [];
   let killed = false;
 
@@ -745,7 +789,7 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
     if (armor) {
       armorClass = armor.def.armorClass;
       const penChanceBp = computeArmorPenChanceBp(
-        input.ammoDef.penPower,
+        effPenPower,
         armor.def.armorClass,
         armor.durability,
         armor.maxDurability
@@ -762,7 +806,7 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
         nextRng = dmgMultRoll.next;
         fleshDamage = Math.max(
           1,
-          Math.floor((input.ammoDef.fleshDamage * dmgMultRoll.value) / 10000)
+          Math.floor((effFleshDamage * dmgMultRoll.value) / 10000)
         );
         damageToApply = fleshDamage;
       } else {
@@ -770,7 +814,7 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
         armorDurabilityAfter = Math.max(0, armor.durability - input.ammoDef.armorDamage);
         bluntDamage = Math.max(
           MIN_BLUNT_DAMAGE,
-          Math.floor((input.ammoDef.fleshDamage * BLUNT_DAMAGE_BP) / 10000)
+          Math.floor((effFleshDamage * BLUNT_DAMAGE_BP) / 10000)
         );
         damageToApply = bluntDamage;
       }
@@ -786,7 +830,7 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
         defenderVest = updatedArmor;
       }
     } else {
-      fleshDamage = input.ammoDef.fleshDamage;
+      fleshDamage = effFleshDamage;
       damageToApply = fleshDamage;
     }
 

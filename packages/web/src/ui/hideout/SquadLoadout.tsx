@@ -3,6 +3,7 @@ import {
   AMMO_DEFS,
   BASE_LOOT_POUCH_SLOTS,
   BASE_POCKET_SLOTS,
+  PERK_TIERS,
   XP_LEVEL_THRESHOLDS,
   getAmmoDef,
   getArmorDef,
@@ -10,14 +11,20 @@ import {
   getBackpackDef,
   getItemInstanceWeightG,
   getItemSlotSize,
+  getLevelBonuses,
   getLoadoutWeightG,
   getMagDef,
   getMedDef,
   getModDef,
+  getOperatorMaxAp,
   getOperatorMaxCarryCapacityG,
   getOperatorRigSpace,
+  getOperatorVisionRange,
+  getPerkDef,
+  getPerkModifiers,
   getRigDef,
   getRoleDef,
+  getUnspentPerkTiers,
   getWeaponDef,
 } from '@flatov/sim';
 import type {
@@ -30,6 +37,7 @@ import type {
   LoadoutBucket,
   ModSlot,
   OperatorRosterEntry,
+  PerkId,
   ReloadMode,
 } from '@flatov/sim';
 import { MiniLimbSvg } from '../raid/LimbDoll';
@@ -53,6 +61,7 @@ export interface SquadLoadoutProps {
   onMoveItemToStash: (operatorId: EntityId, itemId: ItemInstanceId, bucket: LoadoutBucket) => void;
   onAttachMod: (operatorId: EntityId, modItemId: ItemInstanceId, weaponItemId: ItemInstanceId) => void;
   onDetachMod: (operatorId: EntityId, slot: ModSlot, weaponItemId: ItemInstanceId) => void;
+  onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
 }
 
 function xpProgressPct(xp: number, level: number): number {
@@ -91,6 +100,7 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   onMoveItemToStash,
   onAttachMod,
   onDetachMod,
+  onSelectPerk,
 }) => {
   const [modDrawerOpen, setModDrawerOpen] = useState(false);
   const [selectedAmmoByMagId, setSelectedAmmoByMagId] = useState<Record<string, ItemDefId>>({});
@@ -103,6 +113,16 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   }
 
   const roleDef = getRoleDef(selectedOp.role);
+  const levelBonuses = getLevelBonuses(selectedOp.level);
+  const perkMods = getPerkModifiers(selectedOp.perks);
+  const maxAp = getOperatorMaxAp(selectedOp.level, selectedOp.perks);
+  const totalAccBp = roleDef.accuracyBonusBp + levelBonuses.accuracyBonusBp + perkMods.accuracyBonusBp;
+  const walkOrthoAp = Math.max(1, 2 - perkMods.walkApDiscount);
+  const walkDiagAp = Math.max(1, 3 - perkMods.walkApDiscount);
+  const nextLv = selectedOp.level < 5 ? selectedOp.level + 1 : null;
+  const nextXp = nextLv ? (XP_LEVEL_THRESHOLDS[nextLv - 1] ?? 1000) : null;
+  const nextApGain = nextLv ? getLevelBonuses(nextLv).maxApBonus - levelBonuses.maxApBonus : 0;
+
   const weightG = getLoadoutWeightG(
     selectedOp.loadout,
     campaign.reloadMode === 'pool' ? selectedOp.poolLoadedAmmoDefId : undefined,
@@ -111,15 +131,16 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   const maxWeightG = getOperatorMaxCarryCapacityG(
     selectedOp.role,
     selectedOp.level,
-    selectedOp.loadout
+    selectedOp.loadout,
+    selectedOp.perks
   );
   const weightPct = maxWeightG > 0 ? (weightG / maxWeightG) * 100 : 0;
   const weightTier = weightPct > 100 ? 'OVERWEIGHT' : weightPct > 70 ? 'HEAVY' : 'NORMAL';
   const weightColor = weightPct > 100 ? 'crimson' : weightPct > 70 ? 'amber' : 'emerald';
 
-  const rigSpace = getOperatorRigSpace(selectedOp.loadout);
+  const rigSpace = getOperatorRigSpace(selectedOp.loadout, selectedOp.perks);
   const rigPct = rigSpace.maxSlots > 0 ? (rigSpace.usedSlots / rigSpace.maxSlots) * 100 : 0;
-  const packSlots = getBackpackCapacitySlots(selectedOp.loadout);
+  const packSlots = getBackpackCapacitySlots(selectedOp.loadout, selectedOp.perks);
 
   const weapon = selectedOp.loadout.weapon;
   const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
@@ -129,6 +150,11 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
   const opticDef = weapon?.attachedMods?.optic
     ? getModDef(weapon.attachedMods.optic.defId)
     : undefined;
+  const visionRange = getOperatorVisionRange(
+    selectedOp.role,
+    opticDef?.visionBonus ?? 0,
+    selectedOp.perks
+  );
 
   const helmet = selectedOp.loadout.helmet;
   const helmetDef = helmet ? getArmorDef(helmet.defId) : undefined;
@@ -190,8 +216,9 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
           const rDef = getRoleDef(op.role);
           const isSelected = op.id === selectedOp.id;
           const opPct = xpProgressPct(op.xp, op.level);
-          const opRig = getOperatorRigSpace(op.loadout);
-          const opPackMax = getBackpackCapacitySlots(op.loadout);
+          const opRig = getOperatorRigSpace(op.loadout, op.perks);
+          const opPackMax = getBackpackCapacitySlots(op.loadout, op.perks);
+          const opUnspent = getUnspentPerkTiers(op.level, op.perks).length;
           return (
             <button
               key={op.id}
@@ -213,6 +240,7 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                 <div className="weight-meter-row">
                   <span className="mono text-amber" style={{ fontSize: 10 }}>
                     Lv {op.level}
+                    {opUnspent > 0 ? ` · +${opUnspent} PERK` : ''}
                   </span>
                   <span className="mono dim" style={{ fontSize: 10 }}>
                     {op.xp} XP
@@ -289,6 +317,111 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
               <span className="tac-pill tac-pill-emerald mono">
                 Backpack: {packSlots} loot slots
               </span>
+            </div>
+          </div>
+
+          {/* Level Bonuses & Selectable Perks */}
+          <div className="slot-card tac-panel">
+            <div className="slot-header">
+              <span className="tac-section-title">Level &amp; Perks</span>
+              <span className="mono text-amber" style={{ fontSize: 11, fontWeight: 700 }}>
+                Lv {selectedOp.level} · {selectedOp.xp} XP
+              </span>
+            </div>
+
+            <div className="op-stat-chips mono">
+              <span className="tac-pill tac-pill-cyan">Max AP: {maxAp}</span>
+              <span className="tac-pill tac-pill-emerald">
+                Base Acc: +{Math.round(totalAccBp / 100)}%
+              </span>
+              <span
+                className={`tac-pill ${perkMods.walkApDiscount > 0 ? 'tac-pill-emerald' : 'tac-pill-muted'}`}
+              >
+                Walk AP: {walkOrthoAp}/{walkDiagAp}
+              </span>
+              <span className="tac-pill tac-pill-muted">Vision: {visionRange}t</span>
+              <span className="tac-pill tac-pill-muted">
+                Thorax HP: {selectedOp.limbs.THORAX.maxHp}
+              </span>
+            </div>
+
+            {nextLv && nextXp !== null && (
+              <div className="slot-item-sub mono">
+                Next (Lv {nextLv} @ {nextXp} XP): +4% Acc, +5 Thorax HP, +1 kg Carry
+                {nextApGain > 0 ? `, +${nextApGain} Max AP` : ''}, +1 Perk choice
+              </div>
+            )}
+
+            <div className="perk-tier-list">
+              {PERK_TIERS.map((tierDef) => {
+                const unlocked = selectedOp.level >= tierDef.unlockLevel;
+                const pickedId = selectedOp.perks?.find(
+                  (id) => getPerkDef(id)?.tier === tierDef.tier
+                );
+                return (
+                  <div key={tierDef.tier} className="perk-tier-row">
+                    <div className="perk-tier-head">
+                      <span className="mono" style={{ fontSize: 11, fontWeight: 700 }}>
+                        TIER {tierDef.tier} · LV {tierDef.unlockLevel}
+                      </span>
+                      {pickedId ? (
+                        <span className="tac-pill tac-pill-emerald">ACTIVE</span>
+                      ) : unlocked ? (
+                        <span className="tac-pill tac-pill-amber">CHOOSE 1</span>
+                      ) : (
+                        <span className="tac-pill tac-pill-muted">LOCKED</span>
+                      )}
+                    </div>
+                    <div className="perk-choice-grid">
+                      {tierDef.choices.map((perk) => {
+                        const isPicked = pickedId === perk.id;
+                        const isDimmed = Boolean(pickedId && !isPicked);
+                        return (
+                          <div
+                            key={perk.id}
+                            className={`perk-card${isPicked ? ' active' : ''}${
+                              !unlocked ? ' locked' : isDimmed ? ' dimmed' : ''
+                            }`}
+                          >
+                            <div className="perk-card-top">
+                              <strong style={{ fontSize: 12 }}>{perk.name}</strong>
+                              <span
+                                className={`tac-pill ${
+                                  isPicked
+                                    ? 'tac-pill-emerald'
+                                    : unlocked && !isDimmed
+                                      ? 'tac-pill-cyan'
+                                      : 'tac-pill-muted'
+                                }`}
+                              >
+                                {perk.shortEffect}
+                              </span>
+                            </div>
+                            <div className="slot-item-sub" style={{ fontSize: 11 }}>
+                              {perk.description}
+                            </div>
+                            {unlocked && !pickedId && (
+                              <button
+                                type="button"
+                                className="tac-btn tac-btn-sm tac-btn-primary"
+                                style={{ alignSelf: 'flex-start', marginTop: 4 }}
+                                onClick={() => onSelectPerk(selectedOp.id, perk.id)}
+                              >
+                                Pick Perk
+                              </button>
+                            )}
+                            {!unlocked && (
+                              <span className="mono dim" style={{ fontSize: 10 }}>
+                                Unlocks Lv {tierDef.unlockLevel}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

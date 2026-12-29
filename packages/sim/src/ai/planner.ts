@@ -1,9 +1,11 @@
 import {
+  ENEMY_PROXIMITY_DETECT_SQ,
   MIN_OVERWATCH_AP,
   computeShotBreakdown,
   getLoadedAmmoState,
   getMedApCost,
   getReloadApCost,
+  isInForwardVisionCone,
   isInOverwatchCone,
 } from '../combat';
 import { getAmmoDef, getMagDef, getMedDef, getWeaponDef, isMagCompatibleWithWeapon } from '../data/catalog';
@@ -75,20 +77,37 @@ export function getSortedActiveEnemies(state: RaidState): EnemyState[] {
     .sort((a, b) => compareIds(a.id, b.id));
 }
 
-function getVisibleOperators(state: RaidState, enemy: EnemyState): OperatorState[] {
+export function canEnemySeePos(
+  map: MapGrid,
+  enemy: Pick<EnemyState, 'pos' | 'facing' | 'visionRange' | 'aiState'>,
+  targetPos: Vec3
+): boolean {
+  const dx = Math.trunc(targetPos.x) - Math.trunc(enemy.pos.x);
+  const dy = Math.trunc(targetPos.y) - Math.trunc(enemy.pos.y);
+  const dz = Math.trunc(targetPos.z) - Math.trunc(enemy.pos.z);
   const rangeSq = enemy.visionRange * enemy.visionRange;
+  if (dx * dx + dy * dy + dz * dz > rangeSq) {
+    return false;
+  }
+  if (!hasLineOfSight(map, enemy.pos, targetPos)) {
+    return false;
+  }
+  if (enemy.aiState === 'PATROL') {
+    if (dz === 0 && dx * dx + dy * dy <= ENEMY_PROXIMITY_DETECT_SQ) {
+      return true;
+    }
+    return isInForwardVisionCone(enemy.pos, enemy.facing, targetPos);
+  }
+  return true;
+}
+
+function getVisibleOperators(state: RaidState, enemy: EnemyState): OperatorState[] {
   const visible: OperatorState[] = [];
   for (const op of state.operators) {
     if (op.status !== 'ACTIVE') {
       continue;
     }
-    const dx = op.pos.x - enemy.pos.x;
-    const dy = op.pos.y - enemy.pos.y;
-    const dz = op.pos.z - enemy.pos.z;
-    if (dx * dx + dy * dy + dz * dz > rangeSq) {
-      continue;
-    }
-    if (hasLineOfSight(state.map, enemy.pos, op.pos)) {
+    if (canEnemySeePos(state.map, enemy, op.pos)) {
       visible.push(op);
     }
   }

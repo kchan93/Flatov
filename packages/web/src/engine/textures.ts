@@ -1,5 +1,6 @@
-import { Graphics, Text } from 'pixi.js';
+import { Container, Graphics, Text } from 'pixi.js';
 import type {
+  AiState,
   CameraRot,
   ContainerKind,
   CoverLevel,
@@ -597,6 +598,7 @@ export interface UnitTokenOptions {
   role?: OperatorRole;
   archetype?: EnemyArchetype;
   isBoss?: boolean;
+  aiState?: AiState;
   isSelected: boolean;
   isTargeted: boolean;
   hpRatio: number;
@@ -610,10 +612,11 @@ export interface UnitTokenOptions {
   badgeText: string;
 }
 
-export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Text {
+export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
   const color = opts.isOperator
     ? getRoleColor(opts.role ?? 'rifleman')
     : getEnemyColor(opts.archetype ?? 'scav');
+  const aiState = !opts.isOperator ? (opts.aiState ?? 'PATROL') : undefined;
 
   // Ground shadow
   g.ellipse(0, 1, 13, 6.5).fill({ color: 0x000000, alpha: 0.45 });
@@ -630,22 +633,41 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Text {
     g.ellipse(0, 1, 18, 9.5).stroke({ width: 1.5, color: PALETTE.overlay.overwatch, alpha: 0.75 });
   }
 
-  // Facing direction wedge in camera space
+  // Upgraded facing direction chevron in camera space
   const { rdx, rdy } = rotateFacingForCamera(opts.facing.x, opts.facing.y, opts.cameraRot);
   const fScreenX = rdx - rdy;
   const fScreenY = (rdx + rdy) * 0.5;
   const fLen = Math.hypot(fScreenX, fScreenY);
+  const ux = fLen > 0.01 ? fScreenX / fLen : 1;
+  const uy = fLen > 0.01 ? fScreenY / fLen : 0;
+
   if (fLen > 0.01) {
-    const ux = fScreenX / fLen;
-    const uy = fScreenY / fLen;
-    const tipX = ux * 18;
-    const tipY = 1 + uy * 11;
-    const perpX = -uy * 4.5;
-    const perpY = ux * 2.5;
-    g.poly([tipX, tipY, ux * 10 + perpX, 1 + uy * 6 + perpY, ux * 10 - perpX, 1 + uy * 6 - perpY]).fill({
-      color: opts.overwatchActive ? PALETTE.overlay.overwatch : color,
-      alpha: 0.9,
-    });
+    const facingColor = opts.overwatchActive
+      ? PALETTE.overlay.overwatch
+      : !opts.isOperator
+        ? aiState === 'COMBAT'
+          ? 0xef4444
+          : aiState === 'INVESTIGATING'
+            ? 0xf59e0b
+            : 0x2dd4bf
+        : color;
+    const tipX = ux * 24;
+    const tipY = 1 + uy * 14;
+    const baseDist = 12;
+    const perpX = -uy * 5.5;
+    const perpY = ux * 3.1;
+    g.poly([
+      tipX,
+      tipY,
+      ux * baseDist + perpX,
+      1 + uy * (baseDist * 0.6) + perpY,
+      ux * (baseDist + 2.5),
+      1 + uy * ((baseDist + 2.5) * 0.6),
+      ux * baseDist - perpX,
+      1 + uy * (baseDist * 0.6) - perpY,
+    ])
+      .fill({ color: facingColor, alpha: 0.95 })
+      .stroke({ width: 1.2, color: 0x0b0f14, alpha: 0.95 });
   }
 
   // Body capsule silhouette
@@ -660,14 +682,17 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Text {
     .fill({ color: opts.isBoss ? 0x261219 : 0x24303e })
     .stroke({ width: 1.6, color: opts.isBoss ? PALETTE.overlay.bossCrown : color });
 
-  // Weapon silhouette bar pointing toward facing (or right by default)
-  const dirSign = fLen > 0.01 && fScreenX < -0.1 ? -1 : 1;
-  g.moveTo(dirSign * 4, -bodyH + 10)
-    .lineTo(dirSign * 14, -bodyH + 7)
-    .stroke({ width: 2.6, color: 0x0f172a, cap: 'round' });
-  g.moveTo(dirSign * 4, -bodyH + 10)
-    .lineTo(dirSign * 13, -bodyH + 7.2)
-    .stroke({ width: 1.4, color: 0xcbd5e1, cap: 'round' });
+  // True 2D directional weapon barrel aligned with facing vector
+  const wStartX = ux * 3;
+  const wStartY = -bodyH + 10 + uy * 1.5;
+  const wEndX = ux * 15;
+  const wEndY = -bodyH + 10 + uy * 7.5;
+  g.moveTo(wStartX, wStartY)
+    .lineTo(wEndX, wEndY)
+    .stroke({ width: 2.8, color: 0x0f172a, cap: 'round' });
+  g.moveTo(wStartX, wStartY)
+    .lineTo(wEndX * 0.95, wEndY + (wStartY - wEndY) * 0.05)
+    .stroke({ width: 1.5, color: 0xe2e8f0, cap: 'round' });
 
   // Boss chevron crown
   if (opts.isBoss) {
@@ -702,6 +727,8 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Text {
       .stroke({ width: 0.8, color: 0x0b0f14 });
   }
 
+  const labelGroup = new Container();
+
   const label = new Text({
     text: opts.badgeText,
     style: {
@@ -713,5 +740,52 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Text {
   });
   label.anchor.set(0.5, 1);
   label.position.set(0, barY - 1);
-  return label;
+  labelGroup.addChild(label);
+
+  // Enemy alert status marker above badge (! combat, ? investigating, teal dot patrol)
+  if (!opts.isOperator && aiState) {
+    const markerY = barY - 21;
+    if (aiState === 'COMBAT') {
+      g.circle(0, markerY, 10.5).fill({ color: 0xef4444, alpha: 0.25 });
+      g.circle(0, markerY, 7.5)
+        .fill({ color: 0xef4444 })
+        .stroke({ width: 1.4, color: 0x0b0f14 });
+      const bang = new Text({
+        text: '!',
+        style: {
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          fontSize: 11,
+          fontWeight: '900',
+          fill: 0xffffff,
+        },
+      });
+      bang.anchor.set(0.5, 0.5);
+      bang.position.set(0, markerY + 0.5);
+      labelGroup.addChild(bang);
+    } else if (aiState === 'INVESTIGATING') {
+      g.circle(0, markerY, 10.5).fill({ color: 0xf59e0b, alpha: 0.22 });
+      g.circle(0, markerY, 7.5)
+        .fill({ color: 0xf59e0b })
+        .stroke({ width: 1.4, color: 0x0b0f14 });
+      const qmark = new Text({
+        text: '?',
+        style: {
+          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+          fontSize: 11,
+          fontWeight: '900',
+          fill: 0x0b0f14,
+        },
+      });
+      qmark.anchor.set(0.5, 0.5);
+      qmark.position.set(0, markerY + 0.5);
+      labelGroup.addChild(qmark);
+    } else {
+      g.circle(0, markerY, 6)
+        .fill({ color: 0x0f172a, alpha: 0.92 })
+        .stroke({ width: 1.6, color: 0x2dd4bf });
+      g.circle(0, markerY, 2.2).fill({ color: 0x2dd4bf });
+    }
+  }
+
+  return labelGroup;
 }

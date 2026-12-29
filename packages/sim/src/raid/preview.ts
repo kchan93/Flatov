@@ -1,10 +1,11 @@
-import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getOverwatchFireMode, isInOverwatchCone, NOISE_SPRINT, NOISE_STAIRS_SPRINT, NOISE_STAIRS_WALK, NOISE_WALK, NOISE_WALK_HEAVY, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
+import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getMoveStepNoise, getOverwatchFireMode, isInOverwatchCone, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
 import { getAmmoDef, getWeaponDef } from '../data/catalog';
 import {
   getItemInstanceWeightG,
   getOperatorBackpackSpace,
   getOperatorRigSpace,
 } from '../data/inventory';
+import { getPerkModifiers } from '../data/perks';
 import { getOperatorMaxCarryCapacityG } from '../data/roles';
 import { findPath, hasLineOfSight, posKey, resolveEffectiveCover } from '../map';
 import type { MoveCostOptions } from '../map';
@@ -132,15 +133,25 @@ export function getOperatorEncumbrance(
     }
   }
 
-  const rigSpace = getOperatorRigSpace(operator.loadout);
-  const backpackSpace = getOperatorBackpackSpace(operator.id, operator.loadout, squadLoot);
+  const rigSpace = getOperatorRigSpace(operator.loadout, operator.perks);
+  const backpackSpace = getOperatorBackpackSpace(
+    operator.id,
+    operator.loadout,
+    squadLoot,
+    operator.perks
+  );
 
   const maxWeightG = Math.max(
     1,
     Math.trunc(
       operator.carryCapacityG > 0
         ? operator.carryCapacityG
-        : getOperatorMaxCarryCapacityG(operator.role, operator.level, operator.loadout)
+        : getOperatorMaxCarryCapacityG(
+            operator.role,
+            operator.level,
+            operator.loadout,
+            operator.perks
+          )
     )
   );
   const ratioBp = Math.floor((carriedWeightG * 10000) / maxWeightG);
@@ -154,7 +165,7 @@ export function getOperatorEncumbrance(
     canSprint = false;
   } else if (ratioBp > 7000) {
     tier = 'HEAVY';
-    apPenalty = 2;
+    apPenalty = Math.max(0, 2 - getPerkModifiers(operator.perks).heavyApPenaltyReduction);
     canSprint = true;
   }
 
@@ -336,6 +347,7 @@ export function previewMove(
     analgesiaActive,
     allowClosedDoors: false,
     occupiedKeys,
+    walkApDiscount: isOperator ? getPerkModifiers(unit.perks).walkApDiscount : 0,
   };
 
   if (samePos(unit.pos, targetPos)) {
@@ -392,15 +404,12 @@ export function previewMove(
     if (isStair) {
       usesStairs = true;
     }
-    const stepNoise = isStair
-      ? sprint
-        ? NOISE_STAIRS_SPRINT
-        : NOISE_STAIRS_WALK
-      : sprint
-        ? NOISE_SPRINT
-        : isOperator && enc && enc.tier !== 'NORMAL'
-          ? NOISE_WALK_HEAVY
-          : NOISE_WALK;
+    const stepNoise = getMoveStepNoise(
+      isStair,
+      sprint,
+      Boolean(isOperator && enc && enc.tier !== 'NORMAL'),
+      isOperator ? unit.perks : undefined
+    );
     if (stepNoise > maxNoise) {
       maxNoise = stepNoise;
     }

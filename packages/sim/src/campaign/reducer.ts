@@ -17,6 +17,7 @@ import {
   getRigCapacitySlots,
   getRigUsedSlots,
 } from '../data/inventory';
+import { getPerkDef, sanitizePerks } from '../data/perks';
 import { fnv1a32 } from '../rng';
 import type {
   CampaignCommand,
@@ -355,7 +356,7 @@ function parseContractIndex(contractId: string): number {
 
 function spillRigOverflowToStash(next: CampaignState, op: OperatorRosterEntry): void {
   let guard = 0;
-  while (getRigUsedSlots(op.loadout) > getRigCapacitySlots(op.loadout) && guard < 128) {
+  while (getRigUsedSlots(op.loadout) > getRigCapacitySlots(op.loadout, op.perks) && guard < 128) {
     guard++;
     if (op.loadout.ammoPool.length > 0) {
       const removed = op.loadout.ammoPool.pop();
@@ -609,8 +610,8 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (moveQty <= 0 || moveQty > available) {
           return fail(state, `Invalid ammo quantity to move: ${moveQty}`);
         }
-        if (!canFitItemInRig(op.loadout, item, moveQty)) {
-          const space = getOperatorRigSpace(op.loadout);
+        if (!canFitItemInRig(op.loadout, item, moveQty, op.perks)) {
+          const space = getOperatorRigSpace(op.loadout, op.perks);
           return fail(
             state,
             `Not enough rig/pocket slots (${space.usedSlots}/${space.maxSlots}). Equip a larger rig.`
@@ -632,8 +633,8 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         return succeed(next);
       }
 
-      if (!canFitItemInRig(op.loadout, item)) {
-        const space = getOperatorRigSpace(op.loadout);
+      if (!canFitItemInRig(op.loadout, item, undefined, op.perks)) {
+        const space = getOperatorRigSpace(op.loadout, op.perks);
         return fail(
           state,
           `Not enough rig/pocket slots (${space.usedSlots}/${space.maxSlots}). Equip a larger rig.`
@@ -767,7 +768,7 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         }
 
         // Next create new stacks in the operator's rig while free slots permit.
-        while (remaining > 0 && getOperatorRigSpace(op.loadout).freeSlots >= Math.max(1, ammoDef.slotSize)) {
+        while (remaining > 0 && getOperatorRigSpace(op.loadout, op.perks).freeSlots >= Math.max(1, ammoDef.slotSize)) {
           const add = Math.min(maxStack, remaining);
           op.loadout.ammoPool.push(createItemInstance(ammoDefId, next.nextItemSeq, { quantity: add }));
           next.nextItemSeq++;
@@ -1012,6 +1013,48 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
 
       const nextIndex = parseContractIndex(next.contract.id) + 1;
       next.contract = createInitialContract(nextIndex);
+
+      return succeed(next);
+    }
+
+    case 'SELECT_PERK': {
+      const targetOp = state.roster.find((entry) => entry.id === cmd.operatorId);
+      if (!targetOp) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const perkDef = getPerkDef(cmd.perkId);
+      if (!perkDef) {
+        return fail(state, `Unknown perk: ${cmd.perkId}`);
+      }
+      if (targetOp.level < perkDef.unlockLevel) {
+        return fail(
+          state,
+          `${perkDef.name} requires level ${perkDef.unlockLevel} (operator is level ${targetOp.level}).`
+        );
+      }
+      const currentPerks = sanitizePerks(targetOp.level, targetOp.perks);
+      if (currentPerks.some((id) => getPerkDef(id)?.tier === perkDef.tier)) {
+        return fail(state, `Tier ${perkDef.tier} perk already selected for ${targetOp.name}.`);
+      }
+
+      const next = cloneCampaignState(state);
+      const op = next.roster.find((entry) => entry.id === cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      op.perks = sanitizePerks(op.level, [...currentPerks, perkDef.id]);
+
+      if (perkDef.thoraxHpBonus > 0 || perkDef.otherLimbHpBonus > 0) {
+        for (const zone of LIMB_ZONES) {
+          const delta = zone === 'THORAX' ? perkDef.thoraxHpBonus : perkDef.otherLimbHpBonus;
+          if (delta <= 0) continue;
+          const limb = op.limbs[zone];
+          limb.maxHp += delta;
+          if (!limb.blacked && limb.hp > 0) {
+            limb.hp = Math.min(limb.maxHp, limb.hp + delta);
+          }
+        }
+      }
 
       return succeed(next);
     }
