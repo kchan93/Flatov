@@ -9,6 +9,7 @@ import {
   getPackMagApCost,
   getReloadApCost,
   getRoleDef,
+  getShotApCost,
   getUnloadMagApCost,
   getWeaponDef,
   isAmmoCompatibleWithWeapon,
@@ -324,15 +325,24 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         <span className="tac-section-title">Combat</span>
         <div className="dock-grid-3">
           {(['SNAP', 'AIMED', 'BURST'] as const).map((mode) => {
-            const apCost =
-              mode === 'SNAP'
-                ? weaponDef?.snapAp ?? 3
+            const apCost = weaponDef
+              ? getShotApCost(weaponDef, mode, operator?.perks)
+              : mode === 'SNAP'
+                ? 3
                 : mode === 'AIMED'
-                  ? weaponDef?.aimedAp ?? 5
-                  : weaponDef?.burstAp ?? 6;
+                  ? 5
+                  : 6;
             const isSemiOnly = mode === 'BURST' && (weaponDef?.burstCount ?? 0) === 0;
             const noAmmo = loadedRounds === 0;
             const lowAp = (operator?.ap ?? 0) < apCost;
+            const modeLabel =
+              mode === 'SNAP'
+                ? 'Snap'
+                : mode === 'AIMED'
+                  ? 'Aimed'
+                  : weaponDef && weaponDef.burstCount > 0
+                    ? `Burst ×${weaponDef.burstCount}`
+                    : 'Burst';
             return (
               <button
                 key={mode}
@@ -342,16 +352,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                 aria-pressed={selectedFireMode === mode}
                 title={
                   isSemiOnly
-                    ? 'SR-25 is semi-auto only'
+                    ? `${weaponDef?.name ?? 'Weapon'} is semi-auto only`
                     : noAmmo
                       ? 'Weapon empty — reload first'
                       : lowAp
                         ? `Requires ${apCost} AP`
-                        : `${mode} fire (${apCost} AP)`
+                        : `${modeLabel} fire (${apCost} AP)`
                 }
                 onClick={() => onSelectFireMode(mode)}
               >
-                <span>{mode === 'SNAP' ? 'Snap' : mode === 'AIMED' ? 'Aimed' : 'Burst'}</span>
+                <span>{modeLabel}</span>
                 <span className="dock-btn-sub">{isSemiOnly ? 'N/A' : `${apCost} AP`}</span>
               </button>
             );

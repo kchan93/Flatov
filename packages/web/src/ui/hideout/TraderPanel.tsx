@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   LIMB_ZONES,
+  WEAPON_DEFS,
   getAmmoDef,
   getArmorDef,
   getBackpackDef,
   getItemDef,
+  getMagDef,
   getMedDef,
+  getModDef,
   getRigDef,
   getRoleDef,
+  getWeaponDef,
 } from '@flatov/sim';
 import type {
   CampaignState,
@@ -77,6 +81,7 @@ function fallbackSellPrice(item: ItemInstance): Credits {
   if (def.category === 'weapon' && item.attachedMods) {
     if (item.attachedMods.muzzle) total += fallbackSellPrice(item.attachedMods.muzzle);
     if (item.attachedMods.optic) total += fallbackSellPrice(item.attachedMods.optic);
+    if (item.attachedMods.underbarrel) total += fallbackSellPrice(item.attachedMods.underbarrel);
   }
   return total;
 }
@@ -173,17 +178,48 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
             {filteredOffers.map((offer) => {
               const def = getItemDef(offer.defId);
               if (!def) return null;
+              const wpnDef = getWeaponDef(offer.defId);
+              const modDef = getModDef(offer.defId);
+              const magDef = getMagDef(offer.defId);
               const rigDef = getRigDef(offer.defId);
               const packDef = getBackpackDef(offer.defId);
               const canAfford = campaign.credits >= offer.priceCredits;
+              const modFitsCount = modDef
+                ? WEAPON_DEFS.filter((w) => w.compatibleMods.includes(modDef.id)).length
+                : 0;
               return (
                 <article key={offer.id} className="trader-offer-card tac-panel">
                   <div>
                     <div className="slot-header">
-                      <span className="tac-pill tac-pill-muted">{def.category.toUpperCase()}</span>
+                      <span className="tac-pill tac-pill-muted">
+                        {wpnDef
+                          ? wpnDef.weaponClass.toUpperCase()
+                          : modDef
+                            ? modDef.slot.toUpperCase()
+                            : def.category.toUpperCase()}
+                      </span>
                       {offer.quantity && offer.quantity > 1 && (
                         <span className="mono text-amber" style={{ fontSize: 11 }}>
                           ×{offer.quantity}
+                        </span>
+                      )}
+                      {wpnDef && (
+                        <span className="mono text-cyan" style={{ fontSize: 10 }}>
+                          {wpnDef.caliber} · {wpnDef.snapAp}/{wpnDef.aimedAp}/
+                          {wpnDef.burstCount > 0
+                            ? `${wpnDef.burstAp}×${wpnDef.burstCount}`
+                            : '—'}{' '}
+                          AP
+                        </span>
+                      )}
+                      {modDef && (
+                        <span className="mono text-cyan" style={{ fontSize: 10 }}>
+                          Fits {modFitsCount} guns
+                        </span>
+                      )}
+                      {magDef && (
+                        <span className="mono text-cyan" style={{ fontSize: 10 }}>
+                          {magDef.capacity}rd · {magDef.slotSize}s
                         </span>
                       )}
                       {rigDef && (
@@ -199,6 +235,20 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                     </div>
                     <h3 style={{ margin: '6px 0 3px', fontSize: 14 }}>{def.name}</h3>
                     <div className="slot-item-sub">{def.description}</div>
+                    {wpnDef && (
+                      <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
+                        Rng {wpnDef.optimalRangeTiles}/{wpnDef.rangeTiles}t · {wpnDef.magCapacity}rd ·{' '}
+                        {Math.round(wpnDef.baseAccBp / 100)}% acc · {wpnDef.compatibleMods.length} mods
+                      </div>
+                    )}
+                    {magDef && (
+                      <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
+                        For:{' '}
+                        {magDef.compatibleWeaponDefIds
+                          .map((id) => getWeaponDef(id)?.shortName ?? id)
+                          .join(', ')}
+                      </div>
+                    )}
                   </div>
                   <div className="slot-header">
                     <span className="mono text-emerald" style={{ fontWeight: 800 }}>

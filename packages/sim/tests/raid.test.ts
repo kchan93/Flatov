@@ -1499,5 +1499,66 @@ describe('enemy directional vision alerts and in-raid perks', () => {
     expect(verified.actualHash).toBe(hashBefore);
     expect(verified.expectedHash).toBe(hashBefore);
   });
+
+  it('deploys new weapons and 3-slot modded builds with exact vision, AP/burst costs, and replay determinism', () => {
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-ARSENAL-01'), 'magazines');
+
+    // Equip op3 (medic) with MP9-N (2 AP Snap, 4 AP 4-rd Burst, 6 AP Aimed) + Holo + Laser + Suppressor.
+    const medic = campaign.roster[3]!;
+    medic.loadout.weapon = createItemInstance('wpn_mp9', campaign.nextItemSeq++, {
+      attachedMods: {
+        muzzle: createItemInstance('mod_suppressor', campaign.nextItemSeq++),
+        optic: createItemInstance('mod_holo_sight', campaign.nextItemSeq++),
+        underbarrel: createItemInstance('mod_laser_sight', campaign.nextItemSeq++),
+      },
+    });
+    const mp9Mag = createItemInstance('mag_mp9_30', campaign.nextItemSeq++, {
+      loadedAmmoDefId: 'ammo_9x19_fmj',
+      loadedCount: 30,
+    });
+    medic.loadout.rigMags = [mp9Mag];
+    medic.activeMagItemId = mp9Mag.id;
+
+    // Equip op2 (marksman) with SR-25 + Marksman 8x Scope (+4 vision) + Bipod.
+    const mrk = campaign.roster[2]!;
+    mrk.loadout.weapon!.attachedMods = {
+      optic: createItemInstance('mod_scope_8x', campaign.nextItemSeq++),
+      underbarrel: createItemInstance('mod_bipod', campaign.nextItemSeq++),
+    };
+
+    const initial = createInitialRaidState(sanitizeCampaignState(campaign));
+    const raidMedic = initial.operators[3]!;
+    const raidMrk = initial.operators[2]!;
+
+    // Marksman base 10 + role 2 + 8x scope 4 = 16 vision.
+    expect(raidMrk.visionRange).toBe(16);
+
+    // MP9 AP/burst preview on cloned state so initial stays unmutated for verifyReplay.
+    const shotState = JSON.parse(JSON.stringify(initial)) as RaidState;
+    const enemy = shotState.enemies[0]!;
+    enemy.status = 'ACTIVE';
+    enemy.pos = { x: raidMedic.pos.x + 3, y: raidMedic.pos.y, z: raidMedic.pos.z };
+    clearCorridorRow(shotState, raidMedic.pos.x, raidMedic.pos.x + 3, raidMedic.pos.y, raidMedic.pos.z);
+
+    const snapPrev = previewShot(shotState, raidMedic.id, enemy.id, 'SNAP');
+    expect(snapPrev.ok).toBe(true);
+    expect(snapPrev.apCost).toBe(2);
+    expect(snapPrev.noiseRadius).toBe(5); // suppressed MP9
+
+    const burstPrev = previewShot(shotState, raidMedic.id, enemy.id, 'BURST');
+    expect(burstPrev.ok).toBe(true);
+    expect(burstPrev.apCost).toBe(4);
+    expect(burstPrev.shotsFired).toBe(4);
+
+    // Replay determinism with 3-slot attached mods preserved across snapshot/rebuild.
+    const cmds: RaidCommand[] = [{ type: 'END_TURN' }];
+    const endRes = runCmd(initial, cmds[0]!);
+    const hashBefore = hashRaidState(endRes.nextState);
+    const replayLog = createReplayLog(initial, cmds, endRes.nextState);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(replayLog)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashBefore);
+    expect(verified.expectedHash).toBe(hashBefore);
+  });
 });
 

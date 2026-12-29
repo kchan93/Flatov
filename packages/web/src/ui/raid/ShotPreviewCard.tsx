@@ -1,5 +1,5 @@
 import React from 'react';
-import { getAmmoDef, getArmorDef, getModDef, getShotApCost, getWeaponDef } from '@flatov/sim';
+import { getAmmoDef, getArmorDef, getShotApCost, getWeaponDef, isWeaponSuppressed } from '@flatov/sim';
 import type { AiState, EnemyState, FireMode, OperatorState, ShotPreview, Vec2 } from '@flatov/sim';
 
 export interface ShotPreviewCardProps {
@@ -60,16 +60,12 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
   const weaponDef = shooter.loadout.weapon
     ? getWeaponDef(shooter.loadout.weapon.defId)
     : undefined;
-  const muzzleDef = shooter.loadout.weapon?.attachedMods?.muzzle
-    ? getModDef(shooter.loadout.weapon.attachedMods.muzzle.defId)
-    : undefined;
   const ammoDef = preview.ammoDefId ? getAmmoDef(preview.ammoDefId) : undefined;
   const helmetDef = target.loadout.helmet ? getArmorDef(target.loadout.helmet.defId) : undefined;
   const vestDef = target.loadout.vest ? getArmorDef(target.loadout.vest.defId) : undefined;
   const alertBadge = getAlertBadge(target.aiState);
 
-  const isSuppressed =
-    muzzleDef?.noiseOverride !== undefined || preview.noiseRadius <= 5;
+  const isSuppressed = isWeaponSuppressed(shooter.loadout.weapon);
   const weightedPenBp = preview.limbOdds.reduce(
     (sum, odd) => sum + odd.chanceBp * odd.penChanceBp,
     0
@@ -127,6 +123,10 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
             const isBurstDisabled = mode === 'BURST' && (weaponDef?.burstCount ?? 0) === 0;
             const apCost = getModeApCost(mode);
             const noAp = apCost > availableAp;
+            const label =
+              mode === 'BURST' && !isBurstDisabled && weaponDef
+                ? `BURST ×${weaponDef.burstCount} · ${apCost}`
+                : `${mode} ${isBurstDisabled ? '—' : `${apCost}`}`;
             return (
               <button
                 key={mode}
@@ -146,7 +146,7 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
                 }
                 onClick={() => onSelectMode(mode)}
               >
-                {mode} {isBurstDisabled ? '—' : `${apCost}`}
+                {label}
               </button>
             );
           })}

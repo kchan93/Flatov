@@ -1,4 +1,4 @@
-import { getArmorDef, getModDef } from '../data/catalog';
+import { getArmorDef, getAttachedModDefs } from '../data/catalog';
 import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS, getLevelBonuses } from '../data/roles';
 import { nextRange, rollBp } from '../rng';
@@ -352,7 +352,18 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
   const noiseRadius = getGunshotNoiseRadius(weaponDef, attacker.loadout.weapon);
   const suppressed = isWeaponSuppressed(attacker.loadout.weapon);
   const perkMods = getPerkModifiers(attacker.perks);
-  const effPenPower = ammoDef.penPower + perkMods.armorPenBonus;
+  const attachedMods = getAttachedModDefs(attacker.loadout.weapon);
+  let modPenBonus = 0;
+  let modOptimalRangeBonus = 0;
+  let modMaxRangeBonus = 0;
+  for (const mod of attachedMods) {
+    if (mod.armorPenBonus) modPenBonus += Math.trunc(mod.armorPenBonus);
+    if (mod.optimalRangeBonus) modOptimalRangeBonus += Math.trunc(mod.optimalRangeBonus);
+    if (mod.rangeBonus) modMaxRangeBonus += Math.trunc(mod.rangeBonus);
+  }
+  const effPenPower = ammoDef.penPower + perkMods.armorPenBonus + modPenBonus;
+  const effOptimalRange = Math.max(1, weaponDef.optimalRangeTiles + modOptimalRangeBonus);
+  const effMaxRange = Math.max(effOptimalRange, weaponDef.rangeTiles + modMaxRangeBonus);
   const effFleshDamage =
     perkMods.fleshDamageMultBp !== 10000
       ? Math.max(1, Math.floor((ammoDef.fleshDamage * perkMods.fleshDamageMultBp) / 10000))
@@ -417,41 +428,49 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     modifiers.push({ label: 'Aimed', bp: weaponDef.aimedAccBonusBp });
   }
 
-  // Distance falloff beyond optimalRangeTiles and hard penalty beyond rangeTiles.
-  if (distanceTiles > weaponDef.optimalRangeTiles) {
-    const withinRangeOver =
-      Math.min(distanceTiles, weaponDef.rangeTiles) - weaponDef.optimalRangeTiles;
+  // Distance falloff beyond effective optimalRangeTiles and hard penalty beyond effective rangeTiles.
+  if (distanceTiles > effOptimalRange) {
+    const withinRangeOver = Math.min(distanceTiles, effMaxRange) - effOptimalRange;
     const rangeFalloff = -withinRangeOver * RANGE_FALLOFF_PER_TILE_BP;
     if (rangeFalloff !== 0) {
       rawAccBp += rangeFalloff;
       modifiers.push({ label: 'Range falloff', bp: rangeFalloff });
     }
-    if (distanceTiles > weaponDef.rangeTiles) {
-      const extraOver = distanceTiles - weaponDef.rangeTiles;
+    if (distanceTiles > effMaxRange) {
+      const extraOver = distanceTiles - effMaxRange;
       const outPenalty = -(OUT_OF_RANGE_BASE_PENALTY_BP + extraOver * OUT_OF_RANGE_PER_TILE_BP);
       rawAccBp += outPenalty;
       modifiers.push({ label: 'Beyond max range', bp: outPenalty });
     }
   }
 
-  // Optic mods.
-  const opticItem = attacker.loadout.weapon?.attachedMods?.optic;
-  const opticMod = opticItem ? getModDef(opticItem.defId) : undefined;
-  if (opticMod) {
-    if (mode === 'SNAP' && opticMod.snapAccBonusBp) {
-      rawAccBp += opticMod.snapAccBonusBp;
-      modifiers.push({ label: opticMod.shortName, bp: opticMod.snapAccBonusBp });
-    } else if (mode === 'AIMED' && opticMod.aimedAccBonusBp) {
-      rawAccBp += opticMod.aimedAccBonusBp;
-      modifiers.push({ label: opticMod.shortName, bp: opticMod.aimedAccBonusBp });
+  // All attached weapon mods (muzzle, optic, underbarrel).
+  for (const mod of attachedMods) {
+    if (mode === 'SNAP' && mod.snapAccBonusBp) {
+      rawAccBp += mod.snapAccBonusBp;
+      modifiers.push({ label: mod.shortName, bp: mod.snapAccBonusBp });
+    } else if (mode === 'AIMED' && mod.aimedAccBonusBp) {
+      rawAccBp += mod.aimedAccBonusBp;
+      modifiers.push({ label: mod.shortName, bp: mod.aimedAccBonusBp });
+    } else if (mode === 'BURST' && mod.burstAccBonusBp) {
+      rawAccBp += mod.burstAccBonusBp;
+      modifiers.push({ label: mod.shortName, bp: mod.burstAccBonusBp });
     }
     if (
-      opticMod.cqbPenaltyBp &&
-      opticMod.cqbMaxTiles !== undefined &&
-      distanceTiles <= opticMod.cqbMaxTiles
+      mod.cqbAccBonusBp &&
+      mod.cqbMaxTiles !== undefined &&
+      distanceTiles <= mod.cqbMaxTiles
     ) {
-      rawAccBp -= opticMod.cqbPenaltyBp;
-      modifiers.push({ label: `${opticMod.shortName} CQB`, bp: -opticMod.cqbPenaltyBp });
+      rawAccBp += mod.cqbAccBonusBp;
+      modifiers.push({ label: `${mod.shortName} CQB`, bp: mod.cqbAccBonusBp });
+    }
+    if (
+      mod.cqbPenaltyBp &&
+      mod.cqbMaxTiles !== undefined &&
+      distanceTiles <= mod.cqbMaxTiles
+    ) {
+      rawAccBp -= mod.cqbPenaltyBp;
+      modifiers.push({ label: `${mod.shortName} CQB`, bp: -mod.cqbPenaltyBp });
     }
   }
 
@@ -533,12 +552,12 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     }
   }
 
-  // Burst recoil multiplier (muzzle compensator * Rifleman passive).
+  // Burst recoil multiplier (all attached mods * Rifleman passive).
   let burstRecoilMultBp = 10000;
-  const muzzleItem = attacker.loadout.weapon?.attachedMods?.muzzle;
-  const muzzleMod = muzzleItem ? getModDef(muzzleItem.defId) : undefined;
-  if (muzzleMod && muzzleMod.burstRecoilMultBp !== undefined) {
-    burstRecoilMultBp = Math.floor((burstRecoilMultBp * muzzleMod.burstRecoilMultBp) / 10000);
+  for (const mod of attachedMods) {
+    if (mod.burstRecoilMultBp !== undefined) {
+      burstRecoilMultBp = Math.floor((burstRecoilMultBp * mod.burstRecoilMultBp) / 10000);
+    }
   }
   if (roleDef && roleDef.burstRecoilMultBp !== 10000) {
     burstRecoilMultBp = Math.floor((burstRecoilMultBp * roleDef.burstRecoilMultBp) / 10000);
@@ -734,7 +753,11 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
   }
 
   const perkMods = getPerkModifiers(input.attacker.perks);
-  const effPenPower = input.ammoDef.penPower + perkMods.armorPenBonus;
+  const modPenBonus = getAttachedModDefs(input.attacker.loadout.weapon).reduce(
+    (sum, mod) => sum + (mod.armorPenBonus ? Math.trunc(mod.armorPenBonus) : 0),
+    0
+  );
+  const effPenPower = input.ammoDef.penPower + perkMods.armorPenBonus + modPenBonus;
   const effFleshDamage =
     perkMods.fleshDamageMultBp !== 10000
       ? Math.max(1, Math.floor((input.ammoDef.fleshDamage * perkMods.fleshDamageMultBp) / 10000))

@@ -7,8 +7,10 @@ import {
   XP_LEVEL_THRESHOLDS,
   getAmmoDef,
   getArmorDef,
+  getAttachedModDefs,
   getBackpackCapacitySlots,
   getBackpackDef,
+  getGunshotNoiseRadius,
   getItemInstanceWeightG,
   getItemSlotSize,
   getLevelBonuses,
@@ -144,15 +146,27 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
 
   const weapon = selectedOp.loadout.weapon;
   const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
+  const attachedModDefs = getAttachedModDefs(weapon);
   const muzzleDef = weapon?.attachedMods?.muzzle
     ? getModDef(weapon.attachedMods.muzzle.defId)
     : undefined;
   const opticDef = weapon?.attachedMods?.optic
     ? getModDef(weapon.attachedMods.optic.defId)
     : undefined;
+  const underbarrelDef = weapon?.attachedMods?.underbarrel
+    ? getModDef(weapon.attachedMods.underbarrel.defId)
+    : undefined;
+  const totalModVision = attachedModDefs.reduce((sum, m) => sum + (m.visionBonus ?? 0), 0);
+  const effWeaponNoise = weaponDef ? getGunshotNoiseRadius(weaponDef, weapon) : 0;
+  const effWeaponOptRange = weaponDef
+    ? weaponDef.optimalRangeTiles + attachedModDefs.reduce((sum, m) => sum + (m.optimalRangeBonus ?? 0), 0)
+    : 0;
+  const effWeaponMaxRange = weaponDef
+    ? weaponDef.rangeTiles + attachedModDefs.reduce((sum, m) => sum + (m.rangeBonus ?? 0), 0)
+    : 0;
   const visionRange = getOperatorVisionRange(
     selectedOp.role,
-    opticDef?.visionBonus ?? 0,
+    totalModVision,
     selectedOp.perks
   );
 
@@ -456,11 +470,14 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   <div className="slot-item-meta">
                     <span className="slot-item-name">{weaponDef.name}</span>
                     <span className="slot-item-sub mono">
-                      {weaponDef.caliber} · {weaponDef.magCapacity}rd · Noise{' '}
-                      {muzzleDef?.noiseOverride ?? weaponDef.noiseRadius}t
+                      {weaponDef.caliber} · {weaponDef.magCapacity}rd · Noise {effWeaponNoise}t · Rng{' '}
+                      {effWeaponOptRange}/{effWeaponMaxRange}t
+                    </span>
+                    <span className="slot-item-sub mono">
+                      Snap {weaponDef.snapAp} / Aim {weaponDef.aimedAp} /{' '}
                       {weaponDef.burstCount === 0
-                        ? ' · SEMI ONLY'
-                        : ` · ${weaponDef.burstCount}-rd Burst`}
+                        ? 'SEMI ONLY'
+                        : `Burst ${weaponDef.burstAp} (×${weaponDef.burstCount})`}
                     </span>
                   </div>
                   <span className="mono dim" style={{ fontSize: 11 }}>
@@ -473,6 +490,11 @@ export const SquadLoadout: React.FC<SquadLoadoutProps> = ({
                   </span>
                   <span className={`tac-pill ${opticDef ? 'tac-pill-emerald' : 'tac-pill-muted'}`}>
                     Optic: {opticDef?.shortName ?? 'None'}
+                  </span>
+                  <span
+                    className={`tac-pill ${underbarrelDef ? 'tac-pill-emerald' : 'tac-pill-muted'}`}
+                  >
+                    Underbarrel: {underbarrelDef?.shortName ?? 'None'}
                   </span>
                 </div>
               </div>

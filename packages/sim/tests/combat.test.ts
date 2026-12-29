@@ -758,6 +758,212 @@ describe('ballistics', () => {
     expect(isInForwardVisionCone(origin, { x: 1, y: 1 }, { x: 8, y: 8, z: 0 })).toBe(true);
     expect(isInForwardVisionCone(origin, { x: 1, y: 1 }, { x: 2, y: 2, z: 0 })).toBe(false);
   });
+
+  it('supports varied weapon AP/burst economies and all 3 mod slots (muzzle, optic, underbarrel)', () => {
+    const mp9 = getWeaponDef('wpn_mp9')!;
+    const aa12 = getWeaponDef('wpn_aa12')!;
+    const mk14 = getWeaponDef('wpn_mk14_ebr')!;
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const saiga = getWeaponDef('wpn_saiga12')!;
+    const sr25 = getWeaponDef('wpn_sr25')!;
+    const ammo9 = getAmmoDef('ammo_9x19_fmj')!;
+    const ammo545 = getAmmoDef('ammo_545_fmj')!;
+    const buck = getAmmoDef('ammo_12ga_buck')!;
+    const ammo762 = getAmmoDef('ammo_762_fmj')!;
+    const target = makeEnemy({
+      pos: { x: 5, y: 0, z: 0 },
+      loadout: {
+        weapon: null,
+        helmet: makeArmorItem('h_m', 'hlm_c4_altyn'),
+        vest: makeArmorItem('v_m', 'arm_c4_heavy'),
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+
+    // MP9: 2 AP Snap, 6 AP Aimed, 4 AP 4-rd Burst; Quickdraw clamps Snap at 2 AP and drops Aimed to 5 AP.
+    expect(getShotApCost(mp9, 'SNAP')).toBe(2);
+    expect(getShotApCost(mp9, 'AIMED')).toBe(6);
+    expect(getShotApCost(mp9, 'BURST')).toBe(4);
+    expect(getShotApCost(mp9, 'SNAP', ['perk_quickdraw'])).toBe(2);
+    expect(getShotApCost(mp9, 'AIMED', ['perk_quickdraw'])).toBe(5);
+    const mp9Burst = computeShotBreakdown({
+      attacker: makeOperator({
+        role: 'medic',
+        pos: { x: 0, y: 0, z: 0 },
+        loadout: {
+          weapon: {
+            id: 'w_mp9',
+            defId: 'wpn_mp9',
+            attachedMods: {
+              optic: { id: 'o_holo', defId: 'mod_holo_sight' },
+              underbarrel: { id: 'u_las', defId: 'mod_laser_sight' },
+            },
+          },
+          helmet: null,
+          vest: null,
+          rig: null,
+          backpack: null,
+          meds: [],
+          ammoPool: [],
+          rigMags: [],
+        },
+      }),
+      defender: target,
+      weaponDef: mp9,
+      ammoDef: ammo9,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(mp9Burst.ok).toBe(true);
+    expect(mp9Burst.apCost).toBe(4);
+    expect(mp9Burst.shotsFired).toBe(4);
+    expect(mp9Burst.burstRoundChancesBp).toHaveLength(4);
+    // 6200 - 400 (range 5 vs opt 4) + 800 (holo burst) + 400 (holo CQB <=5) + 700 (laser CQB <=5) = 7700
+    expect(mp9Burst.burstRoundChancesBp[0]).toBe(7700);
+
+    // AA-12 fires 3-shell burst for 7 AP; Mk 14 fires 2-rd 7.62 burst for 7 AP.
+    const aa12Burst = computeShotBreakdown({
+      attacker: makeOperator({ role: 'pointman' }),
+      defender: target,
+      weaponDef: aa12,
+      ammoDef: buck,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(aa12Burst.ok).toBe(true);
+    expect(aa12Burst.apCost).toBe(7);
+    expect(aa12Burst.shotsFired).toBe(3);
+    const mk14Burst = computeShotBreakdown({
+      attacker: makeOperator({ role: 'marksman' }),
+      defender: target,
+      weaponDef: mk14,
+      ammoDef: ammo762,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(mk14Burst.ok).toBe(true);
+    expect(mk14Burst.apCost).toBe(7);
+    expect(mk14Burst.shotsFired).toBe(2);
+
+    // Heavy Muzzle Brake increases noise by +2 (14 -> 16), cuts burst recoil by 35%, +5% aimed, +1 opt range.
+    const brakeWeapon: ItemInstance = {
+      id: 'w_brake',
+      defId: 'wpn_ak74m',
+      attachedMods: {
+        muzzle: { id: 'm_brk', defId: 'mod_muzzle_brake' },
+        underbarrel: { id: 'u_grip', defId: 'mod_foregrip' },
+      },
+    };
+    expect(getGunshotNoiseRadius(ak, brakeWeapon)).toBe(16);
+    expect(isWeaponSuppressed(brakeWeapon)).toBe(false);
+    const brakeBurst = computeShotBreakdown({
+      attacker: makeOperator({
+        role: 'rifleman',
+        pos: { x: 0, y: 0, z: 0 },
+        loadout: {
+          weapon: brakeWeapon,
+          helmet: null,
+          vest: null,
+          rig: null,
+          backpack: null,
+          meds: [],
+          ammoPool: [],
+          rigMags: [],
+        },
+      }),
+      defender: makeEnemy({ pos: { x: 9, y: 0, z: 0 } }), // opt 8+1 = 9 -> zero range falloff!
+      weaponDef: ak,
+      ammoDef: ammo545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    // Recoil mult: 0.65 (brake) -> floor(10000*6500/10000)=6500; *0.65 (grip)=4225; *0.5 (RFL)=2112 -> floor(850*2112/10000)=179
+    expect(brakeBurst.burstRecoilPerRoundBp).toBe(179);
+    // 7000 + 500 (foregrip burst) = 7500 with no range falloff at tile 9.
+    expect(brakeBurst.hitChanceBp).toBe(7500);
+
+    // Extended Tactical Choke adds +2 opt/max range and +3 armorPen in breakdown & resolveShot.
+    const chokeOp = makeOperator({
+      role: 'pointman',
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: {
+          id: 'w_chk',
+          defId: 'wpn_saiga12',
+          attachedMods: { muzzle: { id: 'm_chk', defId: 'mod_choke' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const chokeBreak = computeShotBreakdown({
+      attacker: chokeOp,
+      defender: target, // distance 5 == saiga opt 3 + choke 2 -> zero falloff
+      weaponDef: saiga,
+      ammoDef: buck,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    // 6500 + 500 (choke snap) + 1000 (PTM CQB <=5) = 8000
+    expect(chokeBreak.hitChanceBp).toBe(8000);
+    expect(chokeBreak.limbOdds.find((l) => l.limb === 'THORAX')!.penChanceBp).toBe(
+      computeArmorPenChanceBp(buck.penPower + 3, 4, 85, 85)
+    );
+
+    // Marksman 8x Scope + Bipod: +18% Aimed + 10% Bipod + 3 opt/max range, heavy CQB penalty at dist <= 5.
+    const sniperOp = makeOperator({
+      role: 'marksman',
+      pos: { x: 0, y: 0, z: 0 },
+      loadout: {
+        weapon: {
+          id: 'w_snp',
+          defId: 'wpn_sr25',
+          attachedMods: {
+            optic: { id: 'o_8x', defId: 'mod_scope_8x' },
+            underbarrel: { id: 'u_bp', defId: 'mod_bipod' },
+          },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    // Distance 15 == sr25 opt 12 + 8x scope 3 -> no falloff; 7600+2000+1800+1000+1000 = 13400 -> clamped 9800.
+    expect(
+      computeShotBreakdown({
+        attacker: sniperOp,
+        defender: makeEnemy({ pos: { x: 15, y: 0, z: 0 } }),
+        weaponDef: sr25,
+        ammoDef: ammo762,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(9800);
+    // At distance 3 (<=5 and <=3): 7600 (base) - 1200 (8x CQB) - 400 (bipod CQB) = 6000.
+    expect(
+      computeShotBreakdown({
+        attacker: sniperOp,
+        defender: makeEnemy({ pos: { x: 3, y: 0, z: 0 } }),
+        weaponDef: sr25,
+        ammoDef: ammo762,
+        mode: 'SNAP',
+        coverLevel: 'NONE',
+      }).hitChanceBp
+    ).toBe(6000);
+  });
 });
 
 describe('reload (pool & magazines)', () => {

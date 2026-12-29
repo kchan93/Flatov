@@ -9,6 +9,7 @@ import {
 import { clearOverwatchState } from '../combat';
 import {
   getAmmoDef,
+  getAttachedModDefs,
   getMagDef,
   getModDef,
   getWeaponDef,
@@ -55,6 +56,10 @@ const LOOT_POOL_CRATE_T2: readonly ItemDefId[] = [
   'med_painkiller',
   'rig_scav_vest',
   'pack_sling',
+  'mod_laser_sight',
+  'wpn_mp9',
+  'wpn_aks74u',
+  'wpn_m870',
 ];
 
 const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
@@ -69,6 +74,11 @@ const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
   'pack_daypack',
   'mod_red_dot',
   'mod_compensator',
+  'mod_holo_sight',
+  'mod_foregrip',
+  'mod_choke',
+  'mod_muzzle_brake',
+  'wpn_pp19',
 ];
 
 const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
@@ -78,6 +88,12 @@ const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
   'ammo_545_ap',
   'mod_suppressor',
   'mod_acog_4x',
+  'mod_scope_8x',
+  'mod_bipod',
+  'wpn_an94',
+  'wpn_rfb',
+  'wpn_aa12',
+  'wpn_mk14_ebr',
   'arm_c4_heavy',
   'hlm_c4_altyn',
   'rig_assault',
@@ -91,6 +107,10 @@ const LOOT_POOL_SAFE: readonly ItemDefId[] = [
   'mod_suppressor',
   'mod_acog_4x',
   'mod_red_dot',
+  'mod_scope_8x',
+  'mod_holo_sight',
+  'mod_muzzle_brake',
+  'mod_bipod',
   'arm_c3_tac',
   'hlm_c4_altyn',
 ];
@@ -109,6 +129,9 @@ const LOOT_POOL_INTEL_BONUS: readonly ItemDefId[] = [
   'ammo_545_ap',
   'ammo_762_ap',
   'mod_suppressor',
+  'mod_scope_8x',
+  'mod_bipod',
+  'mod_foregrip',
 ];
 
 function advanceSeqFromItemId(id: string, currentSeq: number): number {
@@ -135,6 +158,9 @@ function scanMaxItemSeqFromRoster(roster: readonly OperatorRosterEntry[]): numbe
     }
     if (item.attachedMods?.optic) {
       track(item.attachedMods.optic);
+    }
+    if (item.attachedMods?.underbarrel) {
+      track(item.attachedMods.underbarrel);
     }
   };
   for (const op of roster) {
@@ -201,8 +227,10 @@ function buildOperatorFromRoster(
   const loadout = cloneLoadout(entry.loadout);
   const limbs = cloneLimbs(entry.limbs);
   const weaponDef = loadout.weapon ? getWeaponDef(loadout.weapon.defId) : undefined;
-  const opticItem = loadout.weapon?.attachedMods?.optic;
-  const opticVision = opticItem ? (getModDef(opticItem.defId)?.visionBonus ?? 0) : 0;
+  const opticVision = getAttachedModDefs(loadout.weapon).reduce(
+    (sum, mod) => sum + (mod.visionBonus ?? 0),
+    0
+  );
 
   const visionRange = getOperatorVisionRange(entry.role, opticVision, perks);
   const carryCapacityG = getOperatorMaxCarryCapacityG(entry.role, entry.level, loadout, perks);

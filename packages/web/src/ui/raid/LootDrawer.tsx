@@ -100,6 +100,13 @@ function describeItemMeta(item: ItemInstance): string {
   } else if (def.category === 'mod') {
     const modDef = getModDef(def.id);
     if (modDef) parts.push(modDef.slot.toUpperCase());
+  } else if (def.category === 'weapon') {
+    const wpnDef = getWeaponDef(def.id);
+    if (wpnDef) {
+      parts.push(
+        `${wpnDef.weaponClass.toUpperCase()} · ${wpnDef.snapAp}/${wpnDef.aimedAp}/${wpnDef.burstCount > 0 ? `${wpnDef.burstAp}×${wpnDef.burstCount}` : '—'} AP`
+      );
+    }
   }
   return parts.join(' · ');
 }

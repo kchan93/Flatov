@@ -41,6 +41,9 @@ export function getItemInstanceWeightG(item: ItemInstance | null | undefined): G
     if (item.attachedMods?.optic) {
       total += getItemInstanceWeightG(item.attachedMods.optic);
     }
+    if (item.attachedMods?.underbarrel) {
+      total += getItemInstanceWeightG(item.attachedMods.underbarrel);
+    }
     return total;
   }
   if (def.category === 'magazine') {

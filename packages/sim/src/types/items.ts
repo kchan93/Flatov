@@ -7,7 +7,8 @@ export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun';
 
 export type AmmoGrade = 'fmj' | 'ap';
 
-export type ModSlot = 'muzzle' | 'optic';
+export type ModSlot = 'muzzle' | 'optic' | 'underbarrel';
+export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel'] as const;
 
 export type ItemCategory =
   | 'weapon'
@@ -85,11 +86,19 @@ export interface ModDef extends ItemDefBase {
   slot: ModSlot;
   /** When set, replaces the weapon's gunshot noise radius (e.g. suppressor = 5). */
   noiseOverride?: number;
+  /** Integer delta applied to weapon noise radius when no `noiseOverride` is active. */
+  noiseDelta?: number;
   /** Multiplier in basis points applied to weapon `burstRecoilBp` (e.g. 5000 = 0.5x). */
   burstRecoilMultBp?: BasisPoints;
   snapAccBonusBp?: BasisPoints;
   aimedAccBonusBp?: BasisPoints;
+  burstAccBonusBp?: BasisPoints;
+  /** Accuracy bonus in bp added at range <= `cqbMaxTiles`. */
+  cqbAccBonusBp?: BasisPoints;
   visionBonus?: number;
+  optimalRangeBonus?: number;
+  rangeBonus?: number;
+  armorPenBonus?: number;
   /** Accuracy penalty magnitude in bp subtracted at range <= `cqbMaxTiles` (e.g. 500 => -500 bp). */
   cqbPenaltyBp?: BasisPoints;
   cqbMaxTiles?: number;
@@ -154,6 +163,7 @@ export type ItemDef =
 export interface AttachedMods {
   muzzle?: ItemInstance;
   optic?: ItemInstance;
+  underbarrel?: ItemInstance;
 }
 
 export interface ItemInstance {

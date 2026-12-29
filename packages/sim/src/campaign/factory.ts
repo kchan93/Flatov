@@ -27,7 +27,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 3;
+export const CAMPAIGN_VERSION = 4;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
@@ -84,6 +84,9 @@ export function cloneItemInstance(item: ItemInstance): ItemInstance {
     }
     if (item.attachedMods.optic !== undefined) {
       attachedMods.optic = cloneItemInstance(item.attachedMods.optic);
+    }
+    if (item.attachedMods.underbarrel !== undefined) {
+      attachedMods.underbarrel = cloneItemInstance(item.attachedMods.underbarrel);
     }
     cloned.attachedMods = attachedMods;
   }
@@ -220,6 +223,9 @@ export function createItemInstance(
     }
     if (overrides.attachedMods?.optic !== undefined) {
       attachedMods.optic = cloneItemInstance(overrides.attachedMods.optic);
+    }
+    if (overrides.attachedMods?.underbarrel !== undefined) {
+      attachedMods.underbarrel = cloneItemInstance(overrides.attachedMods.underbarrel);
     }
     item.attachedMods = attachedMods;
   }
@@ -445,6 +451,8 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     // Extra hideout weapon mods
     alloc('mod_red_dot'),
     alloc('mod_suppressor'),
+    alloc('mod_laser_sight'),
+    alloc('mod_foregrip'),
     // Spare empty compatible magazines (2 per weapon)
     alloc('mag_saiga_8'),
     alloc('mag_saiga_8'),
@@ -491,6 +499,7 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     }
     if (item.attachedMods?.muzzle) trackSeq(item.attachedMods.muzzle);
     if (item.attachedMods?.optic) trackSeq(item.attachedMods.optic);
+    if (item.attachedMods?.underbarrel) trackSeq(item.attachedMods.underbarrel);
   };
 
   for (const item of next.stash) trackSeq(item);

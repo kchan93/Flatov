@@ -52,6 +52,7 @@ function collectAllItemIds(state: CampaignState): string[] {
     ids.push(item.id);
     push(item.attachedMods?.muzzle);
     push(item.attachedMods?.optic);
+    push(item.attachedMods?.underbarrel);
   };
   for (const item of state.stash) {
     push(item);
@@ -874,7 +875,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(3);
+    expect(migrated.version).toBe(4);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1093,12 +1094,116 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(3);
+    expect(migrated.version).toBe(4);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
     expect(migOp.limbs.THORAX.hp).toBe(95);
     expect(migOp.perks).toEqual([]);
     expect(getUnspentPerkTiers(migOp.level, migOp.perks)).toEqual([1, 2]);
+  });
+
+  it('supports underbarrel attach/swap/detach, enforces rail variance, prices underbarrel mods, and migrates v3 saves to v4', () => {
+    let state = createInitialCampaign();
+    const rfl = state.roster.find((op) => op.role === 'rifleman')!;
+    const ptm = state.roster.find((op) => op.role === 'pointman')!;
+    const laser = state.stash.find((i) => i.defId === 'mod_laser_sight')!;
+    const grip = state.stash.find((i) => i.defId === 'mod_foregrip')!;
+
+    // Buy new weapons & mods to validate rail variance.
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mp9' }).nextState;
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_an94' }).nextState;
+    state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_mod_choke' }).nextState;
+    const mp9 = state.stash.find((i) => i.defId === 'wpn_mp9')!;
+    const an94 = state.stash.find((i) => i.defId === 'wpn_an94')!;
+    const choke = state.stash.find((i) => i.defId === 'mod_choke')!;
+    const supp = state.stash.find((i) => i.defId === 'mod_suppressor')!;
+
+    // Incompatible rail checks: choke on AK-74M, suppressor on AN-94, foregrip on MP9.
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: rfl.id, modItemId: choke.id }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, {
+        type: 'ATTACH_MOD',
+        operatorId: rfl.id,
+        weaponItemId: an94.id,
+        modItemId: supp.id,
+      }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, {
+        type: 'ATTACH_MOD',
+        operatorId: rfl.id,
+        weaponItemId: mp9.id,
+        modItemId: grip.id,
+      }).ok
+    ).toBe(false);
+
+    // Choke attaches cleanly to Pointman's Saiga-12.
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: ptm.id, modItemId: choke.id }).ok
+    ).toBe(true);
+
+    // Attach laser, swap to foregrip (laser returns to stash), verify resale price includes underbarrel, detach.
+    const baseWeaponPrice = getItemSellPrice(rfl.loadout.weapon!);
+    const gripSellPrice = getItemSellPrice(grip);
+    const attached1 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rfl.id,
+      modItemId: laser.id,
+    });
+    expect(attached1.ok).toBe(true);
+    state = attached1.nextState;
+    expect(
+      state.roster.find((op) => op.id === rfl.id)!.loadout.weapon!.attachedMods!.underbarrel!.id
+    ).toBe(laser.id);
+
+    const attached2 = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rfl.id,
+      modItemId: grip.id,
+    });
+    expect(attached2.ok).toBe(true);
+    state = attached2.nextState;
+    expect(state.stash.some((i) => i.id === laser.id)).toBe(true);
+    const moddedWeapon = state.roster.find((op) => op.id === rfl.id)!.loadout.weapon!;
+    expect(moddedWeapon.attachedMods!.underbarrel!.id).toBe(grip.id);
+    expect(getItemSellPrice(moddedWeapon)).toBe(baseWeaponPrice + gripSellPrice);
+
+    const detached = stepCampaign(state, {
+      type: 'DETACH_MOD',
+      operatorId: rfl.id,
+      slot: 'underbarrel',
+    });
+    expect(detached.ok).toBe(true);
+    expect(detached.nextState.stash.some((i) => i.id === grip.id)).toBe(true);
+
+    // Migrate legacy v3 save -> v4 auto-merges all new weapon, magazine, and mod offers.
+    const v3 = JSON.parse(JSON.stringify(createInitialCampaign())) as CampaignState;
+    v3.version = 3;
+    v3.traderOffers = v3.traderOffers.filter(
+      (o) =>
+        o.defId !== 'wpn_mp9' &&
+        o.defId !== 'wpn_an94' &&
+        o.defId !== 'wpn_mk14_ebr' &&
+        o.defId !== 'wpn_aa12' &&
+        o.defId !== 'mod_foregrip' &&
+        o.defId !== 'mod_scope_8x' &&
+        o.defId !== 'mod_choke'
+    );
+    const migrated = sanitizeCampaignState(v3);
+    expect(migrated.version).toBe(4);
+    for (const offerId of [
+      'offer_wpn_mp9',
+      'offer_wpn_an94',
+      'offer_wpn_mk14_ebr',
+      'offer_wpn_aa12',
+      'offer_mod_foregrip',
+      'offer_mod_scope_8x',
+      'offer_mod_choke',
+    ]) {
+      expect(migrated.traderOffers.some((o) => o.id === offerId)).toBe(true);
+    }
   });
 });

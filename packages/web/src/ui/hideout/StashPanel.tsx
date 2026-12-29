@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AMMO_DEFS,
+  WEAPON_DEFS,
   getAmmoDef,
   getArmorDef,
   getBackpackDef,
@@ -156,18 +157,33 @@ export const StashPanel: React.FC<StashPanelProps> = ({
       return (
         <div className="stat-kv-grid">
           <div className="stat-kv">
-            <span className="stat-kv-label">Caliber</span>
-            <span className="stat-kv-val">{wpn.caliber}</span>
-          </div>
-          <div className="stat-kv">
-            <span className="stat-kv-label">Mag Cap</span>
-            <span className="stat-kv-val">{wpn.magCapacity} rd</span>
-          </div>
-          <div className="stat-kv">
-            <span className="stat-kv-label">Snap/Aim/Burst</span>
+            <span className="stat-kv-label">Class / Caliber</span>
             <span className="stat-kv-val">
-              {wpn.snapAp}/{wpn.aimedAp}/{wpn.burstCount > 0 ? wpn.burstAp : '—'}
+              {wpn.weaponClass.toUpperCase()} · {wpn.caliber}
             </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Mag / Noise</span>
+            <span className="stat-kv-val">
+              {wpn.magCapacity} rd · {wpn.noiseRadius}t
+            </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Snap/Aim/Burst AP</span>
+            <span className="stat-kv-val text-cyan">
+              {wpn.snapAp}/{wpn.aimedAp}/
+              {wpn.burstCount > 0 ? `${wpn.burstAp} (×${wpn.burstCount})` : '—'}
+            </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Acc / Range</span>
+            <span className="stat-kv-val">
+              {Math.round(wpn.baseAccBp / 100)}% · {wpn.optimalRangeTiles}/{wpn.rangeTiles}t
+            </span>
+          </div>
+          <div className="stat-kv">
+            <span className="stat-kv-label">Mod Rails</span>
+            <span className="stat-kv-val">{wpn.compatibleMods.length} mods</span>
           </div>
           <div className="stat-kv">
             <span className="stat-kv-label">Size</span>
@@ -278,6 +294,9 @@ export const StashPanel: React.FC<StashPanelProps> = ({
     const mag = getMagDef(item.defId);
     if (mag) {
       const loadedDef = item.loadedAmmoDefId ? getAmmoDef(item.loadedAmmoDefId) : undefined;
+      const compatNames = mag.compatibleWeaponDefIds
+        .map((id) => getWeaponDef(id)?.shortName ?? id)
+        .join(', ');
       return (
         <div className="stat-kv-grid">
           <div className="stat-kv">
@@ -294,12 +313,19 @@ export const StashPanel: React.FC<StashPanelProps> = ({
             <span className="stat-kv-label">Ammo Type</span>
             <span className="stat-kv-val">{loadedDef?.name ?? 'Empty'}</span>
           </div>
+          <div className="stat-kv" style={{ gridColumn: '1 / -1' }}>
+            <span className="stat-kv-label">Fits Weapon</span>
+            <span className="stat-kv-val">{compatNames}</span>
+          </div>
         </div>
       );
     }
 
     const mod = getModDef(item.defId);
     if (mod) {
+      const compatWeapons = WEAPON_DEFS.filter((w) => w.compatibleMods.includes(mod.id)).map(
+        (w) => w.shortName
+      );
       return (
         <div className="stat-kv-grid">
           <div className="stat-kv">
@@ -309,6 +335,10 @@ export const StashPanel: React.FC<StashPanelProps> = ({
           <div className="stat-kv">
             <span className="stat-kv-label">Size</span>
             <span className="stat-kv-val">{mod.slotSize} slots</span>
+          </div>
+          <div className="stat-kv" style={{ gridColumn: '1 / -1' }}>
+            <span className="stat-kv-label">Fits ({compatWeapons.length})</span>
+            <span className="stat-kv-val">{compatWeapons.join(', ')}</span>
           </div>
         </div>
       );

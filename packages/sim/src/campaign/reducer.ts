@@ -146,6 +146,9 @@ export function getItemSellPrice(item: ItemInstance): Credits {
     if (item.attachedMods.optic) {
       total += getItemSellPrice(item.attachedMods.optic);
     }
+    if (item.attachedMods.underbarrel) {
+      total += getItemSellPrice(item.attachedMods.underbarrel);
+    }
   }
 
   return total;

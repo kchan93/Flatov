@@ -61,6 +61,9 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
     if (item.attachedMods?.optic) {
       track(item.attachedMods.optic);
     }
+    if (item.attachedMods?.underbarrel) {
+      track(item.attachedMods.underbarrel);
+    }
   };
 
   for (const item of campaign.stash) {
