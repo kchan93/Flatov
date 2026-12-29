@@ -1519,6 +1519,88 @@ select:focus-visible,
   gap: 4px;
 }
 
+.loot-squad-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.loot-squad-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-steel);
+  background: var(--bg-panel);
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease;
+  min-width: 0;
+}
+
+.loot-squad-chip:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.loot-squad-chip.active {
+  border-color: var(--amber);
+  background: linear-gradient(135deg, rgba(229, 169, 60, 0.14), var(--bg-panel));
+  box-shadow: 0 0 0 1px rgba(229, 169, 60, 0.25);
+}
+
+.loot-squad-chip.inactive {
+  opacity: 0.45;
+}
+
+.loot-tab-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.loot-tab-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-steel);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.loot-tab-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.loot-tab-btn.active {
+  border-color: var(--amber);
+  background: var(--amber-dim);
+  color: #ffd37d;
+}
+
+.loot-equipped-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.loot-equipped-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  min-width: 0;
+}
+
 /* Mobile Portrait Collapsible Bottom Drawer */
 .raid-mobile-drawer {
   display: none;

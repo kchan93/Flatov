@@ -263,6 +263,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
         activeContainer={activeContainer}
         nearbyContainers={nearbyContainers}
         onClose={() => onToggleLootDrawer(false)}
+        onSelectOperator={onSelectOperator}
         onSelectContainer={onSelectContainer}
         onSearchContainer={onSearchContainer}
         onTakeItem={onTakeItem}
@@ -368,6 +369,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
                 squadLoot={raidState.squadLoot}
                 activeContainer={activeContainer}
                 nearbyContainers={nearbyContainers}
+                onSelectOperator={onSelectOperator}
                 onSelectContainer={onSelectContainer}
                 onSearchContainer={onSearchContainer}
                 onTakeItem={onTakeItem}
