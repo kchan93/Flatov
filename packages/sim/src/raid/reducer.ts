@@ -104,7 +104,7 @@ export const DOOR_TOGGLE_AP_COST = 1;
 export const DOOR_BREACH_BASE_AP_COST = 2;
 export const BREACH_STAGGER_AP_PENALTY = 3;
 export const SEARCH_CONTAINER_AP_COST = 3;
-export const TAKE_ITEM_AP_COST = 1;
+export const TAKE_ITEM_AP_COST = 0;
 export const DROP_ITEM_AP_COST = 0;
 export const EQUIP_RAID_ITEM_AP_COST = 1;
 export const POWER_SWITCH_AP_COST = 2;
@@ -1702,7 +1702,7 @@ function executeCommandInternal(
       if (!isWithinChebyshev1(found.unit.pos, container.pos)) {
         return { ok: false, error: 'Operator must be on or adjacent to container.' };
       }
-      if (found.unit.ap < TAKE_ITEM_AP_COST) {
+      if (TAKE_ITEM_AP_COST > 0 && found.unit.ap < TAKE_ITEM_AP_COST) {
         return { ok: false, error: `Insufficient AP to take item (need ${TAKE_ITEM_AP_COST}).` };
       }
       const itemIdx = container.items.findIndex((it) => it.id === cmd.itemId);

@@ -231,16 +231,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const canOverwatch =
     opActive && operator !== null && operator.ap >= 4 && weaponDef !== undefined && loadedRounds > 0;
 
-  const activeOps = raidState.operators.filter((op) => op.status === 'ACTIVE');
-  const totalLootG = activeOps.reduce(
-    (sum, op) => sum + getOperatorEncumbrance(op, raidState.squadLoot).carriedWeightG,
-    0
-  );
-  const totalCapG = activeOps.reduce(
-    (sum, op) => sum + getOperatorEncumbrance(op, raidState.squadLoot).maxWeightG,
-    0
-  );
-  const squadWeightRawPct = totalCapG > 0 ? (totalLootG / totalCapG) * 100 : 0;
+  const activeOpLootCount = operator
+    ? raidState.squadLoot.filter((item) => item.carrierOperatorId === operator.id).length
+    : 0;
+  const activeWeightRawPct =
+    activeEnc && activeEnc.maxWeightG > 0
+      ? (activeEnc.carriedWeightG / activeEnc.maxWeightG) * 100
+      : 0;
   const activePackSpace = operator
     ? getOperatorBackpackSpace(operator.id, operator.loadout, raidState.squadLoot, operator.perks)
     : null;
@@ -739,20 +736,22 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           className={`dock-btn${lootDrawerOpen ? ' active' : ''}`}
           onClick={onToggleLootDrawer}
         >
-          <span>Loot ({raidState.squadLoot.length})</span>
+          <span>Loot ({activeOpLootCount})</span>
           <span className="dock-btn-sub">
             {activePackSpace
               ? `Pack ${activePackSpace.usedSlots}/${activePackSpace.maxSlots}s · `
               : ''}
-            {(totalLootG / 1000).toFixed(1)}/{(totalCapG / 1000).toFixed(1)} kg
+            {activeEnc
+              ? `${(activeEnc.carriedWeightG / 1000).toFixed(1)}/${(activeEnc.maxWeightG / 1000).toFixed(1)} kg`
+              : '—'}
           </span>
         </button>
         <div className="tac-bar">
           <div
             className={`tac-bar-fill ${
-              squadWeightRawPct > 100 ? 'crimson' : squadWeightRawPct > 70 ? 'amber' : 'cyan'
+              activeWeightRawPct > 100 ? 'crimson' : activeWeightRawPct > 70 ? 'amber' : 'cyan'
             }`}
-            style={{ width: `${Math.min(100, squadWeightRawPct)}%` }}
+            style={{ width: `${Math.min(100, activeWeightRawPct)}%` }}
           />
         </div>
 

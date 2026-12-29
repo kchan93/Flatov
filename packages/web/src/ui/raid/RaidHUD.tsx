@@ -127,6 +127,10 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
     raidState.operators[0] ??
     null;
 
+  const activeOpLootCount = activeOp
+    ? raidState.squadLoot.filter((item) => item.carrierOperatorId === activeOp.id).length
+    : 0;
+
   const nearbyContainers: LootContainer[] = activeOp
     ? raidState.containers.filter(
         (c) =>
@@ -310,7 +314,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
                 setMobileDrawerOpen(true);
               }}
             >
-              Loot ({raidState.squadLoot.length})
+              Loot ({activeOpLootCount})
             </button>
           </div>
           <button

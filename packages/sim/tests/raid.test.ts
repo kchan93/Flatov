@@ -8,6 +8,8 @@ import {
   NOISE_DOOR_QUIET,
   NOISE_POWER_SWITCH,
   NOISE_UNLOAD_MAG,
+  SEARCH_CONTAINER_AP_COST,
+  TAKE_ITEM_AP_COST,
   applyRaidResult,
   canEnemySeePos,
   chooseNextEnemyCommand,
@@ -1183,6 +1185,79 @@ describe('Tarkov rigs, backpacks, mid-raid equip, transfers, and mag unload/load
     expect(verified.ok).toBe(true);
     expect(verified.actualHash).toBe(hashBefore);
     expect(verified.expectedHash).toBe(hashBefore);
+  });
+
+  it('keeps SEARCH_CONTAINER at 3 AP, makes TAKE_ITEM 0 AP for rig and backpack, and restricts DROP_ITEM to the carrier', () => {
+    expect(SEARCH_CONTAINER_AP_COST).toBe(3);
+    expect(TAKE_ITEM_AP_COST).toBe(0);
+
+    const campaign = syncCampaignToReloadMode(createInitialCampaign('FLATOV-LOOT-0AP'), 'magazines');
+    const state = createInitialRaidState(campaign);
+    const op0 = state.operators[0]!;
+    const op1 = state.operators[1]!;
+    op0.ap = 3;
+    op0.loadout.meds = [];
+    op0.loadout.ammoPool = [];
+
+    const valuable = createItemInstance('val_gold_watch', 9501);
+    const bandage = createItemInstance('med_bandage', 9502, { charges: 1 });
+    state.containers.push({
+      id: 'ctr_free_pickup',
+      pos: { ...op0.pos },
+      kind: 'crate',
+      label: 'Free Pickup Crate',
+      searched: false,
+      items: [valuable, bandage],
+    });
+
+    // Searching costs 3 AP, leaving op0 at 0 AP.
+    const searched = runCmd(state, {
+      type: 'SEARCH_CONTAINER',
+      unitId: op0.id,
+      containerId: 'ctr_free_pickup',
+    });
+    expect(searched.nextState.operators[0]!.ap).toBe(0);
+
+    // Picking up to backpack costs 0 AP and works at 0 AP.
+    const tookPack = runCmd(searched.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_free_pickup',
+      itemId: valuable.id,
+      destination: 'backpack',
+    });
+    expect(tookPack.nextState.operators[0]!.ap).toBe(0);
+    expect(
+      tookPack.nextState.squadLoot.some(
+        (it) => it.id === valuable.id && it.carrierOperatorId === op0.id
+      )
+    ).toBe(true);
+
+    // Picking up to rig also costs 0 AP and works at 0 AP.
+    const tookRig = runCmd(tookPack.nextState, {
+      type: 'TAKE_ITEM',
+      unitId: op0.id,
+      containerId: 'ctr_free_pickup',
+      itemId: bandage.id,
+      destination: 'rig',
+    });
+    expect(tookRig.nextState.operators[0]!.ap).toBe(0);
+    expect(tookRig.nextState.operators[0]!.loadout.meds.some((m) => m.id === bandage.id)).toBe(true);
+
+    // Non-carrier operator cannot drop an item held by op0; carrier op0 can.
+    const wrongCarrierDrop = stepRaid(tookRig.nextState, {
+      type: 'DROP_ITEM',
+      unitId: op1.id,
+      itemId: valuable.id,
+    });
+    expect(wrongCarrierDrop.ok).toBe(false);
+
+    const carrierDrop = runCmd(tookRig.nextState, {
+      type: 'DROP_ITEM',
+      unitId: op0.id,
+      itemId: valuable.id,
+    });
+    expect(carrierDrop.nextState.squadLoot.some((it) => it.id === valuable.id)).toBe(false);
   });
 });
 
