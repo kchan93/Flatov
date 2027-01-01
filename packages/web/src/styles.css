@@ -1437,7 +1437,7 @@ select:focus-visible,
   top: calc(64px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
-  width: min(390px, calc(100vw - 24px));
+  width: min(420px, calc(100vw - 24px));
   z-index: 45;
   pointer-events: auto;
 }
@@ -1469,18 +1469,52 @@ select:focus-visible,
   line-height: 1;
 }
 
+.shot-limb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .shot-limb-bars {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .shot-limb-row {
   display: grid;
-  grid-template-columns: 52px 1fr 40px 52px;
+  grid-template-columns: 62px 46px 1fr 38px 54px;
   align-items: center;
   gap: 6px;
   font-size: 11px;
+}
+
+.shot-limb-btn {
+  width: 100%;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: rgba(22, 27, 34, 0.65);
+  color: inherit;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.shot-limb-btn:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: var(--cyan-border);
+}
+
+.shot-limb-btn.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: var(--amber-border);
+}
+
+.shot-limb-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .shot-stats-row {

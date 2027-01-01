@@ -30,7 +30,9 @@ import {
   consumeLoadedRound,
   createOverwatchState,
   getAlertedEnemyIds,
+  TARGET_LIMB_ACC_MOD_BP,
   getCoverLimbWeights,
+  getTargetedLimbWeights,
   getGunshotNoiseRadius,
   getLoadedAmmoState,
   getMedApCost,
@@ -308,24 +310,51 @@ describe('ballistics', () => {
     expect(sawBlunt).toBe(true);
   });
 
-  it('handles blacked ARMS (70% overflow), LEGS (100% overflow), and Head/Thorax KIA', () => {
-    // Blacking ARMS directly does not overflow.
+  it('handles blacked ARMS (100% overflow), overkill overflow, cascading distribution, and Head/Thorax KIA', () => {
+    // Blacking ARMS with overkill (100 dmg on 70 HP ARMS) blacks ARMS AND spreads 30 excess evenly.
     const fresh = createBaseLimbs();
     const blackArms = applyLimbDamage(fresh, 'ARMS', 100);
     expect(blackArms.limbs.ARMS.hp).toBe(0);
     expect(blackArms.limbs.ARMS.blacked).toBe(true);
     expect(blackArms.limbBlacked).toBe(true);
-    expect(blackArms.overflowDamage).toBe(0);
+    expect(blackArms.appliedDamage).toBe(70);
+    expect(blackArms.overflowDamage).toBe(30);
+    expect(blackArms.overflowByLimb).toEqual({ THORAX: 10, HEAD: 10, LEGS: 10 });
+    expect(blackArms.limbs.THORAX.hp).toBe(75);
+    expect(blackArms.limbs.HEAD.hp).toBe(25);
+    expect(blackArms.limbs.LEGS.hp).toBe(60);
     expect(blackArms.killed).toBe(false);
 
-    // Hitting already-blacked ARMS spreads 70% deterministically with no lost remainder.
+    // Hitting already-blacked ARMS spreads 100% deterministically with no lost damage.
     const armsOverflow = applyLimbDamage(blackArms.limbs, 'ARMS', 10);
-    expect(armsOverflow.overflowDamage).toBe(7);
-    expect(armsOverflow.overflowByLimb).toEqual({ THORAX: 3, HEAD: 2, LEGS: 2 });
-    expect(armsOverflow.limbs.THORAX.hp).toBe(82);
-    expect(armsOverflow.limbs.HEAD.hp).toBe(33);
-    expect(armsOverflow.limbs.LEGS.hp).toBe(68);
+    expect(armsOverflow.overflowDamage).toBe(10);
+    expect(armsOverflow.overflowByLimb).toEqual({ THORAX: 4, HEAD: 3, LEGS: 3 });
+    expect(armsOverflow.limbs.THORAX.hp).toBe(71);
+    expect(armsOverflow.limbs.HEAD.hp).toBe(22);
+    expect(armsOverflow.limbs.LEGS.hp).toBe(57);
     expect(armsOverflow.killed).toBe(false);
+
+    // Cascading overflow: LEGS at 4 HP blacks out mid-distribution and leftover 6 spreads to THORAX/HEAD.
+    const cascadeBase = createBaseLimbs();
+    cascadeBase.ARMS.hp = 0;
+    cascadeBase.ARMS.blacked = true;
+    cascadeBase.LEGS.hp = 4;
+    const cascadeRes = applyLimbDamage(cascadeBase, 'ARMS', 30);
+    expect(cascadeRes.overflowDamage).toBe(30);
+    expect(cascadeRes.overflowByLimb).toEqual({ THORAX: 13, HEAD: 13, LEGS: 4 });
+    expect(cascadeRes.limbs.LEGS.blacked).toBe(true);
+    expect(cascadeRes.limbs.THORAX.hp).toBe(72);
+    expect(cascadeRes.limbs.HEAD.hp).toBe(22);
+    expect(cascadeRes.killed).toBe(false);
+
+    // Overkill on blacking ARMS can kill when overflow zeroes HEAD.
+    const lowHead = createBaseLimbs();
+    lowHead.HEAD.hp = 5;
+    const armOverkillKill = applyLimbDamage(lowHead, 'ARMS', 100);
+    expect(armOverkillKill.limbs.ARMS.blacked).toBe(true);
+    expect(armOverkillKill.limbs.HEAD.hp).toBe(0);
+    expect(armOverkillKill.limbs.HEAD.blacked).toBe(true);
+    expect(armOverkillKill.killed).toBe(true);
 
     // Hitting already-blacked LEGS spreads 100% and can cause overflow KIA.
     const withBlackLegs = createBaseLimbs();
@@ -1565,5 +1594,137 @@ describe('interchangeable magazines and handling modifiers', () => {
     });
     expect(compactAimed.hitChanceBp).toBe(bareAimed.hitChanceBp);
     expect(extendedAimed.hitChanceBp).toBe(bareAimed.hitChanceBp);
+  });
+});
+
+describe('targeted body-part aiming', () => {
+  it('normalizes targeted limb weights to 10000 bp, scales AIMED > SNAP > BURST > Auto, and keeps FULL cover LEGS at 0', () => {
+    for (const cover of ['NONE', 'HALF', 'FULL'] as const) {
+      for (const mode of ['BURST', 'SNAP', 'AIMED'] as const) {
+        for (const limb of LIMB_ZONES) {
+          const weights = getTargetedLimbWeights(cover, limb, mode);
+          const sum = LIMB_ZONES.reduce((acc, z) => acc + weights[z], 0);
+          expect(sum).toBe(10000);
+          if (cover === 'FULL') {
+            expect(weights.LEGS).toBe(0);
+          }
+        }
+      }
+    }
+
+    const autoHead = getCoverLimbWeights('NONE').HEAD;
+    const burstHead = getTargetedLimbWeights('NONE', 'HEAD', 'BURST').HEAD;
+    const snapHead = getTargetedLimbWeights('NONE', 'HEAD', 'SNAP').HEAD;
+    const aimedHead = getTargetedLimbWeights('NONE', 'HEAD', 'AIMED').HEAD;
+    expect(burstHead).toBeGreaterThan(autoHead);
+    expect(snapHead).toBeGreaterThan(burstHead);
+    expect(aimedHead).toBeGreaterThan(snapHead);
+  });
+
+  it('applies accuracy modifiers, updates pen/expected damage, and biases resolveShot hits toward targetLimb', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const fmj = getAmmoDef('ammo_545_fmj')!;
+    const shooter = makeOperator({ pos: { x: 0, y: 0, z: 0 }, role: 'marksman' });
+    const armoredTarget = makeEnemy({
+      pos: { x: 4, y: 0, z: 0 },
+      loadout: {
+        weapon: null,
+        helmet: makeArmorItem('h1', 'hlm_c4_altyn'),
+        vest: makeArmorItem('v1', 'arm_c4_heavy'),
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+
+    const base = computeShotBreakdown({
+      attacker: shooter,
+      defender: armoredTarget,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const aimHead = computeShotBreakdown({
+      attacker: shooter,
+      defender: armoredTarget,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      targetLimb: 'HEAD',
+    });
+    const aimThorax = computeShotBreakdown({
+      attacker: shooter,
+      defender: armoredTarget,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      targetLimb: 'THORAX',
+    });
+    const aimArms = computeShotBreakdown({
+      attacker: shooter,
+      defender: armoredTarget,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      targetLimb: 'ARMS',
+    });
+    const aimLegs = computeShotBreakdown({
+      attacker: shooter,
+      defender: armoredTarget,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      targetLimb: 'LEGS',
+    });
+
+    expect(aimHead.hitChanceBp - base.hitChanceBp).toBe(TARGET_LIMB_ACC_MOD_BP.HEAD);
+    expect(aimThorax.hitChanceBp - base.hitChanceBp).toBe(TARGET_LIMB_ACC_MOD_BP.THORAX);
+    expect(aimArms.hitChanceBp - base.hitChanceBp).toBe(TARGET_LIMB_ACC_MOD_BP.ARMS);
+    expect(aimLegs.hitChanceBp - base.hitChanceBp).toBe(TARGET_LIMB_ACC_MOD_BP.LEGS);
+
+    // Aiming unarmored LEGS on a C4-armored enemy dramatically increases pen % and expected damage.
+    expect(aimLegs.penChanceBp).toBeGreaterThan(base.penChanceBp);
+    expect(aimLegs.expectedDamage).toBeGreaterThan(base.expectedDamage);
+
+    // Verify deterministic resolveShot hits HEAD much more often when aiming HEAD.
+    let autoHeadHits = 0;
+    let aimedHeadHits = 0;
+    let rngAuto = createRng('bias-head-auto');
+    let rngAimed = createRng('bias-head-aimed');
+    const unarmored = makeEnemy({ pos: { x: 2, y: 0, z: 0 } });
+    for (let i = 0; i < 120; i++) {
+      const rA = resolveShot({
+        rng: rngAuto,
+        attacker: shooter,
+        defender: unarmored,
+        weaponDef: ak,
+        ammoDef: fmj,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+      });
+      rngAuto = rA.nextRng;
+      if (rA.rounds[0]?.hit && rA.rounds[0].limb === 'HEAD') autoHeadHits++;
+
+      const rB = resolveShot({
+        rng: rngAimed,
+        attacker: shooter,
+        defender: unarmored,
+        weaponDef: ak,
+        ammoDef: fmj,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+        targetLimb: 'HEAD',
+      });
+      rngAimed = rB.nextRng;
+      if (rB.rounds[0]?.hit && rB.rounds[0].limb === 'HEAD') aimedHeadHits++;
+    }
+    expect(aimedHeadHits).toBeGreaterThan(autoHeadHits * 2);
   });
 });

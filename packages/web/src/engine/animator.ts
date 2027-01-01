@@ -337,15 +337,26 @@ export class RaidAnimator {
           } else {
             const color = ev.armorPenetrated === false ? PALETTE.overlay.reachable : PALETTE.overlay.shotLine;
             const totalDmg = ev.fleshDamage + ev.bluntDamage;
+            const limbTag = ev.limb ? `${ev.limb} ` : '';
             const label =
               ev.armorPenetrated === false
                 ? ev.bluntDamage > 0
-                  ? `BLOCKED -${ev.bluntDamage}`
-                  : 'BLOCKED'
-                : `PEN -${totalDmg}`;
+                  ? `${limbTag}BLK -${ev.bluntDamage}`
+                  : `${limbTag}BLK`
+                : `${limbTag}-${totalDmg}`;
             this.spawnPopup(targetPt.sx, targetPt.sy - 36, label, color, 820);
 
             let stackOffset = 14;
+            if (ev.overflowDamage > 0) {
+              this.spawnPopup(
+                targetPt.sx,
+                targetPt.sy - 36 - stackOffset,
+                `SPREAD -${ev.overflowDamage}`,
+                0xf59e0b,
+                880
+              );
+              stackOffset += 13;
+            }
             if (ev.bleedApplied) {
               this.spawnPopup(targetPt.sx, targetPt.sy - 36 - stackOffset, 'BLEED', PALETTE.overlay.bleed, 880);
               stackOffset += 13;

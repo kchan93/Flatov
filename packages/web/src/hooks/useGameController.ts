@@ -91,6 +91,7 @@ export interface GameController {
   // Raid UI state
   sprintMode: boolean;
   selectedFireMode: FireMode;
+  selectedTargetLimb: LimbZone | null;
   overwatchArmed: boolean;
   shotPreview: ShotPreview | null;
   movePreview: MovePreview | null;
@@ -144,6 +145,7 @@ export interface GameController {
   selectOperator: (operatorId: EntityId) => void;
   toggleSprint: (sprint: boolean) => void;
   selectFireMode: (mode: FireMode) => void;
+  selectTargetLimb: (limb: LimbZone | null) => void;
   toggleOverwatchArmed: () => void;
   setOverwatch: (facing: Vec2) => void;
   armThrowItem: (itemId: ItemInstanceId | null) => void;
@@ -239,6 +241,7 @@ export function useGameController(): GameController {
   // Raid tactical UI state
   const [sprintMode, setSprintMode] = useState(false);
   const [selectedFireMode, setSelectedFireMode] = useState<FireMode>('SNAP');
+  const [selectedTargetLimb, setSelectedTargetLimb] = useState<LimbZone | null>(null);
   const [overwatchArmed, setOverwatchArmed] = useState(false);
   const [armedThrowItemId, setArmedThrowItemId] = useState<ItemInstanceId | null>(null);
   const [throwTargetTile, setThrowTargetTile] = useState<Vec3 | null>(null);
@@ -264,6 +267,7 @@ export function useGameController(): GameController {
   const isAnimatingRef = useRef<boolean>(isAnimating);
   const sprintModeRef = useRef<boolean>(sprintMode);
   const selectedFireModeRef = useRef<FireMode>(selectedFireMode);
+  const selectedTargetLimbRef = useRef<LimbZone | null>(selectedTargetLimb);
   const overwatchArmedRef = useRef<boolean>(overwatchArmed);
   const armedThrowItemIdRef = useRef<ItemInstanceId | null>(armedThrowItemId);
   const throwTargetTileRef = useRef<Vec3 | null>(throwTargetTile);
@@ -278,6 +282,7 @@ export function useGameController(): GameController {
   isAnimatingRef.current = isAnimating;
   sprintModeRef.current = sprintMode;
   selectedFireModeRef.current = selectedFireMode;
+  selectedTargetLimbRef.current = selectedTargetLimb;
   overwatchArmedRef.current = overwatchArmed;
   armedThrowItemIdRef.current = armedThrowItemId;
   throwTargetTileRef.current = throwTargetTile;
@@ -327,11 +332,16 @@ export function useGameController(): GameController {
   const clearPreviews = useCallback(() => {
     setPreviewTargetTile(null);
     setTargetEnemyId(null);
+    setSelectedTargetLimb(null);
     setOverwatchArmed(false);
     setArmedThrowItemId(null);
     setThrowTargetTile(null);
     spaceEndTurnArmedRef.current = false;
   }, []);
+
+  useEffect(() => {
+    setSelectedTargetLimb(null);
+  }, [targetEnemyId]);
 
   const setMapContainerRef = useCallback((el: HTMLDivElement | null) => {
     setMapContainerEl(el);
@@ -626,8 +636,14 @@ export function useGameController(): GameController {
     ) {
       return null;
     }
-    return previewShot(raidState, activeOperator.id, targetEnemyId, selectedFireMode);
-  }, [activeOperator, raidState, selectedFireMode, targetEnemyId]);
+    return previewShot(
+      raidState,
+      activeOperator.id,
+      targetEnemyId,
+      selectedFireMode,
+      selectedTargetLimb ?? undefined
+    );
+  }, [activeOperator, raidState, selectedFireMode, selectedTargetLimb, targetEnemyId]);
 
   const overwatchPreview = useMemo<RendererOverwatchPreview | null>(() => {
     if (
@@ -1140,14 +1156,17 @@ export function useGameController(): GameController {
       unitId: shooter.id,
       targetId: targetEnemyIdRef.current,
       mode: selectedFireModeRef.current,
+      ...(selectedTargetLimbRef.current ? { targetLimb: selectedTargetLimbRef.current } : {}),
     });
     if (ok) {
       setTargetEnemyId(null);
+      setSelectedTargetLimb(null);
     }
   }, [dispatchRaid]);
 
   const cancelShot = useCallback(() => {
     setTargetEnemyId(null);
+    setSelectedTargetLimb(null);
   }, []);
 
   const armThrowItem = useCallback(
@@ -1628,6 +1647,7 @@ export function useGameController(): GameController {
     setMapContainerRef,
     sprintMode,
     selectedFireMode,
+    selectedTargetLimb,
     overwatchArmed,
     shotPreview,
     movePreview,
@@ -1671,6 +1691,10 @@ export function useGameController(): GameController {
     },
     selectFireMode: (mode: FireMode) => {
       setSelectedFireMode(mode);
+      getAudio().uiClick();
+    },
+    selectTargetLimb: (limb: LimbZone | null) => {
+      setSelectedTargetLimb(limb);
       getAudio().uiClick();
     },
     toggleOverwatchArmed: () => {

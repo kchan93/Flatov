@@ -1,13 +1,23 @@
 import React from 'react';
 import { getAmmoDef, getArmorDef, getShotApCost, getWeaponDef, isWeaponSuppressed } from '@flatov/sim';
-import type { AiState, EnemyState, FireMode, OperatorState, ShotPreview, Vec2 } from '@flatov/sim';
+import type {
+  AiState,
+  EnemyState,
+  FireMode,
+  LimbZone,
+  OperatorState,
+  ShotPreview,
+  Vec2,
+} from '@flatov/sim';
 
 export interface ShotPreviewCardProps {
   preview: ShotPreview;
   shooter: OperatorState;
   target: EnemyState;
   availableAp: number;
+  selectedTargetLimb: LimbZone | null;
   onSelectMode: (mode: FireMode) => void;
+  onSelectTargetLimb: (limb: LimbZone | null) => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -53,7 +63,9 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
   shooter,
   target,
   availableAp,
+  selectedTargetLimb,
   onSelectMode,
+  onSelectTargetLimb,
   onConfirm,
   onCancel,
 }) => {
@@ -172,30 +184,82 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
           </div>
         </div>
 
-        <div className="shot-limb-bars" aria-label="Cover-weighted limb hit odds">
-          {preview.limbOdds.map((odd) => (
-            <div key={odd.limb} className="shot-limb-row">
-              <span style={{ fontWeight: 700, fontSize: 10 }}>{odd.limb}</span>
-              <div className="tac-bar tac-bar-lg">
-                <div
-                  className={`tac-bar-fill ${
-                    odd.limb === 'HEAD'
-                      ? 'crimson'
-                      : odd.limb === 'THORAX'
-                        ? 'amber'
-                        : 'emerald'
-                  }`}
-                  style={{ width: `${Math.max(0, Math.min(100, odd.chanceBp / 100))}%` }}
-                />
-              </div>
-              <span className="mono" style={{ textAlign: 'right' }}>
-                {formatPct(odd.chanceBp)}
-              </span>
-              <span className="mono dim" style={{ textAlign: 'right', fontSize: 10 }}>
-                {odd.armorClass > 0 ? `C${odd.armorClass} ${formatPct(odd.penChanceBp)}` : 'UNARM'}
-              </span>
-            </div>
-          ))}
+        <div className="shot-limb-header">
+          <span className="stat-kv-label">
+            {selectedTargetLimb
+              ? `Aiming: ${selectedTargetLimb}`
+              : 'Target Zone · Click limb to aim'}
+          </span>
+          {selectedTargetLimb !== null && (
+            <button
+              type="button"
+              className="tac-btn tac-btn-sm tac-btn-ghost"
+              style={{ minHeight: 22, padding: '0 7px', fontSize: 10 }}
+              onClick={() => onSelectTargetLimb(null)}
+            >
+              Auto
+            </button>
+          )}
+        </div>
+
+        <div className="shot-limb-bars" aria-label="Target limb selection and hit odds">
+          {preview.limbOdds.map((odd) => {
+            const limbState = target.limbs[odd.limb];
+            const isBlacked = limbState.blacked || limbState.hp <= 0;
+            const isBlockedByCover = odd.chanceBp === 0 && preview.coverLevel === 'FULL';
+            const isFocused = selectedTargetLimb === odd.limb && !isBlockedByCover;
+            return (
+              <button
+                key={odd.limb}
+                type="button"
+                className={`shot-limb-row shot-limb-btn${isFocused ? ' active' : ''}`}
+                aria-pressed={isFocused}
+                disabled={isBlockedByCover}
+                title={
+                  isBlockedByCover
+                    ? 'Blocked by full cover'
+                    : isFocused
+                      ? `Clear focus on ${odd.limb}`
+                      : `Focus fire on ${odd.limb}`
+                }
+                onClick={() => onSelectTargetLimb(isFocused ? null : odd.limb)}
+              >
+                <span style={{ fontWeight: 700, fontSize: 10, textAlign: 'left' }}>
+                  {isFocused ? '◎ ' : ''}
+                  {odd.limb}
+                </span>
+                <span style={{ textAlign: 'center' }}>
+                  {isBlacked ? (
+                    <span className="tac-pill tac-pill-crimson" style={{ fontSize: 9, padding: '1px 4px' }}>
+                      BLK
+                    </span>
+                  ) : (
+                    <span className="mono dim" style={{ fontSize: 10 }}>
+                      {limbState.hp}/{limbState.maxHp}
+                    </span>
+                  )}
+                </span>
+                <div className="tac-bar tac-bar-lg">
+                  <div
+                    className={`tac-bar-fill ${
+                      odd.limb === 'HEAD'
+                        ? 'crimson'
+                        : odd.limb === 'THORAX'
+                          ? 'amber'
+                          : 'emerald'
+                    }`}
+                    style={{ width: `${Math.max(0, Math.min(100, odd.chanceBp / 100))}%` }}
+                  />
+                </div>
+                <span className="mono" style={{ textAlign: 'right' }}>
+                  {formatPct(odd.chanceBp)}
+                </span>
+                <span className="mono dim" style={{ textAlign: 'right', fontSize: 10 }}>
+                  {odd.armorClass > 0 ? `C${odd.armorClass} ${formatPct(odd.penChanceBp)}` : 'UNARM'}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="shot-stats-row">

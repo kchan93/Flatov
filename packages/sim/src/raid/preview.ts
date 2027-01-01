@@ -481,7 +481,8 @@ export function previewShot(
   state: RaidState,
   attackerId: EntityId,
   targetId: EntityId,
-  mode: FireMode
+  mode: FireMode,
+  targetLimb?: LimbZone
 ): DetailedShotPreview {
   const attackerFound = findUnitWithTeam(state, attackerId);
   const targetFound = findUnitWithTeam(state, targetId);
@@ -558,6 +559,7 @@ export function previewShot(
     ammoDef,
     mode,
     coverLevel,
+    targetLimb,
     hasLos,
     availableRounds: loaded.count,
   });
@@ -573,6 +575,7 @@ export function previewShot(
     distanceTiles: breakdown.distanceTiles,
     hasLos,
     coverLevel: breakdown.coverLevel,
+    ...(breakdown.targetLimb ? { targetLimb: breakdown.targetLimb } : {}),
     baseAccBp: breakdown.baseAccBp,
     finalHitChanceBp: breakdown.hitChanceBp,
     hitChanceBp: breakdown.hitChanceBp,

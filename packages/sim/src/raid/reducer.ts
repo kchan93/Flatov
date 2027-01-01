@@ -714,7 +714,8 @@ function executeShotBetweenUnits(
   attackerId: EntityId,
   targetId: EntityId,
   mode: FireMode,
-  isOverwatchReaction: boolean
+  isOverwatchReaction: boolean,
+  targetLimb?: LimbZone
 ): { ok: boolean; error?: string } {
   const attackerFound = findUnit(state, attackerId);
   const targetFound = findUnit(state, targetId);
@@ -758,6 +759,7 @@ function executeShotBetweenUnits(
     ammoDef,
     mode,
     coverLevel,
+    targetLimb,
     hasLos,
     availableRounds: loaded.count,
     isOverwatchReaction,
@@ -777,6 +779,7 @@ function executeShotBetweenUnits(
     ammoDef,
     mode,
     coverLevel,
+    targetLimb,
     hasLos,
     availableRounds: loaded.count,
     isOverwatchReaction,
@@ -829,6 +832,7 @@ function executeShotBetweenUnits(
     rounds: shotResult.roundsFired,
     noiseRadius: shotResult.noiseRadius,
     suppressed: shotResult.suppressed,
+    ...(shotResult.breakdown.targetLimb ? { targetLimb: shotResult.breakdown.targetLimb } : {}),
   });
 
   let anyHit = false;
@@ -1319,7 +1323,15 @@ function executeCommandInternal(
     }
 
     case 'SHOOT': {
-      return executeShotBetweenUnits(state, events, cmd.unitId, cmd.targetId, cmd.mode, false);
+      return executeShotBetweenUnits(
+        state,
+        events,
+        cmd.unitId,
+        cmd.targetId,
+        cmd.mode,
+        false,
+        cmd.targetLimb
+      );
     }
 
     case 'THROW_GRENADE': {

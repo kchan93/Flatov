@@ -46,8 +46,21 @@ export const PEN_ARMOR_WEAR_BP: BasisPoints = 6000;
 export const BLUNT_DAMAGE_BP: BasisPoints = 1500;
 export const MIN_BLUNT_DAMAGE = 2;
 
-export const BLACKED_ARMS_OVERFLOW_BP: BasisPoints = 7000;
+export const BLACKED_ARMS_OVERFLOW_BP: BasisPoints = 10000;
 export const BLACKED_LEGS_OVERFLOW_BP: BasisPoints = 10000;
+
+export const TARGET_LIMB_WEIGHT_MULT: Readonly<Record<FireMode, number>> = Object.freeze({
+  AIMED: 10,
+  SNAP: 5,
+  BURST: 3,
+});
+
+export const TARGET_LIMB_ACC_MOD_BP: Readonly<Record<LimbZone, BasisPoints>> = Object.freeze({
+  HEAD: -1200,
+  THORAX: 0,
+  ARMS: -600,
+  LEGS: -500,
+});
 
 const OVERFLOW_PRIORITY: readonly LimbZone[] = ['THORAX', 'HEAD', 'ARMS', 'LEGS'];
 
@@ -76,6 +89,46 @@ export function getCoverLimbWeights(
   coverLevel: CoverLevel
 ): Readonly<Record<LimbZone, BasisPoints>> {
   return COVER_LIMB_WEIGHTS[coverLevel];
+}
+
+export function getTargetedLimbWeights(
+  coverLevel: CoverLevel,
+  targetLimb?: LimbZone,
+  mode: FireMode = 'SNAP'
+): Readonly<Record<LimbZone, BasisPoints>> {
+  const base = COVER_LIMB_WEIGHTS[coverLevel];
+  if (!targetLimb || base[targetLimb] <= 0) {
+    return base;
+  }
+  const mult = TARGET_LIMB_WEIGHT_MULT[mode];
+  const raw: Record<LimbZone, number> = {
+    HEAD: base.HEAD,
+    THORAX: base.THORAX,
+    ARMS: base.ARMS,
+    LEGS: base.LEGS,
+  };
+  raw[targetLimb] = base[targetLimb] * mult;
+  const totalRaw = raw.HEAD + raw.THORAX + raw.ARMS + raw.LEGS;
+  if (totalRaw <= 0) {
+    return base;
+  }
+  const result: Record<LimbZone, BasisPoints> = {
+    HEAD: 0,
+    THORAX: 0,
+    ARMS: 0,
+    LEGS: 0,
+  };
+  let nonTargetSum = 0;
+  for (const zone of LIMB_ZONES) {
+    if (zone === targetLimb) {
+      continue;
+    }
+    const share = Math.floor((raw[zone] * 10000) / totalRaw);
+    result[zone] = share;
+    nonTargetSum += share;
+  }
+  result[targetLimb] = 10000 - nonTargetSum;
+  return result;
 }
 
 export function computeArmorPenChanceBp(
@@ -166,6 +219,57 @@ export interface ApplyLimbDamageResult {
   killed: boolean;
 }
 
+function distributeOverflowDamage(
+  nextLimbs: Record<LimbZone, LimbState>,
+  overflowPool: number,
+  overflowByLimb: Partial<Record<LimbZone, number>>
+): { totalOverflowApplied: number; killed: boolean } {
+  let pool = Math.max(0, Math.trunc(overflowPool));
+  let totalOverflowApplied = 0;
+  let killed = false;
+
+  for (let iter = 0; iter < 4 && pool > 0 && !killed; iter++) {
+    const remaining = OVERFLOW_PRIORITY.filter(
+      (zone) => !nextLimbs[zone].blacked && nextLimbs[zone].hp > 0
+    );
+    if (remaining.length === 0) {
+      killed = true;
+      break;
+    }
+
+    const baseShare = Math.floor(pool / remaining.length);
+    const remainder = pool - baseShare * remaining.length;
+    let leftover = 0;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const zone = remaining[i];
+      if (zone === undefined) {
+        continue;
+      }
+      const share = baseShare + (i < remainder ? 1 : 0);
+      if (share <= 0) {
+        continue;
+      }
+      const zLimb = nextLimbs[zone];
+      const actual = Math.min(zLimb.hp, share);
+      zLimb.hp -= actual;
+      overflowByLimb[zone] = (overflowByLimb[zone] ?? 0) + actual;
+      totalOverflowApplied += actual;
+      leftover += share - actual;
+      if (zLimb.hp === 0) {
+        zLimb.blacked = true;
+        if (zone === 'HEAD' || zone === 'THORAX') {
+          killed = true;
+        }
+      }
+    }
+
+    pool = leftover;
+  }
+
+  return { totalOverflowApplied, killed };
+}
+
 export function applyLimbDamage(
   limbs: Record<LimbZone, LimbState>,
   targetLimb: LimbZone,
@@ -188,17 +292,34 @@ export function applyLimbDamage(
 
   const limb = nextLimbs[targetLimb];
   if (!limb.blacked && limb.hp > 0) {
-    const newHp = Math.max(0, limb.hp - dmg);
-    const appliedDamage = limb.hp - newHp;
-    limb.hp = newHp;
+    const appliedDamage = Math.min(limb.hp, dmg);
+    limb.hp -= appliedDamage;
+    const excess = dmg - appliedDamage;
 
     let limbBlacked = false;
-    let killed = false;
-    if (newHp === 0) {
+    if (limb.hp === 0) {
       limb.blacked = true;
       limbBlacked = true;
       if (targetLimb === 'HEAD' || targetLimb === 'THORAX') {
-        killed = true;
+        return {
+          limbs: nextLimbs,
+          appliedDamage,
+          limbBlacked,
+          overflowDamage: 0,
+          overflowByLimb,
+          killed: true,
+        };
+      }
+      if (excess > 0) {
+        const dist = distributeOverflowDamage(nextLimbs, excess, overflowByLimb);
+        return {
+          limbs: nextLimbs,
+          appliedDamage,
+          limbBlacked,
+          overflowDamage: dist.totalOverflowApplied,
+          overflowByLimb,
+          killed: dist.killed,
+        };
       }
     }
 
@@ -208,7 +329,7 @@ export function applyLimbDamage(
       limbBlacked,
       overflowDamage: 0,
       overflowByLimb,
-      killed,
+      killed: false,
     };
   }
 
@@ -227,52 +348,15 @@ export function applyLimbDamage(
   const overflowRatioBp =
     targetLimb === 'ARMS' ? BLACKED_ARMS_OVERFLOW_BP : BLACKED_LEGS_OVERFLOW_BP;
   const spreadTotal = Math.floor((dmg * overflowRatioBp) / 10000);
-  const remaining = OVERFLOW_PRIORITY.filter(
-    (zone) => !nextLimbs[zone].blacked && nextLimbs[zone].hp > 0
-  );
-
-  if (remaining.length === 0) {
-    return {
-      limbs: nextLimbs,
-      appliedDamage: 0,
-      limbBlacked: false,
-      overflowDamage: 0,
-      overflowByLimb,
-      killed: true,
-    };
-  }
-
-  const baseShare = Math.floor(spreadTotal / remaining.length);
-  const remainder = spreadTotal - baseShare * remaining.length;
-  let killed = false;
-
-  for (let i = 0; i < remaining.length; i++) {
-    const zone = remaining[i];
-    if (zone === undefined) {
-      continue;
-    }
-    const share = baseShare + (i < remainder ? 1 : 0);
-    if (share <= 0) {
-      continue;
-    }
-    overflowByLimb[zone] = share;
-    const zLimb = nextLimbs[zone];
-    zLimb.hp = Math.max(0, zLimb.hp - share);
-    if (zLimb.hp === 0) {
-      zLimb.blacked = true;
-      if (zone === 'HEAD' || zone === 'THORAX') {
-        killed = true;
-      }
-    }
-  }
+  const dist = distributeOverflowDamage(nextLimbs, spreadTotal, overflowByLimb);
 
   return {
     limbs: nextLimbs,
     appliedDamage: 0,
     limbBlacked: false,
-    overflowDamage: spreadTotal,
+    overflowDamage: dist.totalOverflowApplied,
     overflowByLimb,
-    killed,
+    killed: dist.killed,
   };
 }
 
@@ -283,6 +367,7 @@ export interface ShotContextInput {
   ammoDef: AmmoDef;
   mode: FireMode;
   coverLevel: CoverLevel;
+  targetLimb?: LimbZone;
   hasLos?: boolean;
   /** Caps shots fired in a burst when the weapon has fewer rounds left than `burstCount`. */
   availableRounds?: number;
@@ -296,6 +381,7 @@ export interface ShotBreakdown {
   shotsFired: number;
   distanceTiles: number;
   coverLevel: CoverLevel;
+  targetLimb?: LimbZone;
   baseAccBp: BasisPoints;
   hitChanceBp: BasisPoints;
   burstRoundChancesBp: BasisPoints[];
@@ -369,7 +455,11 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       ? Math.max(1, Math.floor((ammoDef.fleshDamage * perkMods.fleshDamageMultBp) / 10000))
       : ammoDef.fleshDamage;
   const modeMeta = getFireModeMeta(weaponDef, mode, attacker.perks);
-  const weights = getCoverLimbWeights(coverLevel);
+  const effectiveTargetLimb =
+    input.targetLimb && COVER_LIMB_WEIGHTS[coverLevel][input.targetLimb] > 0
+      ? input.targetLimb
+      : undefined;
+  const weights = getTargetedLimbWeights(coverLevel, effectiveTargetLimb, mode);
 
   const limbOdds: LimbOdds[] = [];
   let weightedPenSum = 0;
@@ -559,6 +649,15 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     }
   }
 
+  // Targeted limb aiming modifier.
+  if (effectiveTargetLimb) {
+    const aimMod = TARGET_LIMB_ACC_MOD_BP[effectiveTargetLimb];
+    if (aimMod !== 0) {
+      rawAccBp += aimMod;
+      modifiers.push({ label: `Aim ${effectiveTargetLimb}`, bp: aimMod });
+    }
+  }
+
   // Burst recoil multiplier (all attached mods * Rifleman passive).
   let burstRecoilMultBp = 10000;
   for (const mod of attachedMods) {
@@ -582,6 +681,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       shotsFired: 0,
       distanceTiles,
       coverLevel,
+      ...(effectiveTargetLimb ? { targetLimb: effectiveTargetLimb } : {}),
       baseAccBp: weaponDef.baseAccBp,
       hitChanceBp: clampHitChanceBp(rawAccBp),
       burstRoundChancesBp: [],
@@ -625,6 +725,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       shotsFired,
       distanceTiles,
       coverLevel,
+      ...(effectiveTargetLimb ? { targetLimb: effectiveTargetLimb } : {}),
       baseAccBp: weaponDef.baseAccBp,
       hitChanceBp,
       burstRoundChancesBp,
@@ -646,6 +747,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       shotsFired: 0,
       distanceTiles,
       coverLevel,
+      ...(effectiveTargetLimb ? { targetLimb: effectiveTargetLimb } : {}),
       baseAccBp: weaponDef.baseAccBp,
       hitChanceBp,
       burstRoundChancesBp: [],
@@ -665,6 +767,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     shotsFired,
     distanceTiles,
     coverLevel,
+    ...(effectiveTargetLimb ? { targetLimb: effectiveTargetLimb } : {}),
     baseAccBp: weaponDef.baseAccBp,
     hitChanceBp,
     burstRoundChancesBp,
@@ -680,9 +783,11 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
 
 function rollHitLimb(
   rng: RngState,
-  coverLevel: CoverLevel
+  coverLevel: CoverLevel,
+  targetLimb?: LimbZone,
+  mode: FireMode = 'SNAP'
 ): { limb: LimbZone; roll: number; next: RngState } {
-  const weights = getCoverLimbWeights(coverLevel);
+  const weights = getTargetedLimbWeights(coverLevel, targetLimb, mode);
   const { value: roll, next } = nextRange(rng, 0, 9999);
   let cumulative = 0;
   for (const zone of LIMB_ZONES) {
@@ -801,7 +906,7 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
       continue;
     }
 
-    const limbRoll = rollHitLimb(nextRng, input.coverLevel);
+    const limbRoll = rollHitLimb(nextRng, input.coverLevel, breakdown.targetLimb, input.mode);
     nextRng = limbRoll.next;
     const targetLimb = limbRoll.limb;
     const wasAlreadyBlacked = defenderLimbs[targetLimb].blacked;

@@ -1808,3 +1808,57 @@ describe('END_RAID_EARLY testing command', () => {
   });
 });
 
+describe('targeted body-part aiming end-to-end', () => {
+  it('weights previewShot, emits SHOT_FIRED targetLimb, and replays deterministically', () => {
+    const campaign = createInitialCampaign('FLATOV-AIM-LIMB');
+    const initial = createInitialRaidState(campaign);
+    const shooter = initial.operators[2]!; // Marksman
+    const target = initial.enemies[0]!;
+
+    // Clear a short flat line of sight between shooter and target.
+    shooter.pos = { x: 4, y: 4, z: 0 };
+    target.pos = { x: 7, y: 4, z: 0 };
+    target.status = 'ACTIVE';
+    shooter.ap = 12;
+    for (let x = 4; x <= 7; x++) {
+      const tile = initial.map.tiles[0]?.[4]?.[x];
+      if (tile) {
+        tile.walkable = true;
+        tile.hasFloor = true;
+        tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+      }
+    }
+
+    const autoPrev = previewShot(initial, shooter.id, target.id, 'AIMED');
+    const headPrev = previewShot(initial, shooter.id, target.id, 'AIMED', 'HEAD');
+    expect(headPrev.ok).toBe(true);
+    expect(headPrev.targetLimb).toBe('HEAD');
+    const autoHeadChance = autoPrev.limbOdds.find((o) => o.limb === 'HEAD')!.chanceBp;
+    const focusedHeadChance = headPrev.limbOdds.find((o) => o.limb === 'HEAD')!.chanceBp;
+    expect(focusedHeadChance).toBeGreaterThan(autoHeadChance);
+
+    const shotCmd: RaidCommand = {
+      type: 'SHOOT',
+      unitId: shooter.id,
+      targetId: target.id,
+      mode: 'AIMED',
+      targetLimb: 'HEAD',
+    };
+    const resA = runCmd(cloneForSetup(initial), shotCmd);
+    const resB = runCmd(cloneForSetup(initial), shotCmd);
+    const shotFired = resA.events.find((e) => e.type === 'SHOT_FIRED');
+    expect(shotFired?.type === 'SHOT_FIRED' ? shotFired.targetLimb : undefined).toBe('HEAD');
+    expect(hashRaidState(resA.nextState)).toBe(hashRaidState(resB.nextState));
+
+    // Also verify replay JSON round-trip preserves targetLimb in RaidCommand cleanly.
+    const cleanInitial = createInitialRaidState(createInitialCampaign('FLATOV-AIM-REPLAY'));
+    const replayLog = createReplayLog(
+      cleanInitial,
+      [shotCmd],
+      runCmd(cleanInitial, shotCmd).nextState
+    );
+    const parsedLog = JSON.parse(JSON.stringify(replayLog));
+    expect(parsedLog.commands[0].targetLimb).toBe('HEAD');
+  });
+});
+

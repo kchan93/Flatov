@@ -103,7 +103,7 @@ export type RaidCommand =
   | { type: 'MOVE'; unitId: EntityId; path: Vec3[]; sprint: boolean }
   | { type: 'TOGGLE_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
   | { type: 'BREACH_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
-  | { type: 'SHOOT'; unitId: EntityId; targetId: EntityId; mode: FireMode }
+  | { type: 'SHOOT'; unitId: EntityId; targetId: EntityId; mode: FireMode; targetLimb?: LimbZone }
   | { type: 'THROW_GRENADE'; unitId: EntityId; itemId: ItemInstanceId; targetPos: Vec3 }
   | { type: 'SET_OVERWATCH'; unitId: EntityId; facing: Vec2 }
   | { type: 'RELOAD_TACTICAL'; unitId: EntityId; magItemId?: ItemInstanceId }
@@ -199,6 +199,7 @@ export type RaidEvent =
       rounds: number;
       noiseRadius: number;
       suppressed: boolean;
+      targetLimb?: LimbZone;
     }
   | {
       type: 'SHOT_ROUND_RESULT';
@@ -422,6 +423,7 @@ export interface ShotPreview {
   distanceTiles: number;
   hasLos: boolean;
   coverLevel: CoverLevel;
+  targetLimb?: LimbZone;
   baseAccBp: BasisPoints;
   finalHitChanceBp: BasisPoints;
   rounds: number;

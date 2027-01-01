@@ -133,6 +133,7 @@ export function App() {
           isAnimating={ctrl.isAnimating}
           sprintMode={ctrl.sprintMode}
           selectedFireMode={ctrl.selectedFireMode}
+          selectedTargetLimb={ctrl.selectedTargetLimb}
           overwatchArmed={ctrl.overwatchArmed}
           armedThrowItemId={ctrl.armedThrowItemId}
           throwPreview={ctrl.throwPreview}
@@ -146,6 +147,7 @@ export function App() {
           onSelectOperator={ctrl.selectOperator}
           onToggleSprint={ctrl.toggleSprint}
           onSelectFireMode={ctrl.selectFireMode}
+          onSelectTargetLimb={ctrl.selectTargetLimb}
           onToggleOverwatchArmed={ctrl.toggleOverwatchArmed}
           onSetOverwatch={ctrl.setOverwatch}
           onArmThrowItem={ctrl.armThrowItem}

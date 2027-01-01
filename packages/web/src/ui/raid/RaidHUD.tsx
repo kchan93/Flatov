@@ -33,6 +33,7 @@ export interface RaidHUDProps {
   isAnimating: boolean;
   sprintMode: boolean;
   selectedFireMode: FireMode;
+  selectedTargetLimb: LimbZone | null;
   overwatchArmed: boolean;
   armedThrowItemId?: ItemInstanceId | null;
   throwPreview?: ThrowPreview | null;
@@ -46,6 +47,7 @@ export interface RaidHUDProps {
   onSelectOperator: (operatorId: EntityId) => void;
   onToggleSprint: (sprint: boolean) => void;
   onSelectFireMode: (mode: FireMode) => void;
+  onSelectTargetLimb: (limb: LimbZone | null) => void;
   onToggleOverwatchArmed: () => void;
   onSetOverwatch: (facing: Vec2) => void;
   onArmThrowItem?: (itemId: ItemInstanceId | null) => void;
@@ -90,6 +92,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   isAnimating,
   sprintMode,
   selectedFireMode,
+  selectedTargetLimb,
   overwatchArmed,
   armedThrowItemId = null,
   throwPreview = null,
@@ -103,6 +106,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onSelectOperator,
   onToggleSprint,
   onSelectFireMode,
+  onSelectTargetLimb,
   onToggleOverwatchArmed,
   onSetOverwatch,
   onArmThrowItem,
@@ -264,7 +268,9 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           shooter={previewShooter}
           target={previewTarget}
           availableAp={previewShooter.ap}
+          selectedTargetLimb={selectedTargetLimb}
           onSelectMode={onSelectFireMode}
+          onSelectTargetLimb={onSelectTargetLimb}
           onConfirm={onConfirmShot}
           onCancel={onCancelShot}
         />
