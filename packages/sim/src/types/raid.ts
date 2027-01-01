@@ -190,6 +190,12 @@ export type RaidEvent =
       reason: string;
     }
   | {
+      type: 'UNIT_SUPPRESSED';
+      unitId: EntityId;
+      turnsRemaining: number;
+      suppressionPoints: number;
+    }
+  | {
       type: 'SHOT_FIRED';
       shooterId: EntityId;
       targetId: EntityId;

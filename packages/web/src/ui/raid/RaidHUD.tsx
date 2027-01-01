@@ -16,6 +16,8 @@ import type {
   Vec3,
 } from '@flatov/sim';
 import { ActionDock } from './ActionDock';
+import { CombatLog } from './CombatLog';
+import type { CombatLogEntry } from './combatLogHelpers';
 import { LimbDoll } from './LimbDoll';
 import { LootDrawer } from './LootDrawer';
 import { ShotPreviewCard } from './ShotPreviewCard';
@@ -38,6 +40,7 @@ export interface RaidHUDProps {
   armedThrowItemId?: ItemInstanceId | null;
   throwPreview?: ThrowPreview | null;
   shotPreview: ShotPreview | null;
+  combatLog?: readonly CombatLogEntry[];
   lootDrawerOpen: boolean;
   activeContainerId: EntityId | null;
   onSetFloorMode: (mode: FloorViewMode) => void;
@@ -97,6 +100,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   armedThrowItemId = null,
   throwPreview = null,
   shotPreview,
+  combatLog = [],
   lootDrawerOpen,
   activeContainerId,
   onSetFloorMode,
@@ -235,6 +239,11 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
         />
       </div>
 
+      {/* Top-Left Combat Log */}
+      <div className="raid-hud-top-left">
+        <CombatLog entries={combatLog} />
+      </div>
+
       {/* Desktop / Landscape Bottom-Left */}
       <div className="raid-hud-bottom-left">
         <SquadStrip
@@ -269,6 +278,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           target={previewTarget}
           availableAp={previewShooter.ap}
           selectedTargetLimb={selectedTargetLimb}
+          isAnimating={isAnimating}
           onSelectMode={onSelectFireMode}
           onSelectTargetLimb={onSelectTargetLimb}
           onConfirm={onConfirmShot}

@@ -16,6 +16,7 @@ export interface ShotPreviewCardProps {
   target: EnemyState;
   availableAp: number;
   selectedTargetLimb: LimbZone | null;
+  isAnimating?: boolean;
   onSelectMode: (mode: FireMode) => void;
   onSelectTargetLimb: (limb: LimbZone | null) => void;
   onConfirm: () => void;
@@ -64,6 +65,7 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
   target,
   availableAp,
   selectedTargetLimb,
+  isAnimating = false,
   onSelectMode,
   onSelectTargetLimb,
   onConfirm,
@@ -101,7 +103,9 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
     return getShotApCost(weaponDef, mode, shooter.perks);
   };
 
-  const canConfirm = preview.ok && preview.hasLos && availableAp >= preview.apCost;
+  const canConfirm = preview.ok && preview.hasLos && availableAp >= preview.apCost && !isAnimating;
+  const targetSuppressedTurns = Math.max(0, Math.trunc(target.suppressedTurns ?? 0));
+  const targetSupPoints = Math.max(0, Math.trunc(target.suppressionPoints ?? 0));
 
   return (
     <div className="shot-preview-anchor">
@@ -113,6 +117,18 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
               {target.isBoss && <span className="tac-pill tac-pill-crimson">BOSS</span>}
               <span className={`tac-pill ${alertBadge.className}`}>{alertBadge.label}</span>
               <span className="tac-pill tac-pill-cyan">{targetArmorLabel}</span>
+              {targetSuppressedTurns > 0 ? (
+                <span className="tac-pill tac-pill-amber" title="Under heavy fire: -20% accuracy">
+                  SUPPRESSED -20%
+                </span>
+              ) : targetSupPoints > 0 ? (
+                <span
+                  className="tac-pill tac-pill-muted"
+                  title="Incoming fire pressure (3+ rounds suppresses)"
+                >
+                  FIRE {targetSupPoints}/3
+                </span>
+              ) : null}
             </div>
             <div className="slot-item-sub mono">
               {preview.distanceTiles} tiles · {getCoverLabel(preview.coverLevel)} · Facing{' '}

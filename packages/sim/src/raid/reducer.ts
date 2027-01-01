@@ -24,6 +24,8 @@ import {
   NOISE_RELOAD_DROP,
   NOISE_SEARCH,
   NOISE_UNLOAD_MAG,
+  SUPPRESSED_DURATION_TURNS,
+  SUPPRESSION_THRESHOLD,
   applyLimbDamage,
   applyMedItem,
   clearOverwatchState,
@@ -846,6 +848,26 @@ function executeShotBetweenUnits(
       targetId: target.id,
       ...round,
     });
+  }
+
+  // Incoming gunfire suppresses enemies after receiving enough fire, even on misses.
+  if (!targetFound.isOperator && !shotResult.killed && shotResult.roundsFired > 0) {
+    const prevPoints = Math.max(0, Math.trunc(target.suppressionPoints ?? 0));
+    const nextPoints = prevPoints + shotResult.roundsFired;
+    target.suppressionPoints = nextPoints;
+    const prevTurns = Math.max(0, Math.trunc(target.suppressedTurns ?? 0));
+    const wasSuppressed = prevTurns > 0;
+    if (nextPoints >= SUPPRESSION_THRESHOLD) {
+      target.suppressedTurns = Math.max(prevTurns, SUPPRESSED_DURATION_TURNS);
+      if (!wasSuppressed) {
+        events.push({
+          type: 'UNIT_SUPPRESSED',
+          unitId: target.id,
+          turnsRemaining: target.suppressedTurns,
+          suppressionPoints: nextPoints,
+        });
+      }
+    }
   }
 
   emitNoiseAndAlertEnemies(
@@ -2732,6 +2754,14 @@ function executeCommandInternal(
             unitId: enemy.id,
             corpseContainerId,
           });
+        } else {
+          const prevSupTurns = Math.max(0, Math.trunc(enemy.suppressedTurns ?? 0));
+          if (prevSupTurns > 0) {
+            enemy.suppressedTurns = prevSupTurns - 1;
+          }
+          if ((enemy.suppressedTurns ?? 0) <= 0) {
+            enemy.suppressionPoints = 0;
+          }
         }
       }
 

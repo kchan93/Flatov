@@ -49,7 +49,7 @@ jobs:
         run: pnpm test
 
       - name: Test web helpers & projection (Node v22)
-        run: node packages/sim/scripts/run-tests-node.mjs packages/web/tests/projection.test.ts packages/web/tests/armoryHelpers.test.ts
+        run: node packages/sim/scripts/run-tests-node.mjs packages/web/tests/projection.test.ts packages/web/tests/armoryHelpers.test.ts packages/web/tests/combatLogHelpers.test.ts
 
       - name: Build
         run: pnpm build

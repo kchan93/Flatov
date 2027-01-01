@@ -608,6 +608,7 @@ export interface UnitTokenOptions {
   hasFracture: boolean;
   hasBlacked: boolean;
   hasAnalgesia: boolean;
+  isSuppressed?: boolean;
   overwatchActive: boolean;
   badgeText: string;
 }
@@ -718,6 +719,7 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
   if (opts.hasFracture) statusDots.push(PALETTE.overlay.fracture);
   if (opts.hasBlacked) statusDots.push(0x94a3b8);
   if (opts.hasAnalgesia) statusDots.push(PALETTE.overlay.analgesia);
+  if (opts.isSuppressed) statusDots.push(0x38bdf8);
 
   for (let i = 0; i < statusDots.length; i++) {
     const dotColor = statusDots[i];

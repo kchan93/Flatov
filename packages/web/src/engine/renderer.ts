@@ -886,6 +886,7 @@ export class FlatovRenderer {
       hasFracture: flags.fracture,
       hasBlacked: flags.blacked,
       hasAnalgesia: flags.analgesia,
+      isSuppressed: Math.max(0, Math.trunc(unit.suppressedTurns ?? 0)) > 0,
       overwatchActive: unit.overwatch.active,
       badgeText: floorTag ? `${floorTag}·${baseBadge}` : baseBadge,
     });

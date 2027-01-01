@@ -270,6 +270,8 @@ export class RaidAnimator {
         return 160;
       case 'UNIT_STAGGERED':
         return 150;
+      case 'UNIT_SUPPRESSED':
+        return 120;
       case 'GRENADE_THROWN':
         return 320;
       case 'GRENADE_HIT_UNIT':
@@ -525,6 +527,13 @@ export class RaidAnimator {
         const pt = this.getUnitScreen(ev.unitId);
         if (pt) {
           this.spawnPopup(pt.sx, pt.sy - 36, 'STAGGERED', PALETTE.overlay.overwatch, 740);
+        }
+        break;
+      }
+      case 'UNIT_SUPPRESSED': {
+        const pt = this.getUnitScreen(ev.unitId);
+        if (pt) {
+          this.spawnPopup(pt.sx, pt.sy - 48, 'SUPPRESSED', 0x38bdf8, 950);
         }
         break;
       }

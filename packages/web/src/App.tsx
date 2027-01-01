@@ -138,6 +138,7 @@ export function App() {
           armedThrowItemId={ctrl.armedThrowItemId}
           throwPreview={ctrl.throwPreview}
           shotPreview={ctrl.shotPreview}
+          combatLog={ctrl.combatLog}
           lootDrawerOpen={ctrl.lootDrawerOpen}
           activeContainerId={ctrl.activeContainerId}
           onSetFloorMode={ctrl.setFloorMode}

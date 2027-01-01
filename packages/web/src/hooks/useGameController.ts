@@ -62,6 +62,8 @@ import type {
 import { DEFAULT_GAME_SETTINGS } from '../persistence/adapter';
 import type { GameSettings, PersistenceAdapter } from '../persistence/adapter';
 import { createWebPersistenceAdapter } from '../persistence/webStorage';
+import { buildCombatLogEntriesFromEvents } from '../ui/raid/combatLogHelpers';
+import type { CombatLogEntry } from '../ui/raid/combatLogHelpers';
 
 export type ScreenState = 'loading' | 'hideout' | 'raid' | 'debrief';
 
@@ -94,6 +96,7 @@ export interface GameController {
   selectedTargetLimb: LimbZone | null;
   overwatchArmed: boolean;
   shotPreview: ShotPreview | null;
+  combatLog: CombatLogEntry[];
   movePreview: MovePreview | null;
   armedThrowItemId: ItemInstanceId | null;
   throwPreview: ThrowPreview | null;
@@ -250,6 +253,7 @@ export function useGameController(): GameController {
   const [targetEnemyId, setTargetEnemyId] = useState<EntityId | null>(null);
   const [lootDrawerOpen, setLootDrawerOpen] = useState(false);
   const [activeContainerId, setActiveContainerId] = useState<EntityId | null>(null);
+  const [combatLog, setCombatLog] = useState<CombatLogEntry[]>([]);
 
   const persistenceRef = useRef<PersistenceAdapter | null>(null);
   const audioRef = useRef<AudioSynth | null>(null);
@@ -259,6 +263,7 @@ export function useGameController(): GameController {
   const pendingDebriefRef = useRef(false);
   const spaceEndTurnArmedRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
+  const combatLogSeqRef = useRef(1);
 
   const campaignRef = useRef<CampaignState>(campaign);
   const raidStateRef = useRef<RaidState | null>(raidState);
@@ -456,6 +461,19 @@ export function useGameController(): GameController {
       spaceEndTurnArmedRef.current = false;
       raidStateRef.current = result.nextState;
       setRaidState(result.nextState);
+
+      if (result.events.length > 0) {
+        const built = buildCombatLogEntriesFromEvents(
+          result.events,
+          current,
+          result.nextState,
+          combatLogSeqRef.current
+        );
+        if (built.entries.length > 0) {
+          combatLogSeqRef.current = built.nextSeq;
+          setCombatLog((prev) => [...built.entries.slice().reverse(), ...prev].slice(0, 60));
+        }
+      }
 
       // Ironman atomic auto-save immediately upon commit
       void getPersistence().saveActiveRaid(result.nextState);
@@ -961,6 +979,8 @@ export function useGameController(): GameController {
     });
     pendingDebriefRef.current = false;
     clearPreviews();
+    setCombatLog([]);
+    combatLogSeqRef.current = 1;
     setLootDrawerOpen(false);
     setActiveContainerId(null);
     setSprintMode(false);
@@ -1122,6 +1142,8 @@ export function useGameController(): GameController {
     const fresh = createInitialCampaign();
     pendingDebriefRef.current = false;
     clearPreviews();
+    setCombatLog([]);
+    combatLogSeqRef.current = 1;
     setLootDrawerOpen(false);
     setActiveContainerId(null);
     setSprintMode(false);
@@ -1142,7 +1164,8 @@ export function useGameController(): GameController {
 
   const confirmShot = useCallback(() => {
     const current = raidStateRef.current;
-    if (!current || !targetEnemyIdRef.current) {
+    const targetId = targetEnemyIdRef.current;
+    if (!current || !targetId) {
       return;
     }
     const shooter = current.operators.find(
@@ -1154,13 +1177,25 @@ export function useGameController(): GameController {
     const ok = dispatchRaid({
       type: 'SHOOT',
       unitId: shooter.id,
-      targetId: targetEnemyIdRef.current,
+      targetId,
       mode: selectedFireModeRef.current,
       ...(selectedTargetLimbRef.current ? { targetLimb: selectedTargetLimbRef.current } : {}),
     });
     if (ok) {
-      setTargetEnemyId(null);
-      setSelectedTargetLimb(null);
+      const after = raidStateRef.current;
+      const targetAfter = after?.enemies.find((e) => e.id === targetId);
+      const shooterAfter = after?.operators.find((op) => op.id === shooter.id);
+      if (
+        !after ||
+        after.raidOver ||
+        !targetAfter ||
+        targetAfter.status !== 'ACTIVE' ||
+        !shooterAfter ||
+        shooterAfter.status !== 'ACTIVE'
+      ) {
+        setTargetEnemyId(null);
+        setSelectedTargetLimb(null);
+      }
     }
   }, [dispatchRaid]);
 
@@ -1438,6 +1473,8 @@ export function useGameController(): GameController {
     applyCompletedRaidToCampaign();
     pendingDebriefRef.current = false;
     clearPreviews();
+    setCombatLog([]);
+    combatLogSeqRef.current = 1;
     setLootDrawerOpen(false);
     setActiveContainerId(null);
     raidStateRef.current = null;
@@ -1477,6 +1514,8 @@ export function useGameController(): GameController {
       });
       pendingDebriefRef.current = false;
       clearPreviews();
+      setCombatLog([]);
+      combatLogSeqRef.current = 1;
       setLootDrawerOpen(false);
       setActiveContainerId(null);
       setSprintMode(false);
@@ -1650,6 +1689,7 @@ export function useGameController(): GameController {
     selectedTargetLimb,
     overwatchArmed,
     shotPreview,
+    combatLog,
     movePreview,
     armedThrowItemId,
     throwPreview,

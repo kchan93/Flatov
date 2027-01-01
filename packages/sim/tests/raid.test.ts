@@ -1862,3 +1862,63 @@ describe('targeted body-part aiming end-to-end', () => {
   });
 });
 
+describe('enemy suppression from incoming fire', () => {
+  it('suppresses an enemy after 3+ rounds (even misses), applies -20% accuracy penalty, and decays after END_TURN', () => {
+    const campaign = createInitialCampaign('FLATOV-SUPPRESS');
+    const initial = createInitialRaidState(campaign);
+    const shooter = initial.operators[1]!; // Rifleman with AK-74M burst x3
+    const enemy = initial.enemies[0]!;
+
+    // Place shooter far enough with full cover so missed rounds still trigger suppression reliably.
+    shooter.pos = { x: 2, y: 4, z: 0 };
+    enemy.pos = { x: 14, y: 4, z: 0 };
+    enemy.status = 'ACTIVE';
+    enemy.aiState = 'COMBAT';
+    // Buff enemy HP so enemy survives even if any round connects.
+    enemy.limbs.HEAD.hp = 200;
+    enemy.limbs.HEAD.maxHp = 200;
+    enemy.limbs.THORAX.hp = 200;
+    enemy.limbs.THORAX.maxHp = 200;
+    enemy.limbs.ARMS.hp = 200;
+    enemy.limbs.ARMS.maxHp = 200;
+    enemy.limbs.LEGS.hp = 200;
+    enemy.limbs.LEGS.maxHp = 200;
+    shooter.ap = 12;
+
+    for (let x = 2; x <= 14; x++) {
+      const tile = initial.map.tiles[0]?.[4]?.[x];
+      if (tile) {
+        tile.walkable = true;
+        tile.hasFloor = true;
+        tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+      }
+    }
+
+    const beforeEnemyPrev = previewShot(initial, enemy.id, shooter.id, 'SNAP');
+    const burstRes = runCmd(initial, {
+      type: 'SHOOT',
+      unitId: shooter.id,
+      targetId: enemy.id,
+      mode: 'BURST',
+    });
+
+    const supEv = burstRes.events.find((e) => e.type === 'UNIT_SUPPRESSED');
+    expect(supEv).toBeDefined();
+    expect(supEv?.type === 'UNIT_SUPPRESSED' ? supEv.unitId : undefined).toBe(enemy.id);
+
+    const enemyAfter = burstRes.nextState.enemies.find((e) => e.id === enemy.id)!;
+    expect(enemyAfter.suppressionPoints).toBe(3);
+    expect(enemyAfter.suppressedTurns).toBe(1);
+
+    const afterEnemyPrev = previewShot(burstRes.nextState, enemy.id, shooter.id, 'SNAP');
+    expect(afterEnemyPrev.modifiers.some((m) => m.label === 'Suppressed' && m.bp === -2000)).toBe(true);
+    expect(afterEnemyPrev.finalHitChanceBp).toBeLessThanOrEqual(beforeEnemyPrev.finalHitChanceBp);
+
+    // After END_TURN (enemy acts suppressed, then WORLD_TICK runs), suppression expires.
+    const ended = runCmd(burstRes.nextState, { type: 'END_TURN' });
+    const enemyNextTurn = ended.nextState.enemies.find((e) => e.id === enemy.id)!;
+    expect(enemyNextTurn.suppressedTurns ?? 0).toBe(0);
+    expect(enemyNextTurn.suppressionPoints ?? 0).toBe(0);
+  });
+});
+

@@ -80,6 +80,8 @@ export interface BaseUnitState {
   activeAmmoDefId?: ItemDefId;
   activeMagItemId?: ItemInstanceId;
   kills?: number;
+  suppressionPoints?: number;
+  suppressedTurns?: number;
 }
 
 export interface OperatorState extends BaseUnitState {

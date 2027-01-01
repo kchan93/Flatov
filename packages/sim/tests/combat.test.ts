@@ -139,6 +139,8 @@ function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
     extractHoldTurns: overrides.extractHoldTurns ?? 0,
     status: overrides.status ?? 'ACTIVE',
     accuracyBonusBp: overrides.accuracyBonusBp,
+    suppressionPoints: overrides.suppressionPoints,
+    suppressedTurns: overrides.suppressedTurns,
   };
 }
 
@@ -1726,5 +1728,33 @@ describe('targeted body-part aiming', () => {
       if (rB.rounds[0]?.hit && rB.rounds[0].limb === 'HEAD') aimedHeadHits++;
     }
     expect(aimedHeadHits).toBeGreaterThan(autoHeadHits * 2);
+  });
+
+  it('applies -20% accuracy penalty and Suppressed modifier when attacker is suppressed', () => {
+    const ak = getWeaponDef('wpn_ak74m')!;
+    const fmj = getAmmoDef('ammo_545_fmj')!;
+    const target = makeOperator({ pos: { x: 4, y: 0, z: 0 } });
+    const normalEnemy = makeEnemy({ pos: { x: 0, y: 0, z: 0 } });
+    const suppressedEnemy = makeEnemy({ pos: { x: 0, y: 0, z: 0 }, suppressedTurns: 1, suppressionPoints: 3 });
+
+    const normalBreakdown = computeShotBreakdown({
+      attacker: normalEnemy,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const suppressedBreakdown = computeShotBreakdown({
+      attacker: suppressedEnemy,
+      defender: target,
+      weaponDef: ak,
+      ammoDef: fmj,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+
+    expect(suppressedBreakdown.hitChanceBp - normalBreakdown.hitChanceBp).toBe(-2000);
+    expect(suppressedBreakdown.modifiers.some((m) => m.label === 'Suppressed' && m.bp === -2000)).toBe(true);
   });
 });

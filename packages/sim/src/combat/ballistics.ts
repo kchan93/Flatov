@@ -62,6 +62,10 @@ export const TARGET_LIMB_ACC_MOD_BP: Readonly<Record<LimbZone, BasisPoints>> = O
   LEGS: -500,
 });
 
+export const SUPPRESSION_THRESHOLD = 3;
+export const SUPPRESSED_DURATION_TURNS = 1;
+export const SUPPRESSED_ACC_PENALTY_BP: BasisPoints = -2000;
+
 const OVERFLOW_PRIORITY: readonly LimbZone[] = ['THORAX', 'HEAD', 'ARMS', 'LEGS'];
 
 export function isqrt(n: number): number {
@@ -647,6 +651,12 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       rawAccBp += ARMS_FRACTURED_ACC_PENALTY_BP;
       modifiers.push({ label: 'Fractured arms', bp: ARMS_FRACTURED_ACC_PENALTY_BP });
     }
+  }
+
+  // Incoming fire suppression penalty.
+  if (Math.trunc(attacker.suppressedTurns ?? 0) > 0) {
+    rawAccBp += SUPPRESSED_ACC_PENALTY_BP;
+    modifiers.push({ label: 'Suppressed', bp: SUPPRESSED_ACC_PENALTY_BP });
   }
 
   // Targeted limb aiming modifier.
