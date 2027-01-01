@@ -628,7 +628,7 @@ function chooseBestGrenadeThrow(
       if (hitOpCount < 2 && !(hitOpCount >= 1 && targetInFullCover)) {
         continue;
       }
-      const basePerOp = def.throwableKind === 'frag' ? def.damage * 3 : 140;
+      const basePerOp = def.throwableKind === 'frag' ? (def.damage ?? 0) * 3 : 140;
       const score = hitOpCount * basePerOp + (targetInFullCover ? 80 : 0);
       const idx = tileIndex(state.map, op.pos);
       if (!best || score > best.score || (score === best.score && idx < best.idx)) {
