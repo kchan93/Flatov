@@ -473,9 +473,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                   key={item.id}
                   type="button"
                   className={`tac-btn tac-btn-sm ${
-                    tDef.kind === 'frag'
+                    tDef.throwableKind === 'frag'
                       ? 'tac-btn-danger'
-                      : tDef.kind === 'smoke'
+                      : tDef.throwableKind === 'smoke'
                         ? 'tac-btn-cyan'
                         : 'tac-btn-primary'
                   }`}
@@ -485,7 +485,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     setShowThrowPicker(false);
                   }}
                 >
-                  {tDef.shortName} · {tDef.apCost} AP · R{tDef.rangeTiles}t
+                  {tDef.shortName} · {tDef.apCost} AP · R{tDef.maxRangeTiles}t
                 </button>
               );
             })}
@@ -498,12 +498,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               {throwPreview
                 ? throwPreview.ok
                   ? `Target (${throwPreview.targetPos.x},${throwPreview.targetPos.y}) · ${throwPreview.distanceTiles}t · ${throwPreview.apCost} AP`
-                  : throwPreview.reason ?? 'Invalid target'
+                  : throwPreview.error ?? 'Invalid target'
                 : 'Tap a tile on the map to aim grenade.'}
             </span>
             {throwPreview &&
               throwPreview.friendlyFireUnitIds.length > 0 &&
-              (throwPreview.kind === 'frag' || throwPreview.kind === 'flash') && (
+              (throwPreview.throwableKind === 'frag' || throwPreview.throwableKind === 'flash') && (
                 <span className="tac-pill tac-pill-crimson">
                   FRIENDLY FIRE: {throwPreview.friendlyFireUnitIds.length}
                 </span>

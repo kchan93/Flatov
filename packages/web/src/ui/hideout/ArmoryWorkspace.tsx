@@ -552,13 +552,13 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
               <div className="stat-kv">
                 <span className="stat-kv-label">Kind / AP</span>
                 <span className="stat-kv-val text-amber">
-                  {throwDefItem.kind.toUpperCase()} · {throwDefItem.apCost} AP
+                  {throwDefItem.throwableKind.toUpperCase()} · {throwDefItem.apCost} AP
                 </span>
               </div>
               <div className="stat-kv">
                 <span className="stat-kv-label">Range / AoE</span>
                 <span className="stat-kv-val">
-                  {throwDefItem.rangeTiles}t · r{throwDefItem.radiusTiles}t
+                  {throwDefItem.maxRangeTiles}t · r{throwDefItem.aoeRadiusTiles}t
                 </span>
               </div>
             </>
@@ -1548,7 +1548,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                             </div>
                             <span className="slot-item-sub mono">
                               {tDef
-                                ? `${tDef.kind.toUpperCase()} · ${tDef.apCost} AP · R${tDef.rangeTiles}t`
+                                ? `${tDef.throwableKind.toUpperCase()} · ${tDef.apCost} AP · R${tDef.maxRangeTiles}t`
                                 : 'GREN'}
                             </span>
                           </div>

@@ -975,7 +975,7 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                             <span className="slot-badge mono">{getItemSlotSize(gren)}s</span>
                           </div>
                           <span className="slot-item-sub mono">
-                            {tDef ? `${tDef.kind.toUpperCase()} · ${tDef.apCost} AP` : 'GREN'}
+                            {tDef ? `${tDef.throwableKind.toUpperCase()} · ${tDef.apCost} AP` : 'GREN'}
                           </span>
                         </div>
                         <button

@@ -208,8 +208,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
 
   const totalRepairCost =
     squadArmorRepairCost ??
-    campaign.roster.reduce((sum, entry) => sum + resolveOperatorRepairCost(entry), 0) +
-      damagedStashArmor.reduce((sum, item) => sum + getArmorItemRepairCost(item), 0);
+    campaign.roster.reduce((sum, entry) => sum + resolveOperatorRepairCost(entry), 0);
 
   const rewardItemDef = getItemDef(campaign.contract.rewardItemDefId);
   const canClaim = campaign.contract.completed && !campaign.contract.claimed;
@@ -283,7 +282,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                           : modDef
                             ? modDef.slot.toUpperCase()
                             : throwDef
-                              ? throwDef.kind.toUpperCase()
+                              ? throwDef.throwableKind.toUpperCase()
                               : def.category.toUpperCase()}
                       </span>
                       {offer.quantity && offer.quantity > 1 && (
@@ -325,7 +324,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                       )}
                       {throwDef && (
                         <span className="mono text-amber" style={{ fontSize: 10 }}>
-                          {throwDef.apCost} AP · R{throwDef.rangeTiles}t · AoE {throwDef.radiusTiles}t
+                          {throwDef.apCost} AP · R{throwDef.maxRangeTiles}t · AoE {throwDef.aoeRadiusTiles}t
                         </span>
                       )}
                     </div>
@@ -347,11 +346,11 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                     )}
                     {throwDef && (
                       <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
-                        {throwDef.kind === 'frag'
-                          ? `Dmg ${throwDef.baseDamage} · Pen ${throwDef.penPower}`
-                          : throwDef.kind === 'smoke'
-                            ? `Smoke ${throwDef.smokeDurationTurns}T LoS block`
-                            : `Stagger -${throwDef.staggerAp} AP · Clears OW`}
+                        {throwDef.throwableKind === 'frag'
+                          ? `Dmg ${throwDef.damage ?? 0} · Armor -${throwDef.armorDamage ?? 0}`
+                          : throwDef.throwableKind === 'smoke'
+                            ? `Smoke ${throwDef.smokeDurationTurns ?? 3}T LoS block`
+                            : `Stagger -${throwDef.staggerApPenalty ?? 3} AP · Clears OW`}
                       </div>
                     )}
                   </div>
