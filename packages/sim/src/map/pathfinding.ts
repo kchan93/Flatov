@@ -59,7 +59,8 @@ export function edgeBlocksMovement(feature: EdgeFeature): boolean {
     feature === 'high_cover' ||
     feature === 'low_cover' ||
     feature === 'window' ||
-    feature === 'door_closed'
+    feature === 'door_closed' ||
+    feature === 'door_locked'
   );
 }
 

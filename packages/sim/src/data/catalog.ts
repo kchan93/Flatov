@@ -7,6 +7,7 @@ import type {
   ItemCategory,
   ItemDef,
   ItemInstance,
+  KeyDef,
   MagazineDef,
   MedDef,
   ModDef,
@@ -1360,6 +1361,60 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     slotSize: 1,
     description: 'Sealed containment canister recovered from the Field Clinic Bio-Lab.',
   },
+  {
+    id: 'val_encrypted_drive',
+    name: 'Encrypted Bunker Drive',
+    shortName: 'Bunker Drive',
+    category: 'valuable',
+    tier: 4,
+    isContractItem: true,
+    weightG: 350,
+    valueCredits: 5500,
+    slotSize: 1,
+    description: 'Hardened command core drive extracted from the Underground Bunker.',
+  },
+];
+
+export const KEY_DEFS: readonly KeyDef[] = [
+  {
+    id: 'key_depot_vault',
+    name: 'Depot Vault Key',
+    shortName: 'Depot Key',
+    category: 'key',
+    maxUses: 3,
+    zoneId: 'depot',
+    roomName: 'Depot Vault Room',
+    weightG: 40,
+    valueCredits: 3200,
+    slotSize: 1,
+    description: 'Unlocks the 2F high-value Vault Room inside the Industrial Depot landmark.',
+  },
+  {
+    id: 'key_clinic_lab',
+    name: 'Clinic Storage Key',
+    shortName: 'Clinic Key',
+    category: 'key',
+    maxUses: 3,
+    zoneId: 'clinic',
+    roomName: 'Clinic Narcotics Vault',
+    weightG: 40,
+    valueCredits: 4800,
+    slotSize: 1,
+    description: 'Unlocks the sealed 2F storage vault inside the Field Clinic landmark.',
+  },
+  {
+    id: 'key_bunker_armory',
+    name: 'Bunker Armory Keycard',
+    shortName: 'Bunker Card',
+    category: 'key',
+    maxUses: 3,
+    zoneId: 'bunker',
+    roomName: 'Bunker Armory Vault',
+    weightG: 20,
+    valueCredits: 6500,
+    slotSize: 1,
+    description: 'Encrypted clearance card unlocking the Underground Bunker Armory Vault.',
+  },
 ];
 
 export const ALL_ITEM_DEFS: readonly ItemDef[] = [
@@ -1372,6 +1427,7 @@ export const ALL_ITEM_DEFS: readonly ItemDef[] = [
   ...BACKPACK_DEFS,
   ...MED_DEFS,
   ...THROWABLE_DEFS,
+  ...KEY_DEFS,
   ...VALUABLE_DEFS,
 ];
 
@@ -1429,6 +1485,11 @@ export function getMedDef(defId: ItemDefId): MedDef | undefined {
 export function getThrowableDef(defId: ItemDefId): ThrowableDef | undefined {
   const def = CATALOG[defId];
   return def && def.category === 'throwable' ? def : undefined;
+}
+
+export function getKeyDef(defId: ItemDefId): KeyDef | undefined {
+  const def = CATALOG[defId];
+  return def && def.category === 'key' ? def : undefined;
 }
 
 export function getValuableDef(defId: ItemDefId): ValuableDef | undefined {

@@ -1546,6 +1546,45 @@ select:focus-visible,
   color: #ff948e;
 }
 
+.dock-btn.unlock {
+  border-color: var(--amber-border);
+  background: rgba(224, 165, 58, 0.12);
+  color: #ffd37d;
+}
+
+.move-preview-pill {
+  grid-area: stage;
+  align-self: start;
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 22, 32, 0.88);
+  border: 1px solid var(--border-steel);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-panel);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  pointer-events: none;
+  z-index: 26;
+}
+
+.move-preview-pill .pill-los {
+  color: #5eead4;
+}
+
+.move-preview-pill .pill-flank {
+  color: #fbbf24;
+}
+
+.move-preview-pill .pill-ow {
+  color: #ff7b72;
+}
+
 .dock-btn-sub {
   font-family: var(--font-mono);
   font-size: 9px;

@@ -8,6 +8,8 @@ import {
 } from '../src/index';
 import {
   ALL_CHUNKS,
+  BUNKER_CENTRAL_CHUNKS,
+  BUNKER_PERIMETER_CHUNKS,
   CENTRAL_CHUNKS,
   CLINIC_CENTRAL_CHUNKS,
   CLINIC_PERIMETER_CHUNKS,
@@ -57,16 +59,17 @@ function makeEmptyTestMap(width = 8, height = 8, floors = 2): MapGrid {
   return { width, height, floors, tiles };
 }
 
-function edgePassableForBfs(feature: EdgeFeature): boolean {
+function edgePassableForBfs(feature: EdgeFeature, allowLocked = false): boolean {
   return (
     feature === 'open' ||
     feature === 'door_open' ||
     feature === 'door_breached' ||
-    feature === 'door_closed'
+    feature === 'door_closed' ||
+    (allowLocked && feature === 'door_locked')
   );
 }
 
-function runIndependentBfs(map: MapGrid, start: Vec3): Set<string> {
+function runIndependentBfs(map: MapGrid, start: Vec3, allowLocked = false): Set<string> {
   const seen = new Set<string>();
   const q: Vec3[] = [start];
   seen.add(posKey(start));
@@ -76,11 +79,11 @@ function runIndependentBfs(map: MapGrid, start: Vec3): Set<string> {
     const tile = map.tiles[cur.z]?.[cur.y]?.[cur.x];
     if (!tile) continue;
     for (const dir of EDGE_DIRS) {
-      if (!edgePassableForBfs(tile.edges[dir])) continue;
+      if (!edgePassableForBfs(tile.edges[dir], allowLocked)) continue;
       const nxt = edgeStep(cur, dir);
       const nt = map.tiles[nxt.z]?.[nxt.y]?.[nxt.x];
       if (!nt || !nt.walkable || !nt.hasFloor) continue;
-      if (!edgePassableForBfs(nt.edges[OPPOSITE_DIR[dir]])) continue;
+      if (!edgePassableForBfs(nt.edges[OPPOSITE_DIR[dir]], allowLocked)) continue;
       const k = posKey(nxt);
       if (!seen.has(k)) {
         seen.add(k);
@@ -107,7 +110,17 @@ describe('chunk definitions', () => {
     expect(PERIMETER_CHUNKS.length).toBe(8);
     expect(CLINIC_CENTRAL_CHUNKS.length).toBe(2);
     expect(CLINIC_PERIMETER_CHUNKS.length).toBe(8);
-    expect(ALL_CHUNKS.length).toBe(16);
+    expect(BUNKER_CENTRAL_CHUNKS.length).toBe(2);
+    expect(BUNKER_PERIMETER_CHUNKS.length).toBe(8);
+    expect(ALL_CHUNKS.length).toBe(21);
+
+    for (const chunk of BUNKER_CENTRAL_CHUNKS) {
+      expect((chunk.lockedDoorAnchors ?? []).length).toBeGreaterThanOrEqual(1);
+      const bosses = (chunk.patrolAnchors ?? []).filter((p) => p.isBoss || p.archetype === 'boss');
+      const raiders = (chunk.patrolAnchors ?? []).filter((p) => p.archetype === 'raider');
+      expect(bosses.length).toBe(1);
+      expect(raiders.length).toBe(4);
+    }
 
     for (const chunk of CENTRAL_CHUNKS) {
       expect(chunk.width).toBe(CHUNK_SIZE);
@@ -280,24 +293,31 @@ describe('procedural map generation (1000 seeds)', () => {
       expect(intelDesk!.kind).toBe('intel_desk');
       expect(intelDesk!.guaranteedItemDefIds).toContain('val_intel_folder');
 
-      // Full independent 3D BFS reachability.
-      const reachable = runIndependentBfs(map, spawnTiles[0]!);
+      // Dual independent 3D BFS reachability: non-key spawns without keys; vault containers only with keys.
+      expect(gen.lockedDoors.length).toBeGreaterThanOrEqual(1);
+      const reachableUnlocked = runIndependentBfs(map, spawnTiles[0]!, false);
+      const reachableWithKeys = runIndependentBfs(map, spawnTiles[0]!, true);
       for (const sp of spawnTiles) {
-        expect(reachable.has(posKey(sp))).toBe(true);
+        expect(reachableUnlocked.has(posKey(sp))).toBe(true);
       }
-      expect(reachable.has(posKey(intelDesk!.pos))).toBe(true);
-      expect(reachable.has(posKey(powerSwitch.pos))).toBe(true);
+      expect(reachableUnlocked.has(posKey(intelDesk!.pos))).toBe(true);
+      expect(reachableUnlocked.has(posKey(powerSwitch.pos))).toBe(true);
       for (const t of alwaysExt!.tiles) {
-        expect(reachable.has(posKey(t))).toBe(true);
+        expect(reachableUnlocked.has(posKey(t))).toBe(true);
       }
       for (const t of condExt!.tiles) {
-        expect(reachable.has(posKey(t))).toBe(true);
+        expect(reachableUnlocked.has(posKey(t))).toBe(true);
       }
       for (const c of containerSpawns) {
-        expect(reachable.has(posKey(c.pos))).toBe(true);
+        if (c.requiresKey) {
+          expect(reachableUnlocked.has(posKey(c.pos))).toBe(false);
+          expect(reachableWithKeys.has(posKey(c.pos))).toBe(true);
+        } else {
+          expect(reachableUnlocked.has(posKey(c.pos))).toBe(true);
+        }
       }
       for (const e of enemySpawns) {
-        expect(reachable.has(posKey(e.pos))).toBe(true);
+        expect(reachableUnlocked.has(posKey(e.pos))).toBe(true);
       }
     }
   });
@@ -307,12 +327,24 @@ describe('3D supercover line of sight', () => {
   it('blocks walls and closed doors while allowing windows, cover, and open/breached doors', () => {
     expect(edgeBlocksLos('wall')).toBe(true);
     expect(edgeBlocksLos('door_closed')).toBe(true);
+    expect(edgeBlocksLos('door_locked')).toBe(true);
+    expect(edgeBlocksMovement('door_locked')).toBe(true);
     expect(edgeBlocksLos('window')).toBe(false);
     expect(edgeBlocksLos('low_cover')).toBe(false);
     expect(edgeBlocksLos('high_cover')).toBe(false);
     expect(edgeBlocksLos('door_open')).toBe(false);
     expect(edgeBlocksLos('door_breached')).toBe(false);
     expect(edgeBlocksLos('open')).toBe(false);
+
+    const lockedMap = makeEmptyTestMap(4, 3, 2);
+    // Seal off (2,1,0) on N/E/S and lock its W door so the only route is through door_locked.
+    setMirroredEdge(lockedMap, { x: 2, y: 1, z: 0 }, 'N', 'wall');
+    setMirroredEdge(lockedMap, { x: 2, y: 1, z: 0 }, 'E', 'wall');
+    setMirroredEdge(lockedMap, { x: 2, y: 1, z: 0 }, 'S', 'wall');
+    setMirroredEdge(lockedMap, { x: 1, y: 1, z: 0 }, 'E', 'door_locked');
+    expect(
+      findPath(lockedMap, { x: 0, y: 1, z: 0 }, { x: 2, y: 1, z: 0 }, { allowClosedDoors: true })
+    ).toBeNull();
 
     const features: Array<{ feature: EdgeFeature; expected: boolean }> = [
       { feature: 'wall', expected: false },
@@ -664,28 +696,40 @@ describe('smoke LoS blocking', () => {
   });
 });
 
-describe('clinic zone map generation', () => {
-  it('deterministically generates playable Clinic maps with valid symmetry, reachability, and elevated bio-sample', () => {
-    for (const seed of ['CLINIC-001', 'CLINIC-042', 'CLINIC-999']) {
+describe('clinic and bunker zone map generation', () => {
+  it('deterministically generates playable Clinic maps with valid symmetry, dual-BFS reachability, and elevated bio-sample across 100 seeds', () => {
+    for (let i = 0; i < 100; i++) {
+      const seed = `CLINIC-${String(i).padStart(3, '0')}`;
       const a = generateRaidMap(seed, 'clinic');
-      const b = generateRaidMap(seed, 'clinic');
-      expect(a).toEqual(b);
+      if (i < 3) {
+        const b = generateRaidMap(seed, 'clinic');
+        expect(a).toEqual(b);
+      }
       expect(a.map.width).toBe(MAP_WIDTH);
       expect(a.map.height).toBe(MAP_HEIGHT);
       expect(a.map.floors).toBe(MAP_FLOORS);
       expect(validateEdgeSymmetry(a.map).ok).toBe(true);
+      expect(a.lockedDoors.length).toBeGreaterThanOrEqual(1);
 
-      // Spawns, intel/bio-sample, switch, extracts reachable via independent 3D BFS
-      const reach = runIndependentBfs(a.map, a.spawnTiles[0]!);
+      const reachUnlocked = runIndependentBfs(a.map, a.spawnTiles[0]!, false);
+      const reachWithKeys = runIndependentBfs(a.map, a.spawnTiles[0]!, true);
       const intelSpawn = a.containerSpawns.find((c) => c.kind === 'intel_desk');
       expect(intelSpawn).toBeDefined();
       expect(intelSpawn!.pos.z).toBe(1);
-      expect(reach.has(posKey(intelSpawn!.pos))).toBe(true);
-      expect(reach.has(posKey(a.powerSwitch.pos))).toBe(true);
+      expect(reachUnlocked.has(posKey(intelSpawn!.pos))).toBe(true);
+      expect(reachUnlocked.has(posKey(a.powerSwitch.pos))).toBe(true);
       for (const ext of a.extracts) {
         expect(ext.tiles.length).toBeGreaterThan(0);
         for (const tile of ext.tiles) {
-          expect(reach.has(posKey(tile))).toBe(true);
+          expect(reachUnlocked.has(posKey(tile))).toBe(true);
+        }
+      }
+      for (const c of a.containerSpawns) {
+        if (c.requiresKey) {
+          expect(reachUnlocked.has(posKey(c.pos))).toBe(false);
+          expect(reachWithKeys.has(posKey(c.pos))).toBe(true);
+        } else {
+          expect(reachUnlocked.has(posKey(c.pos))).toBe(true);
         }
       }
 
@@ -695,6 +739,59 @@ describe('clinic zone map generation', () => {
       const scavs = a.enemySpawns.filter((e) => e.archetype === 'scav');
       expect(bosses.length).toBe(1);
       expect(raiders.length).toBe(3);
+      expect(scavs.length).toBeGreaterThanOrEqual(5);
+      expect(scavs.length).toBeLessThanOrEqual(7);
+    }
+  });
+
+  it('deterministically generates playable Bunker Tier 3 maps with dual-BFS vault rooms, encrypted drive, and Commandant Gromov across 100 seeds', () => {
+    for (let i = 0; i < 100; i++) {
+      const seed = `BUNKER-${String(i).padStart(3, '0')}`;
+      const a = generateRaidMap(seed, 'bunker');
+      if (i < 3) {
+        const b = generateRaidMap(seed, 'bunker');
+        expect(a).toEqual(b);
+      }
+      expect(a.map.width).toBe(MAP_WIDTH);
+      expect(a.map.height).toBe(MAP_HEIGHT);
+      expect(a.map.floors).toBe(MAP_FLOORS);
+      expect(validateEdgeSymmetry(a.map).ok).toBe(true);
+      expect(a.lockedDoors.length).toBeGreaterThanOrEqual(1);
+      expect(a.lockedDoors[0]!.keyDefId).toBe('key_bunker_armory');
+
+      const reachUnlocked = runIndependentBfs(a.map, a.spawnTiles[0]!, false);
+      const reachWithKeys = runIndependentBfs(a.map, a.spawnTiles[0]!, true);
+      const intelSpawn = a.containerSpawns.find((c) => c.isIntelDesk);
+      expect(intelSpawn).toBeDefined();
+      expect(intelSpawn!.pos.z).toBe(1);
+      expect(intelSpawn!.guaranteedItemDefIds).toContain('val_encrypted_drive');
+      expect(reachUnlocked.has(posKey(intelSpawn!.pos))).toBe(true);
+      expect(reachUnlocked.has(posKey(a.powerSwitch.pos))).toBe(true);
+      for (const ext of a.extracts) {
+        expect(ext.tiles.length).toBeGreaterThan(0);
+        for (const tile of ext.tiles) {
+          expect(reachUnlocked.has(posKey(tile))).toBe(true);
+        }
+      }
+      for (const c of a.containerSpawns) {
+        if (c.requiresKey) {
+          expect(reachUnlocked.has(posKey(c.pos))).toBe(false);
+          expect(reachWithKeys.has(posKey(c.pos))).toBe(true);
+        } else {
+          expect(reachUnlocked.has(posKey(c.pos))).toBe(true);
+        }
+      }
+      for (const e of a.enemySpawns) {
+        expect(reachUnlocked.has(posKey(e.pos))).toBe(true);
+      }
+
+      // Enemy composition: 1 boss (boss_bunker_juggernaut), 4 raiders, 5-7 scavs
+      const bosses = a.enemySpawns.filter((e) => e.archetype === 'boss');
+      const raiders = a.enemySpawns.filter((e) => e.archetype === 'raider');
+      const scavs = a.enemySpawns.filter((e) => e.archetype === 'scav');
+      expect(bosses.length).toBe(1);
+      expect(bosses[0]!.templateId).toBe('boss_bunker_juggernaut');
+      expect(raiders.length).toBe(4);
       expect(scavs.length).toBeGreaterThanOrEqual(5);
       expect(scavs.length).toBeLessThanOrEqual(7);
     }

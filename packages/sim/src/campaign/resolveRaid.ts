@@ -117,6 +117,9 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
     for (const item of op.loadout.throwables ?? []) {
       track(item);
     }
+    for (const item of op.loadout.keys ?? []) {
+      track(item);
+    }
   }
 
   return { ids, nextSeq };
@@ -261,6 +264,7 @@ export function applyRaidResult(
         ammoPool: [],
         rigMags: [],
         throwables: [],
+        keys: [],
       };
       delete op.activeAmmoDefId;
       delete op.activeMagItemId;

@@ -52,6 +52,7 @@ function inferInitialItemSeq(initialState: RaidState): number {
     for (const a of enemy.loadout.ammoPool) generatedCount += countItemTree(a);
     for (const mag of enemy.loadout.rigMags) generatedCount += countItemTree(mag);
     for (const thr of enemy.loadout.throwables ?? []) generatedCount += countItemTree(thr);
+    for (const key of enemy.loadout.keys ?? []) generatedCount += countItemTree(key);
   }
   for (const container of initialState.containers) {
     for (const item of container.items) {
@@ -77,7 +78,7 @@ function cloneCommand(cmd: RaidCommand): RaidCommand {
       path: cmd.path.map((pt) => ({ x: pt.x, y: pt.y, z: pt.z })),
     };
   }
-  if (cmd.type === 'TOGGLE_DOOR' || cmd.type === 'BREACH_DOOR') {
+  if (cmd.type === 'TOGGLE_DOOR' || cmd.type === 'BREACH_DOOR' || cmd.type === 'UNLOCK_DOOR') {
     return {
       ...cmd,
       pos: { x: cmd.pos.x, y: cmd.pos.y, z: cmd.pos.z },
@@ -147,6 +148,7 @@ function scanMaxRosterSeq(roster: readonly OperatorRosterEntry[]): number {
     for (const a of op.loadout.ammoPool) track(a);
     for (const mag of op.loadout.rigMags) track(mag);
     for (const thr of op.loadout.throwables ?? []) track(thr);
+    for (const key of op.loadout.keys ?? []) track(key);
   }
   return nextSeq;
 }

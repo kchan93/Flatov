@@ -103,7 +103,7 @@ export function getLoadoutCarryBonusG(
 }
 
 export function getRigUsedSlots(
-  loadout: Pick<Loadout, 'meds' | 'ammoPool' | 'rigMags' | 'throwables'>
+  loadout: Pick<Loadout, 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | 'keys'>
 ): number {
   let used = 0;
   for (const med of loadout.meds) {
@@ -120,11 +120,14 @@ export function getRigUsedSlots(
   for (const throwable of loadout.throwables ?? []) {
     used += getItemSlotSize(throwable);
   }
+  for (const key of loadout.keys ?? []) {
+    used += getItemSlotSize(key);
+  }
   return used;
 }
 
 export function getOperatorRigSpace(
-  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags' | 'throwables'>,
+  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | 'keys'>,
   perks?: readonly PerkId[]
 ): SlotCapacitySummary {
   const usedSlots = getRigUsedSlots(loadout);
@@ -200,7 +203,7 @@ export function getAdditionalSlotsNeededForAmmo(
 }
 
 export function canFitItemInRig(
-  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags' | 'throwables'>,
+  loadout: Pick<Loadout, 'rig' | 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | 'keys'>,
   item: ItemInstance,
   quantityOverride?: number,
   perks?: readonly PerkId[]
@@ -254,6 +257,9 @@ export function getLoadoutWeightG(loadout: Loadout): Grams {
   for (const throwable of loadout.throwables ?? []) {
     total += getItemInstanceWeightG(throwable);
   }
+  for (const key of loadout.keys ?? []) {
+    total += getItemInstanceWeightG(key);
+  }
   return total;
 }
 
@@ -268,5 +274,6 @@ export function sanitizeLoadout(raw: Partial<Loadout> | null | undefined): Loado
     ammoPool: Array.isArray(raw?.ammoPool) ? raw.ammoPool : [],
     rigMags: Array.isArray(raw?.rigMags) ? raw.rigMags : [],
     throwables: Array.isArray(raw?.throwables) ? raw.throwables : [],
+    keys: Array.isArray(raw?.keys) ? raw.keys : [],
   };
 }

@@ -161,6 +161,7 @@ export interface GameController {
   endRaidEarly: (outcome: 'extract' | 'mia') => void;
   toggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   breachDoor: (pos: Vec3, dir: EdgeDir) => void;
+  unlockDoor: (pos: Vec3, dir: EdgeDir) => void;
   searchContainer: (containerId: EntityId) => void;
   activatePowerSwitch: () => void;
   useMed: (medItemId: ItemInstanceId, targetLimb?: LimbZone) => void;
@@ -1336,6 +1337,17 @@ export function useGameController(): GameController {
     [dispatchRaid]
   );
 
+  const unlockDoor = useCallback(
+    (pos: Vec3, dir: EdgeDir) => {
+      const op = raidStateRef.current?.operators.find(
+        (o) => o.id === raidStateRef.current?.activeOperatorId
+      );
+      if (!op) return;
+      dispatchRaid({ type: 'UNLOCK_DOOR', unitId: op.id, pos, dir });
+    },
+    [dispatchRaid]
+  );
+
   const searchContainer = useCallback(
     (containerId: EntityId) => {
       const op = raidStateRef.current?.operators.find(
@@ -1756,6 +1768,7 @@ export function useGameController(): GameController {
     unloadMagRaid,
     toggleDoor,
     breachDoor,
+    unlockDoor,
     searchContainer,
     activatePowerSwitch,
     useMed,

@@ -137,6 +137,7 @@ export function App() {
           overwatchArmed={ctrl.overwatchArmed}
           armedThrowItemId={ctrl.armedThrowItemId}
           throwPreview={ctrl.throwPreview}
+          movePreview={ctrl.movePreview}
           shotPreview={ctrl.shotPreview}
           combatLog={ctrl.combatLog}
           lootDrawerOpen={ctrl.lootDrawerOpen}
@@ -160,6 +161,7 @@ export function App() {
           onUnloadMag={ctrl.unloadMagRaid}
           onToggleDoor={ctrl.toggleDoor}
           onBreachDoor={ctrl.breachDoor}
+          onUnlockDoor={ctrl.unlockDoor}
           onSearchContainer={ctrl.searchContainer}
           onActivatePowerSwitch={ctrl.activatePowerSwitch}
           onUseMed={ctrl.useMed}

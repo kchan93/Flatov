@@ -17,6 +17,7 @@ import type {
   CoverLevel,
   ExtractZone,
   FogState,
+  LockedDoorRecord,
   LootContainer,
   MapGrid,
   PowerSwitch,
@@ -82,6 +83,7 @@ export interface RaidState {
   containers: LootContainer[];
   extracts: ExtractZone[];
   powerSwitch: PowerSwitch;
+  lockedDoors?: LockedDoorRecord[];
   /** Visibility state indexed as `fog[z][y][x]`. */
   fog: FogState[][][];
   /** Unified squad loot pool; every item tracks its live `carrierOperatorId`. */
@@ -103,6 +105,7 @@ export type RaidCommand =
   | { type: 'MOVE'; unitId: EntityId; path: Vec3[]; sprint: boolean }
   | { type: 'TOGGLE_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
   | { type: 'BREACH_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
+  | { type: 'UNLOCK_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
   | { type: 'SHOOT'; unitId: EntityId; targetId: EntityId; mode: FireMode; targetLimb?: LimbZone }
   | { type: 'THROW_GRENADE'; unitId: EntityId; itemId: ItemInstanceId; targetPos: Vec3 }
   | { type: 'SET_OVERWATCH'; unitId: EntityId; facing: Vec2 }
@@ -182,6 +185,16 @@ export type RaidEvent =
       pos: Vec3;
       dir: EdgeDir;
       staggeredUnitIds: EntityId[];
+    }
+  | {
+      type: 'DOOR_UNLOCKED';
+      unitId: EntityId;
+      pos: Vec3;
+      dir: EdgeDir;
+      keyItemId: ItemInstanceId;
+      keyDefId: ItemDefId;
+      chargesLeft: number;
+      label: string;
     }
   | {
       type: 'UNIT_STAGGERED';
@@ -393,6 +406,14 @@ export interface StepResult {
   events: RaidEvent[];
 }
 
+export interface MoveDestinationTarget {
+  unitId: EntityId;
+  coverLevel: CoverLevel;
+  flanked: boolean;
+  distanceTiles: number;
+  inWeaponRange: boolean;
+}
+
 export interface MovePreview {
   ok: boolean;
   error?: string;
@@ -400,6 +421,7 @@ export interface MovePreview {
   apCost: number;
   remainingAp: number;
   triggersOverwatchUnitIds: EntityId[];
+  destinationTargets?: MoveDestinationTarget[];
   entersExtractId?: EntityId;
   usesStairs: boolean;
   noiseRadius: number;

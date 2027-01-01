@@ -30,7 +30,7 @@ import type { GeneratedContainerSpawn } from '../map';
 import { nextRange } from '../rng';
 import type { RngState } from '../rng';
 import type { CampaignState, OperatorRosterEntry } from '../types/campaign';
-import type { ItemDefId, Vec2, Vec3 } from '../types/common';
+import type { ItemDefId, RaidZoneId, Vec2, Vec3 } from '../types/common';
 import type { AttachedMods, ItemInstance } from '../types/items';
 import type { LootContainer } from '../types/map';
 import type { RaidRulesConfig, RaidState } from '../types/raid';
@@ -63,6 +63,7 @@ const LOOT_POOL_CRATE_T2: readonly ItemDefId[] = [
   'wpn_mp9',
   'wpn_aks74u',
   'wpn_m870',
+  'key_depot_vault',
 ];
 
 const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
@@ -84,6 +85,8 @@ const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
   'mod_choke',
   'mod_muzzle_brake',
   'wpn_pp19',
+  'key_depot_vault',
+  'key_clinic_lab',
 ];
 
 const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
@@ -104,6 +107,7 @@ const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
   'hlm_c4_altyn',
   'rig_assault',
   'pack_raid',
+  'key_bunker_armory',
 ];
 
 const LOOT_POOL_SAFE: readonly ItemDefId[] = [
@@ -119,6 +123,7 @@ const LOOT_POOL_SAFE: readonly ItemDefId[] = [
   'mod_bipod',
   'arm_c3_tac',
   'hlm_c4_altyn',
+  'key_clinic_lab',
 ];
 
 const LOOT_POOL_MEDCASE: readonly ItemDefId[] = [
@@ -138,6 +143,7 @@ const LOOT_POOL_INTEL_BONUS: readonly ItemDefId[] = [
   'mod_scope_8x',
   'mod_bipod',
   'mod_foregrip',
+  'key_bunker_armory',
 ];
 
 function advanceSeqFromItemId(id: string, currentSeq: number): number {
@@ -188,6 +194,9 @@ function scanMaxItemSeqFromRoster(roster: readonly OperatorRosterEntry[]): numbe
       track(item);
     }
     for (const item of op.loadout.throwables ?? []) {
+      track(item);
+    }
+    for (const item of op.loadout.keys ?? []) {
       track(item);
     }
   }
@@ -349,7 +358,7 @@ function populateContainer(
   spawn: GeneratedContainerSpawn,
   rngStart: RngState,
   seqStart: number,
-  zoneId: 'depot' | 'clinic' = 'depot'
+  zoneId: RaidZoneId = 'depot'
 ): { container: LootContainer; rng: RngState; nextSeq: number } {
   let rng = rngStart;
   let nextSeq = seqStart;
@@ -367,13 +376,30 @@ function populateContainer(
   if (spawn.isIntelDesk || spawn.kind === 'intel_desk') {
     const hasContractItem =
       spawn.guaranteedItemDefIds.includes('val_intel_folder') ||
-      spawn.guaranteedItemDefIds.includes('val_bio_sample');
+      spawn.guaranteedItemDefIds.includes('val_bio_sample') ||
+      spawn.guaranteedItemDefIds.includes('val_encrypted_drive');
     if (!hasContractItem) {
-      pushDef(zoneId === 'clinic' ? 'val_bio_sample' : 'val_intel_folder');
+      pushDef(
+        zoneId === 'bunker'
+          ? 'val_encrypted_drive'
+          : zoneId === 'clinic'
+            ? 'val_bio_sample'
+            : 'val_intel_folder'
+      );
     }
     const pick = pickFromPool(LOOT_POOL_INTEL_BONUS, rng);
     rng = pick.next;
     pushDef(pick.defId);
+  } else if (spawn.requiresKey) {
+    // Locked vault rooms guarantee rich 3-item high-tier payouts.
+    for (let i = 0; i < 2; i++) {
+      const pick = pickFromPool(LOOT_POOL_SAFE, rng);
+      rng = pick.next;
+      pushDef(pick.defId);
+    }
+    const bonusPick = pickFromPool(LOOT_POOL_CRATE_T4, rng);
+    rng = bonusPick.next;
+    pushDef(bonusPick.defId);
   } else if (spawn.kind === 'safe') {
     for (let i = 0; i < 2; i++) {
       const pick = pickFromPool(LOOT_POOL_SAFE, rng);
@@ -390,7 +416,7 @@ function populateContainer(
     const countRoll = nextRange(rng, 1, 2);
     rng = countRoll.next;
     const effectiveTier =
-      zoneId === 'clinic' && spawn.lootTier >= 2
+      (zoneId === 'clinic' || zoneId === 'bunker') && spawn.lootTier >= 2
         ? Math.min(4, spawn.lootTier + 1)
         : spawn.lootTier;
     const pool =
@@ -428,11 +454,9 @@ export function createInitialRaidState(
   rulesConfig?: Partial<RaidRulesConfig>
 ): RaidState {
   const effectiveSeed = sanitizeRaidSeed(seed ?? campaign.raidSeed) || DEFAULT_INITIAL_RAID_SEED;
-  const zoneId =
-    rulesConfig?.zoneId === 'clinic' ||
-    (!rulesConfig?.zoneId && campaign.selectedZoneId === 'clinic')
-      ? 'clinic'
-      : 'depot';
+  const requestedZone = rulesConfig?.zoneId ?? campaign.selectedZoneId;
+  const zoneId: RaidZoneId =
+    requestedZone === 'bunker' ? 'bunker' : requestedZone === 'clinic' ? 'clinic' : 'depot';
   const mergedRules: RaidRulesConfig = {
     reloadMode: 'magazines',
     maxTurns: Math.max(1, Math.trunc(rulesConfig?.maxTurns ?? DEFAULT_MAX_RAID_TURNS)),
@@ -440,7 +464,7 @@ export function createInitialRaidState(
       1,
       Math.trunc(rulesConfig?.holdExtractTurns ?? DEFAULT_HOLD_EXTRACT_TURNS)
     ),
-    ...(zoneId === 'clinic' || rulesConfig?.zoneId ? { zoneId } : {}),
+    ...(zoneId !== 'depot' || rulesConfig?.zoneId ? { zoneId } : {}),
     ...(rulesConfig?.contractObjective
       ? { contractObjective: { ...rulesConfig.contractObjective } }
       : {}),
@@ -509,6 +533,7 @@ export function createInitialRaidState(
     const rig = tpl.rigDefId ? allocItem(tpl.rigDefId) : null;
     const backpack = tpl.backpackDefId ? allocItem(tpl.backpackDefId) : null;
     const meds = tpl.medDefIds.map((medId) => allocItem(medId));
+    const throwables = (tpl.throwableDefIds ?? []).map((thrId) => allocItem(thrId));
     const rigMags: ItemInstance[] = [];
     for (let m = 0; m < tpl.magCount; m++) {
       rigMags.push(
@@ -540,6 +565,7 @@ export function createInitialRaidState(
       id: enemyId,
       name: tpl.name,
       archetype: tpl.archetype,
+      tacticalRole: tpl.tacticalRole ?? 'standard',
       isBoss: tpl.isBoss,
       pos: { x: spawn.pos.x, y: spawn.pos.y, z: spawn.pos.z },
       limbs: createEnemyLimbs(tpl.limbsMaxHp),
@@ -562,7 +588,8 @@ export function createInitialRaidState(
         meds,
         ammoPool,
         rigMags,
-        throwables: [],
+        throwables,
+        keys: [],
       },
       overwatch: clearOverwatchState(),
       facing: enemyFacing.x === 0 && enemyFacing.y === 0 ? { x: 0, y: 1 } : enemyFacing,
@@ -597,6 +624,11 @@ export function createInitialRaidState(
     pos: { x: gen.powerSwitch.pos.x, y: gen.powerSwitch.pos.y, z: gen.powerSwitch.pos.z },
   };
 
+  const lockedDoors = gen.lockedDoors.map((ld) => ({
+    ...ld,
+    pos: { x: ld.pos.x, y: ld.pos.y, z: ld.pos.z },
+  }));
+
   const fog = computeFogOfWar(
     gen.map,
     createEmptyFog(gen.map.width, gen.map.height, gen.map.floors),
@@ -619,6 +651,7 @@ export function createInitialRaidState(
     containers,
     extracts,
     powerSwitch,
+    lockedDoors,
     fog,
     squadLoot: [],
     recentNoise: [],
@@ -635,7 +668,7 @@ export function createInitialRaidState(
 
 /**
  * Normalizes persisted RaidState loadouts so older in-progress saves missing
- * rig/backpack/throwables/smokeClouds fields load safely without runtime crashes.
+ * rig/backpack/throwables/keys/lockedDoors/smokeClouds fields load safely without runtime crashes.
  */
 export function sanitizeRaidState(raw: RaidState): RaidState {
   const stripLegacyPool = <T extends { [key: string]: unknown }>(unit: T): T => {
@@ -650,7 +683,9 @@ export function sanitizeRaidState(raw: RaidState): RaidState {
       ...raw.rulesConfig,
       reloadMode: 'magazines',
     },
-    zoneId: raw.zoneId === 'clinic' ? 'clinic' : 'depot',
+    zoneId:
+      raw.zoneId === 'bunker' ? 'bunker' : raw.zoneId === 'clinic' ? 'clinic' : 'depot',
+    lockedDoors: Array.isArray(raw.lockedDoors) ? raw.lockedDoors : [],
     operators: Array.isArray(raw.operators)
       ? raw.operators.map((op) => {
           const loadout = sanitizeLoadout(op.loadout);

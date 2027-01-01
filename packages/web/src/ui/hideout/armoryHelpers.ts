@@ -5,6 +5,7 @@ import {
   getItemDef,
   getItemInstanceWeightG,
   getItemSlotSize,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getModDef,
@@ -47,6 +48,7 @@ export type ArmoryStashFilter =
   | 'ammo'
   | 'meds'
   | 'throwables'
+  | 'keys'
   | 'valuables';
 
 export interface StashItemGroup {
@@ -67,6 +69,7 @@ export const ARMORY_FILTER_OPTIONS: readonly { id: ArmoryStashFilter; label: str
   { id: 'ammo', label: 'Ammo' },
   { id: 'meds', label: 'Meds' },
   { id: 'throwables', label: 'Grenades' },
+  { id: 'keys', label: 'Keys' },
   { id: 'valuables', label: 'Valuables' },
 ];
 
@@ -128,6 +131,7 @@ export function isItemUsefulForOperator(item: ItemInstance, op: OperatorRosterEn
     case 'backpack':
     case 'med':
     case 'throwable':
+    case 'key':
       return true;
     case 'mod':
       return op.loadout.weapon !== null && isModCompatibleWithWeapon(item.defId, op.loadout.weapon.defId);
@@ -179,7 +183,8 @@ export function matchesArmoryStashFilter(
           def.category === 'magazine' ||
           def.category === 'ammo' ||
           def.category === 'med' ||
-          def.category === 'throwable'
+          def.category === 'throwable' ||
+          def.category === 'key'
         );
       case 'modSlot': {
         const weapon = op.loadout.weapon;
@@ -220,6 +225,8 @@ export function matchesArmoryStashFilter(
       return def.category === 'med';
     case 'throwables':
       return def.category === 'throwable';
+    case 'keys':
+      return def.category === 'key';
     case 'valuables':
       return def.category === 'valuable';
   }
@@ -293,6 +300,8 @@ export function getCategoryTag(category: ItemCategory): string {
       return 'MED';
     case 'throwable':
       return 'GREN';
+    case 'key':
+      return 'KEY';
     case 'valuable':
       return 'VAL';
   }
@@ -384,6 +393,12 @@ export function getCompactItemSummary(item: ItemInstance): string {
           ? `${thr.smokeDurationTurns ?? 3}t smoke`
           : `-${thr.staggerApPenalty ?? 4} AP`;
     return `${thr.throwableKind.toUpperCase()} · ${kindLabel} · ${thr.apCost} AP · ${slotTag}`;
+  }
+
+  const key = getKeyDef(item.defId);
+  if (key) {
+    const uses = item.charges ?? key.maxUses;
+    return `${uses}/${key.maxUses} uses · ${key.zoneId.toUpperCase()} · ${slotTag}`;
   }
 
   const val = getValuableDef(item.defId);

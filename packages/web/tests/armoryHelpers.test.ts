@@ -136,4 +136,21 @@ describe('armoryHelpers', () => {
     expect(getCompactItemSummary(smoke)).toMatch(/SMOKE|SMK/i);
     expect(getCompactItemSummary(flash)).toMatch(/FLASH/i);
   });
+
+  it('supports keys category filter, KEY tag, rig bucket fit, and compact summary formatting', () => {
+    const campaign = createInitialCampaign('FLATOV-KEY-TEST');
+    const rfl = campaign.roster.find((op) => op.role === 'rifleman')!;
+    const depotKey = createItemInstance('key_depot_vault', 301, { charges: 2 });
+    const med = createItemInstance('med_ifak', 302);
+
+    expect(getCategoryTag('key')).toBe('KEY');
+    expect(matchesArmoryStashFilter(depotKey, rfl, null, 'keys', '')).toBe(true);
+    expect(matchesArmoryStashFilter(med, rfl, null, 'keys', '')).toBe(false);
+    expect(matchesArmoryStashFilter(depotKey, rfl, null, 'fits', '')).toBe(true);
+
+    const rigFilter = { kind: 'rigBucket' as const, label: 'Rig' };
+    expect(matchesArmoryStashFilter(depotKey, rfl, rigFilter, 'all', '')).toBe(true);
+    expect(getCompactItemSummary(depotKey)).toMatch(/2\/3 uses/i);
+    expect(getCompactItemSummary(depotKey)).toMatch(/DEPOT/i);
+  });
 });

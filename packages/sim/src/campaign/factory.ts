@@ -2,6 +2,7 @@ import {
   AMMO_DEFS,
   ARMOR_DEFS,
   BACKPACK_DEFS,
+  KEY_DEFS,
   MAGAZINE_DEFS,
   MED_DEFS,
   MOD_DEFS,
@@ -11,6 +12,7 @@ import {
   getAmmoDef,
   getArmorDef,
   getItemDef,
+  getKeyDef,
   getMagDef,
   getMedDef,
   isMagCompatibleWithWeapon,
@@ -30,11 +32,12 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 6;
+export const CAMPAIGN_VERSION = 7;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
 export const CONTRACT_BIO_SAMPLE_DEF_ID: ItemDefId = 'val_bio_sample';
+export const CONTRACT_BUNKER_DRIVE_DEF_ID: ItemDefId = 'val_encrypted_drive';
 export const DEFAULT_CONTRACT_REWARD_CREDITS: Credits = 4500;
 export const DEFAULT_STARTER_MAGS_PER_OPERATOR = 3;
 
@@ -115,6 +118,7 @@ export function cloneLoadout(loadout: Loadout): Loadout {
     ammoPool: safe.ammoPool.map(cloneItemInstance),
     rigMags: safe.rigMags.map(cloneItemInstance),
     throwables: (safe.throwables ?? []).map(cloneItemInstance),
+    keys: (safe.keys ?? []).map(cloneItemInstance),
   };
 }
 
@@ -141,7 +145,11 @@ export function cloneOperatorRosterEntry(entry: OperatorRosterEntry): OperatorRo
 
 export function cloneCampaignState(state: CampaignState): CampaignState {
   const selectedZoneId: RaidZoneId =
-    state.selectedZoneId === 'clinic' ? 'clinic' : DEFAULT_RAID_ZONE_ID;
+    state.selectedZoneId === 'bunker'
+      ? 'bunker'
+      : state.selectedZoneId === 'clinic'
+        ? 'clinic'
+        : DEFAULT_RAID_ZONE_ID;
   return {
     version: state.version,
     credits: state.credits,
@@ -204,6 +212,13 @@ export function createItemInstance(
       overrides.charges !== undefined
         ? Math.max(0, Math.trunc(overrides.charges))
         : maxCharges;
+  } else if (def.category === 'key') {
+    const keyDef = getKeyDef(defId);
+    const maxUses = keyDef?.maxUses ?? def.maxUses;
+    item.charges =
+      overrides.charges !== undefined
+        ? Math.max(0, Math.trunc(overrides.charges))
+        : maxUses;
   } else if (def.category === 'ammo') {
     const ammoDef = getAmmoDef(defId);
     item.quantity =
@@ -327,13 +342,21 @@ export function createInitialTraderOffers(): TraderOffer[] {
       category: throwable.category,
     });
   }
+  for (const key of KEY_DEFS) {
+    offers.push({
+      id: `offer_${key.id}`,
+      defId: key.id,
+      priceCredits: Math.trunc(key.valueCredits),
+      category: key.category,
+    });
+  }
 
   return offers;
 }
 
 export function createInitialContract(index = 1): ContractState {
   const safeIndex = Math.max(1, Math.trunc(index));
-  const slot = ((safeIndex - 1) % 5) + 1;
+  const slot = ((safeIndex - 1) % 6) + 1;
   switch (slot) {
     case 1:
       return {
@@ -394,7 +417,7 @@ export function createInitialContract(index = 1): ContractState {
         rewardItemDefId: 'wpn_an94',
         active: true,
       };
-    default:
+    case 5:
       return {
         id: `contract_${safeIndex}`,
         title: `Restore Sector Power #${safeIndex}`,
@@ -406,6 +429,21 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 5000,
         rewardItemDefId: 'rig_assault',
+        active: true,
+      };
+    default:
+      return {
+        id: `contract_${safeIndex}`,
+        title: `Recover Bunker Core Drive #${safeIndex}`,
+        description:
+          'Breach the Underground Bunker, recover the Encrypted Bunker Drive from the 2F command core, and extract alive.',
+        targetItemDefId: CONTRACT_BUNKER_DRIVE_DEF_ID,
+        objectiveKind: 'recover_item',
+        zoneId: 'bunker',
+        completed: false,
+        claimed: false,
+        rewardCredits: 8500,
+        rewardItemDefId: 'wpn_mk14_ebr',
         active: true,
       };
   }
@@ -477,6 +515,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
         ammoPool,
         rigMags,
         throwables,
+        keys: [],
       },
       activeAmmoDefId: roleDef.defaultAmmoDefId,
     };
@@ -532,6 +571,8 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('gren_smoke_rdg'),
     alloc('gren_flash_zarya'),
     alloc('gren_flash_zarya'),
+    // Starter vault key for Depot 2F Vault Room
+    alloc('key_depot_vault'),
     // Spare FMJ/Buckshot (2x) & AP/Slug (1x) ammo stacks across all four calibers
     alloc('ammo_9x19_fmj'),
     alloc('ammo_9x19_fmj'),
@@ -704,10 +745,11 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     for (const a of op.loadout.ammoPool) trackSeq(a);
     for (const mag of op.loadout.rigMags) trackSeq(mag);
     for (const thr of op.loadout.throwables ?? []) trackSeq(thr);
+    for (const key of op.loadout.keys ?? []) trackSeq(key);
   }
 
   next.reloadMode = 'magazines';
-  if (next.selectedZoneId !== 'clinic') {
+  if (next.selectedZoneId !== 'clinic' && next.selectedZoneId !== 'bunker') {
     next.selectedZoneId = DEFAULT_RAID_ZONE_ID;
   }
   if (!next.contract.objectiveKind) {

@@ -8,7 +8,14 @@ import {
   isInForwardVisionCone,
   isInOverwatchCone,
 } from '../combat';
-import { getAmmoDef, getMagDef, getMedDef, getWeaponDef, isMagCompatibleWithWeapon } from '../data/catalog';
+import {
+  getAmmoDef,
+  getMagDef,
+  getMedDef,
+  getThrowableDef,
+  getWeaponDef,
+  isMagCompatibleWithWeapon,
+} from '../data/catalog';
 import {
   buildSmokeTileKeySet,
   findPath,
@@ -18,6 +25,7 @@ import {
   resolveEffectiveCover,
 } from '../map';
 import type { ReachableTile } from '../map';
+import { previewThrow } from '../raid/preview';
 import { EDGE_DELTAS, EDGE_DIRS } from '../types/common';
 import type { EdgeDir, EntityId, Vec2, Vec3 } from '../types/common';
 import type { CoverLevel, MapGrid } from '../types/map';
@@ -200,7 +208,7 @@ function chooseBestShot(
   visibleOps: readonly OperatorState[],
   fromPos: Vec3 = enemy.pos,
   availableAp: number = enemy.ap
-): { cmd: RaidCommand; score: number; apCost: number } | null {
+): { cmd: RaidCommand; score: number; apCost: number; hitChanceBp: number } | null {
   const weapon = enemy.loadout.weapon;
   if (!weapon) {
     return null;
@@ -219,7 +227,14 @@ function chooseBestShot(
   const modes: readonly FireMode[] =
     weaponDef.burstCount > 0 ? ['BURST', 'AIMED', 'SNAP'] : ['AIMED', 'SNAP'];
 
-  let best: { cmd: RaidCommand; score: number; apCost: number; targetIdx: number; modeRank: number } | null = null;
+  let best: {
+    cmd: RaidCommand;
+    score: number;
+    apCost: number;
+    hitChanceBp: number;
+    targetIdx: number;
+    modeRank: number;
+  } | null = null;
 
   const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   for (const target of visibleOps) {
@@ -263,6 +278,7 @@ function chooseBestShot(
           cmd: { type: 'SHOOT', unitId: enemy.id, targetId: target.id, mode },
           score,
           apCost: breakdown.apCost,
+          hitChanceBp: breakdown.hitChanceBp,
           targetIdx,
           modeRank,
         };
@@ -270,7 +286,9 @@ function chooseBestShot(
     }
   }
 
-  return best ? { cmd: best.cmd, score: best.score, apCost: best.apCost } : null;
+  return best
+    ? { cmd: best.cmd, score: best.score, apCost: best.apCost, hitChanceBp: best.hitChanceBp }
+    : null;
 }
 
 function getFloorTwoStairTiles(map: MapGrid): Vec3[] {
@@ -560,6 +578,68 @@ function chooseTacticalGuardTile(
   return best ? { tile: best.tile, facing: best.facing, score: best.score } : null;
 }
 
+function hasAnyThreatLos(
+  map: MapGrid,
+  tilePos: Vec3,
+  threats: readonly Vec3[],
+  smokeKeys: ReadonlySet<string>
+): boolean {
+  for (let i = 0; i < threats.length; i++) {
+    if (hasLineOfSight(map, threats[i]!, tilePos, smokeKeys)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function chooseBestGrenadeThrow(
+  state: RaidState,
+  enemy: EnemyState,
+  visibleOps: readonly OperatorState[]
+): { itemId: string; targetPos: Vec3; score: number } | null {
+  const throwables = enemy.loadout.throwables ?? [];
+  if (throwables.length === 0 || visibleOps.length === 0) {
+    return null;
+  }
+
+  let best: { itemId: string; targetPos: Vec3; score: number; idx: number } | null = null;
+  for (const item of throwables) {
+    const def = getThrowableDef(item.defId);
+    if (!def || (def.throwableKind !== 'frag' && def.throwableKind !== 'flash')) {
+      continue;
+    }
+    if (enemy.ap < def.apCost) {
+      continue;
+    }
+    for (const op of visibleOps) {
+      const prev = previewThrow(state, enemy.id, item.id, op.pos);
+      if (!prev.ok || prev.friendlyFireUnitIds.length > 0) {
+        continue;
+      }
+      const affectedSet = new Set(prev.affectedUnitIds);
+      let hitOpCount = 0;
+      for (const candOp of visibleOps) {
+        if (affectedSet.has(candOp.id)) {
+          hitOpCount++;
+        }
+      }
+      const targetInFullCover =
+        resolveEffectiveCover(state.map, enemy.pos, op.pos) === 'FULL';
+      if (hitOpCount < 2 && !(hitOpCount >= 1 && targetInFullCover)) {
+        continue;
+      }
+      const basePerOp = def.throwableKind === 'frag' ? def.damage * 3 : 140;
+      const score = hitOpCount * basePerOp + (targetInFullCover ? 80 : 0);
+      const idx = tileIndex(state.map, op.pos);
+      if (!best || score > best.score || (score === best.score && idx < best.idx)) {
+        best = { itemId: item.id, targetPos: { ...op.pos }, score, idx };
+      }
+    }
+  }
+
+  return best ? { itemId: best.itemId, targetPos: best.targetPos, score: best.score } : null;
+}
+
 /**
  * Pure deterministic utility-scored AI planner choosing the next single command for `enemyId`.
  * Guarantees integer scoring and lowest `(z, y, x)` tile-index tie-breaking.
@@ -571,6 +651,9 @@ export function chooseNextEnemyCommand(state: RaidState, enemyId: EntityId): Rai
   }
 
   const isElite = enemy.isBoss || enemy.archetype === 'raider';
+  const isSuppressed = (enemy.suppressedTurns ?? 0) > 0;
+  const role = enemy.tacticalRole ?? 'standard';
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   const loaded = getLoadedAmmoState(enemy, state.rulesConfig.reloadMode);
   const occupiedKeys = buildOccupiedKeys(state, enemy.id);
   const visibleOps = getVisibleOperators(state, enemy);
@@ -629,14 +712,35 @@ export function chooseNextEnemyCommand(state: RaidState, enemyId: EntityId): Rai
     }
   }
 
-  // 3. Visible operators: score staying to shoot vs repositioning to better cover/high ground.
+  // 3. Visible operators: score staying to shoot/grenade vs repositioning for cover/flanks/range.
   if (visibleOps.length > 0) {
     const currentShot = chooseBestShot(state, enemy, visibleOps, enemy.pos, enemy.ap);
     const currentCover = bestCoverAtPos(state.map, enemy.pos, threatPositions);
+    const exposed = currentCover === 'NONE';
+    const coverWeight = isSuppressed ? 4 : isElite && exposed ? 3 : 2;
+    const highGroundBonus = role === 'sniper' ? 40 : isElite ? 28 : 0;
+    const bestGrenade = isElite ? chooseBestGrenadeThrow(state, enemy, visibleOps) : null;
+
+    let currentNearestDistSq = Number.MAX_SAFE_INTEGER;
+    for (const t of threatPositions) {
+      const d2 = distSq(enemy.pos, t);
+      if (d2 < currentNearestDistSq) currentNearestDistSq = d2;
+    }
+
     const currentTileScore =
       (currentShot ? currentShot.score : -40) +
-      coverScore(currentCover) * 2 +
-      (isElite && enemy.pos.z === 1 ? 28 : 0);
+      coverScore(currentCover) * coverWeight +
+      (enemy.pos.z === 1 ? highGroundBonus : 0) +
+      (role === 'heavy' && currentCover === 'FULL' ? 16 : 0) +
+      (role === 'sniper'
+        ? currentNearestDistSq >= 49
+          ? 24
+          : currentNearestDistSq < 25
+            ? -24
+            : 0
+        : role === 'cqb' && currentNearestDistSq <= 25
+          ? 20
+          : 0);
 
     const reachable = getReachableTiles(state.map, enemy.pos, enemy.ap, {
       occupiedKeys,
@@ -654,24 +758,54 @@ export function chooseNextEnemyCommand(state: RaidState, enemyId: EntityId): Rai
       const remainingAp = enemy.ap - cand.apCost;
       const moveShot = chooseBestShot(state, enemy, visibleOps, cand.pos, remainingAp);
       const cov = bestCoverAtPos(state.map, cand.pos, threatPositions);
-      let score = coverScore(cov) * 2;
+      let score = coverScore(cov) * coverWeight;
       if (moveShot) {
         score += moveShot.score;
       } else {
-        score -= 25;
+        score -= isSuppressed ? 5 : 25;
       }
-      if (isElite && cand.pos.z === 1) {
-        score += 28;
+      if (isSuppressed && !hasAnyThreatLos(state.map, cand.pos, threatPositions, smokeKeys)) {
+        score += 65;
       }
-      // Prefer approaching weapon optimal range if moving closer helps next turn.
+      if (cand.pos.z === 1) {
+        score += highGroundBonus;
+      }
+      if (role === 'heavy' && cov === 'FULL') {
+        score += 16;
+      }
+      // Reward flanking angles against visible operators when not pinned down.
+      if (!isSuppressed) {
+        let grantsFlank = false;
+        for (const op of visibleOps) {
+          if (
+            hasLineOfSight(state.map, cand.pos, op.pos, smokeKeys) &&
+            resolveEffectiveCover(state.map, cand.pos, op.pos) === 'NONE'
+          ) {
+            grantsFlank = true;
+            break;
+          }
+        }
+        if (grantsFlank) {
+          score += 22;
+        }
+      }
+      // Archetype range positioning
       let nearestDistSq = Number.MAX_SAFE_INTEGER;
       for (const t of threatPositions) {
         const d2 = distSq(cand.pos, t);
         if (d2 < nearestDistSq) nearestDistSq = d2;
       }
-      const optSq = optimalRange * optimalRange;
-      if (nearestDistSq > optSq && nearestDistSq <= (optimalRange + 6) * (optimalRange + 6)) {
-        score += 8;
+      if (role === 'sniper') {
+        if (nearestDistSq >= 49) score += 24;
+        else if (nearestDistSq < 25) score -= 24;
+      } else if (role === 'cqb') {
+        if (nearestDistSq <= 25) score += 20;
+        if (nearestDistSq < currentNearestDistSq) score += 12;
+      } else {
+        const optSq = optimalRange * optimalRange;
+        if (nearestDistSq > optSq && nearestDistSq <= (optimalRange + 6) * (optimalRange + 6)) {
+          score += 8;
+        }
       }
 
       const idx = tileIndex(state.map, cand.pos);
@@ -680,9 +814,46 @@ export function chooseNextEnemyCommand(state: RaidState, enemyId: EntityId): Rai
       }
     }
 
-    // Relocate only if meaningfully better (prevents aimless shuffling).
-    if (bestMove && bestMove.score >= currentTileScore + 18) {
+    const moveThreshold = isSuppressed && exposed ? 1 : exposed ? 10 : 18;
+
+    // When suppressed and exposed in the open, dive for cover before trading inaccurate fire.
+    if (isSuppressed && exposed && bestMove && bestMove.score >= currentTileScore + moveThreshold) {
       return { type: 'MOVE', unitId: enemy.id, path: bestMove.tile.path, sprint: false };
+    }
+
+    // Elite grenade throw when operators cluster or sit in heavy cover.
+    if (
+      bestGrenade &&
+      (!currentShot || bestGrenade.score > currentShot.score + 15) &&
+      !(isSuppressed && exposed)
+    ) {
+      return {
+        type: 'THROW_GRENADE',
+        unitId: enemy.id,
+        itemId: bestGrenade.itemId,
+        targetPos: bestGrenade.targetPos,
+      };
+    }
+
+    // Relocate only if meaningfully better (prevents aimless shuffling).
+    if (bestMove && bestMove.score >= currentTileScore + moveThreshold) {
+      return { type: 'MOVE', unitId: enemy.id, path: bestMove.tile.path, sprint: false };
+    }
+
+    // When suppressed behind cover with a poor shot, prefer holding overwatch instead of wasting ammo.
+    if (
+      isSuppressed &&
+      !exposed &&
+      currentShot &&
+      currentShot.hitChanceBp < 3500 &&
+      enemy.ap >= MIN_OVERWATCH_AP &&
+      loaded.count > 0
+    ) {
+      const target = visibleOps[0]!;
+      const facing: Vec2 = { x: sign(target.pos.x - enemy.pos.x), y: sign(target.pos.y - enemy.pos.y) };
+      if (facing.x !== 0 || facing.y !== 0) {
+        return { type: 'SET_OVERWATCH', unitId: enemy.id, facing };
+      }
     }
 
     if (currentShot) {
@@ -794,6 +965,10 @@ export function planEnemyTurnCommands(state: RaidState, enemyId: EntityId): Raid
   let simEnemies = state.enemies.map((e) => ({
     ...e,
     pos: { ...e.pos },
+    loadout: {
+      ...e.loadout,
+      throwables: (e.loadout.throwables ?? []).map((t) => ({ ...t })),
+    },
     overwatch: { ...e.overwatch, facing: { ...e.overwatch.facing } },
   }));
   let simState: RaidState = { ...state, enemies: simEnemies };
@@ -826,6 +1001,23 @@ export function planEnemyTurnCommands(state: RaidState, enemyId: EntityId): Raid
       simState = { ...simState, enemies: simEnemies };
     } else if (cmd.type === 'TOGGLE_DOOR') {
       simEnemies = simEnemies.map((e, k) => (k === idx ? { ...e, ap: Math.max(0, e.ap - 1) } : e));
+      simState = { ...simState, enemies: simEnemies };
+    } else if (cmd.type === 'THROW_GRENADE') {
+      const thr = (cur.loadout.throwables ?? []).find((t) => t.id === cmd.itemId);
+      const tDef = thr ? getThrowableDef(thr.defId) : undefined;
+      const cost = tDef ? tDef.apCost : 3;
+      simEnemies = simEnemies.map((e, k) =>
+        k === idx
+          ? {
+              ...e,
+              ap: Math.max(0, e.ap - cost),
+              loadout: {
+                ...e.loadout,
+                throwables: (e.loadout.throwables ?? []).filter((t) => t.id !== cmd.itemId),
+              },
+            }
+          : e
+      );
       simState = { ...simState, enemies: simEnemies };
     } else if (cmd.type === 'SHOOT') {
       const wDef = cur.loadout.weapon ? getWeaponDef(cur.loadout.weapon.defId) : undefined;

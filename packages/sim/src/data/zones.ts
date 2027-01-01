@@ -4,7 +4,7 @@ export interface RaidZoneDef {
   id: RaidZoneId;
   name: string;
   shortName: string;
-  tier: 1 | 2;
+  tier: 1 | 2 | 3;
   subtitle: string;
   description: string;
   objectiveItemDefId: ItemDefId;
@@ -49,14 +49,34 @@ export const RAID_ZONE_DEFS: Readonly<Record<RaidZoneId, RaidZoneDef>> = Object.
     scavMin: 5,
     scavMax: 7,
   },
+  bunker: {
+    id: 'bunker',
+    name: 'Underground Bunker',
+    shortName: 'Bunker',
+    tier: 3,
+    subtitle: 'Tier 3 · Hardened Command Complex',
+    description:
+      'Subterranean concrete fortress with narrow blast corridors, armored raiders, sniper overwatch, heavy CQB patrols, and an armored Juggernaut boss.',
+    objectiveItemDefId: 'val_encrypted_drive',
+    alwaysExtractName: 'Service Tunnel',
+    conditionalExtractName: 'Powered Blast Elevator',
+    powerSwitchLabel: 'Auxiliary Reactor Switch',
+    raiderCount: 4,
+    scavMin: 5,
+    scavMax: 7,
+  },
 });
 
 export const RAID_ZONE_LIST: readonly RaidZoneDef[] = Object.freeze([
   RAID_ZONE_DEFS.depot,
   RAID_ZONE_DEFS.clinic,
+  RAID_ZONE_DEFS.bunker,
 ]);
 
 export function getRaidZoneDef(zoneId?: RaidZoneId): RaidZoneDef {
+  if (zoneId === 'bunker') {
+    return RAID_ZONE_DEFS.bunker;
+  }
   if (zoneId === 'clinic') {
     return RAID_ZONE_DEFS.clinic;
   }

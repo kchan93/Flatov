@@ -14,6 +14,7 @@ export type EdgeFeature =
   | 'wall'
   | 'window'
   | 'door_closed'
+  | 'door_locked'
   | 'door_open'
   | 'door_breached';
 
@@ -114,12 +115,27 @@ export interface ChunkEdgeOverride {
   feature: EdgeFeature;
 }
 
+export interface LockedDoorRecord {
+  pos: Vec3;
+  dir: EdgeDir;
+  keyDefId: ItemDefId;
+  label: string;
+}
+
+export interface ChunkLockedDoorAnchor {
+  localPos: Vec3;
+  dir: EdgeDir;
+  keyDefId: ItemDefId;
+  label: string;
+}
+
 export interface ChunkContainerAnchor {
   localPos: Vec3;
   kind: ContainerKind;
   label: string;
   lootTier?: 1 | 2 | 3 | 4;
   guaranteedItemDefIds?: ItemDefId[];
+  requiresKey?: boolean;
 }
 
 export interface ChunkExtractAnchor {
@@ -152,6 +168,7 @@ export interface ChunkDef {
   switchAnchor?: Vec3;
   intelAnchor?: Vec3;
   containerAnchors?: ChunkContainerAnchor[];
+  lockedDoorAnchors?: ChunkLockedDoorAnchor[];
   patrolAnchors?: ChunkPatrolAnchor[];
   bossAnchor?: Vec3;
   tags?: string[];

@@ -10,12 +10,15 @@ import {
   BASE_VISION_RANGE,
   CATALOG,
   ENEMY_TEMPLATE_LIST,
+  ENEMY_TEMPLATES,
+  KEY_DEFS,
   MAGAZINE_DEFS,
   MED_DEFS,
   MOD_DEFS,
   OPERATOR_ROLE_LIST,
   PERK_DEFS,
   PERK_TIERS,
+  RAID_ZONE_LIST,
   RIG_DEFS,
   THROWABLE_DEFS,
   VALUABLE_DEFS,
@@ -29,6 +32,7 @@ import {
   getArmorDef,
   getBackpackDef,
   getItemDef,
+  getKeyDef,
   getLevelBonuses,
   getLevelFromXp,
   getMagDef,
@@ -40,6 +44,7 @@ import {
   getOperatorVisionRange,
   getPerkDef,
   getPerkModifiers,
+  getRaidZoneDef,
   getRigDef,
   getRoleDef,
   getUnspentPerkTiers,
@@ -153,7 +158,8 @@ describe('catalog integrity', () => {
     expect(BACKPACK_DEFS).toHaveLength(3);
     expect(MED_DEFS).toHaveLength(4);
     expect(THROWABLE_DEFS).toHaveLength(3);
-    expect(VALUABLE_DEFS).toHaveLength(11);
+    expect(VALUABLE_DEFS).toHaveLength(12);
+    expect(KEY_DEFS).toHaveLength(3);
 
     const ids = ALL_ITEM_DEFS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -164,7 +170,34 @@ describe('catalog integrity', () => {
     expect(listCatalogByCategory('rig')).toHaveLength(3);
     expect(listCatalogByCategory('backpack')).toHaveLength(3);
     expect(listCatalogByCategory('throwable')).toHaveLength(3);
-    expect(listCatalogByCategory('valuable')).toHaveLength(11);
+    expect(listCatalogByCategory('valuable')).toHaveLength(12);
+    expect(listCatalogByCategory('key')).toHaveLength(3);
+    for (const keyDef of KEY_DEFS) {
+      expect(keyDef.maxUses).toBe(3);
+      expect(getKeyDef(keyDef.id)).toBe(keyDef);
+      expect(keyDef.roomName.length).toBeGreaterThan(0);
+    }
+    expect(RAID_ZONE_LIST).toHaveLength(3);
+    expect(getRaidZoneDef('bunker').tier).toBe(3);
+    expect(getRaidZoneDef('bunker').objectiveItemDefId).toBe('val_encrypted_drive');
+    for (const tplId of [
+      'scav_shotgun',
+      'raider_sniper',
+      'raider_shotgun',
+      'boss_bunker_juggernaut',
+    ]) {
+      const tpl = ENEMY_TEMPLATES[tplId];
+      expect(tpl).toBeDefined();
+      expect(tpl!.tacticalRole).toBeDefined();
+      expect(getWeaponDef(tpl!.weaponDefId)).toBeDefined();
+      expect(getMagDef(tpl!.magDefId)).toBeDefined();
+      for (const modId of tpl!.modDefIds) {
+        expect(getModDef(modId)).toBeDefined();
+      }
+      for (const tId of tpl!.throwableDefIds ?? []) {
+        expect(getItemDef(tId)).toBeDefined();
+      }
+    }
     // 3 weapons per class, 4 muzzle + 4 optic + 3 underbarrel mods.
     for (const cls of ['smg', 'ar', 'dmr', 'shotgun'] as const) {
       expect(WEAPON_DEFS.filter((w) => w.weaponClass === cls)).toHaveLength(3);

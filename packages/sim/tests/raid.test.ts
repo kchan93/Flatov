@@ -1922,3 +1922,230 @@ describe('enemy suppression from incoming fire', () => {
   });
 });
 
+describe('Milestone 1B: move LoS/flank preview, locked doors, Bunker zone, and smarter AI', () => {
+  it('computes previewMove destinationTargets for visible enemies (flanked vs covered) and omits hidden enemies', () => {
+    const campaign = createInitialCampaign('FLATOV-M1B-LOS');
+    const state = createInitialRaidState(campaign, 'FLATOV-M1B-LOS');
+    const op = state.operators[0]!;
+    const visEnemy = state.enemies[0]!;
+    const hidEnemy = state.enemies[1]!;
+
+    for (let y = 2; y <= 10; y++) {
+      for (let x = 2; x <= 12; x++) {
+        const tile = state.map.tiles[0]?.[y]?.[x];
+        if (tile) {
+          tile.walkable = true;
+          tile.hasFloor = true;
+          tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+        }
+      }
+    }
+
+    op.pos = { x: 4, y: 5, z: 0 };
+    op.ap = 12;
+    visEnemy.pos = { x: 8, y: 5, z: 0 };
+    visEnemy.status = 'ACTIVE';
+    visEnemy.visibility = 'VISIBLE';
+    visEnemy.facing = { x: 1, y: 0 };
+    hidEnemy.pos = { x: 8, y: 8, z: 0 };
+    hidEnemy.status = 'ACTIVE';
+    hidEnemy.visibility = 'HIDDEN';
+
+    // Put high_cover on W edge of visEnemy so (5,5,0) sees covered target, while (8,2,0) flanks it.
+    setMirroredEdge(state.map, { x: 8, y: 5, z: 0 }, 'W', 'high_cover');
+    state.fog[0]![5]![8] = 'VISIBLE';
+    state.fog[0]![8]![8] = 'UNEXPLORED';
+
+    // Clear other enemies from interfering
+    for (let i = 2; i < state.enemies.length; i++) {
+      state.enemies[i]!.status = 'KIA';
+    }
+
+    const coveredPrev = previewMove(state, op.id, { x: 5, y: 5, z: 0 }, false);
+    expect(coveredPrev.ok).toBe(true);
+    const coveredTarget = coveredPrev.destinationTargets?.find((t) => t.unitId === visEnemy.id);
+    expect(coveredTarget).toBeDefined();
+    expect(coveredTarget!.flanked).toBe(false);
+    expect(coveredTarget!.coverLevel).toBe('FULL');
+    expect(coveredTarget!.inWeaponRange).toBe(true);
+    expect(coveredPrev.destinationTargets?.some((t) => t.unitId === hidEnemy.id)).toBe(false);
+
+    op.pos = { x: 7, y: 2, z: 0 };
+    const flankPrev = previewMove(state, op.id, { x: 8, y: 2, z: 0 }, false);
+    expect(flankPrev.ok).toBe(true);
+    const flankTarget = flankPrev.destinationTargets?.find((t) => t.unitId === visEnemy.id);
+    expect(flankTarget).toBeDefined();
+    expect(flankTarget!.flanked).toBe(true);
+    expect(flankTarget!.coverLevel).toBe('NONE');
+    expect(flankTarget!.inWeaponRange).toBe(true);
+    expect(flankPrev.destinationTargets?.some((t) => t.unitId === hidEnemy.id)).toBe(false);
+  });
+
+  it('enforces key-only UNLOCK_DOOR, consumes/deletes charges from rig and backpack, and replays deterministically', () => {
+    const campaign = createInitialCampaign('FLATOV-M1B-LOCK');
+    const state = createInitialRaidState(campaign, 'FLATOV-M1B-LOCK');
+    expect(state.lockedDoors && state.lockedDoors.length > 0).toBe(true);
+
+    const door = state.lockedDoors![0]!;
+    const op = state.operators[0]!;
+    op.pos = { ...door.pos };
+    op.ap = 12;
+
+    // TOGGLE_DOOR and BREACH_DOOR must reject locked doors
+    expect(stepRaid(state, { type: 'TOGGLE_DOOR', unitId: op.id, pos: door.pos, dir: door.dir }).ok).toBe(false);
+    expect(stepRaid(state, { type: 'BREACH_DOOR', unitId: op.id, pos: door.pos, dir: door.dir }).ok).toBe(false);
+
+    // Fails without key
+    op.loadout.keys = [];
+    state.squadLoot = [];
+    expect(stepRaid(state, { type: 'UNLOCK_DOOR', unitId: op.id, pos: door.pos, dir: door.dir }).ok).toBe(false);
+
+    // Succeeds with 1-charge key in rig and deletes it when reaching 0
+    const rigKey = createItemInstance(door.keyDefId, 9001, { charges: 1 });
+    op.loadout.keys = [rigKey];
+
+    const initialCopy = JSON.parse(JSON.stringify(state)) as RaidState;
+    const unlockCmd: RaidCommand = {
+      type: 'UNLOCK_DOOR',
+      unitId: op.id,
+      pos: door.pos,
+      dir: door.dir,
+    };
+    const unlocked = runCmd(state, unlockCmd);
+    const ev = unlocked.events.find((e) => e.type === 'DOOR_UNLOCKED');
+    expect(ev).toBeDefined();
+    expect(ev?.type === 'DOOR_UNLOCKED' ? ev.chargesLeft : -1).toBe(0);
+
+    const opposite = { N: 'S', S: 'N', E: 'W', W: 'E' } as const;
+    const other = edgeStep(door.pos, door.dir);
+    expect(unlocked.nextState.map.tiles[door.pos.z]![door.pos.y]![door.pos.x]!.edges[door.dir]).toBe('door_open');
+    expect(unlocked.nextState.map.tiles[other.z]![other.y]![other.x]!.edges[opposite[door.dir]]).toBe('door_open');
+    expect(unlocked.nextState.lockedDoors?.length ?? 0).toBe(state.lockedDoors!.length - 1);
+    expect(unlocked.nextState.operators[0]!.loadout.keys?.length ?? 0).toBe(0);
+
+    // Deterministic replay serialization check (state was teleported to door, so replay commands from initialCopy)
+    const replay = createReplayLog(initialCopy, [unlockCmd], unlocked.nextState);
+    const roundTripped = JSON.parse(JSON.stringify(replay));
+    expect(roundTripped.commands).toEqual([unlockCmd]);
+    const replayed = runCmd(initialCopy, roundTripped.commands[0]!);
+    expect(hashRaidState(replayed.nextState)).toBe(roundTripped.finalStateHash);
+
+    // Also works from backpack squadLoot (decrements from 3 -> 2)
+    const bpState = JSON.parse(JSON.stringify(initialCopy)) as RaidState;
+    bpState.operators[0]!.loadout.keys = [];
+    const bpKey = createItemInstance(door.keyDefId, 9002, {
+      charges: 3,
+      carrierOperatorId: bpState.operators[0]!.id,
+    });
+    bpState.squadLoot = [bpKey];
+    const bpUnlock = runCmd(bpState, unlockCmd);
+    const bpKeyAfter = bpUnlock.nextState.squadLoot.find((k) => k.id === bpKey.id);
+    expect(bpKeyAfter).toBeDefined();
+    expect(bpKeyAfter!.charges).toBe(2);
+  });
+
+  it('creates a Tier 3 Bunker raid with Commandant Gromov, 4 raiders, encrypted drive, and locked armory vault', () => {
+    const campaign = createInitialCampaign('FLATOV-M1B-BUNKER');
+    campaign.selectedZoneId = 'bunker';
+    const state = createInitialRaidState(campaign, 'FLATOV-M1B-BUNKER');
+
+    expect(state.zoneId).toBe('bunker');
+    const bosses = state.enemies.filter((e) => e.archetype === 'boss');
+    const raiders = state.enemies.filter((e) => e.archetype === 'raider');
+    expect(bosses.length).toBe(1);
+    expect(bosses[0]!.name).toBe('Commandant Gromov');
+    expect(raiders.length).toBe(4);
+
+    const intelDesk = state.containers.find((c) => c.kind === 'intel_desk');
+    expect(intelDesk).toBeDefined();
+    expect(intelDesk!.items.some((i) => i.defId === 'val_encrypted_drive')).toBe(true);
+    expect(state.lockedDoors?.some((d) => d.keyDefId === 'key_bunker_armory')).toBe(true);
+  });
+
+  it('makes suppressed exposed AI seek cover and elite AI throw frag grenades at clustered operators without friendly fire', () => {
+    // (a) Suppressed exposed enemy moves to cover / breaks LoS
+    const c1 = createInitialCampaign('FLATOV-M1B-AI-SUP');
+    const supState = createInitialRaidState(c1, 'FLATOV-M1B-AI-SUP');
+    for (let y = 2; y <= 10; y++) {
+      for (let x = 2; x <= 14; x++) {
+        const tile = supState.map.tiles[0]?.[y]?.[x];
+        if (tile) {
+          tile.walkable = true;
+          tile.hasFloor = true;
+          tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+        }
+      }
+    }
+    const op = supState.operators[0]!;
+    op.pos = { x: 3, y: 5, z: 0 };
+    for (let i = 1; i < supState.operators.length; i++) {
+      supState.operators[i]!.status = 'EXTRACTED';
+    }
+    const enemy = supState.enemies[0]!;
+    enemy.pos = { x: 8, y: 5, z: 0 };
+    enemy.ap = 8;
+    enemy.status = 'ACTIVE';
+    enemy.aiState = 'COMBAT';
+    enemy.suppressedTurns = 1;
+    enemy.suppressionPoints = 3;
+    for (let i = 1; i < supState.enemies.length; i++) {
+      supState.enemies[i]!.status = 'KIA';
+    }
+    // Adjacent wall on W side of (8,4,0) breaks LoS & grants full cover from (3,5,0)
+    setMirroredEdge(supState.map, { x: 8, y: 4, z: 0 }, 'W', 'wall');
+    const supCmds = planEnemyTurnCommands(supState, enemy.id);
+    expect(supCmds.some((cmd) => cmd.type === 'MOVE')).toBe(true);
+
+    // (b) Elite enemy carrying gren_frag_rgo throws at 2 clustered operators without friendly fire
+    const c2 = createInitialCampaign('FLATOV-M1B-AI-GREN');
+    const grenState = createInitialRaidState(c2, 'FLATOV-M1B-AI-GREN');
+    for (let y = 2; y <= 12; y++) {
+      for (let x = 2; x <= 14; x++) {
+        const tile = grenState.map.tiles[0]?.[y]?.[x];
+        if (tile) {
+          tile.walkable = true;
+          tile.hasFloor = true;
+          tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+        }
+      }
+    }
+    grenState.operators[0]!.pos = { x: 8, y: 5, z: 0 };
+    grenState.operators[1]!.pos = { x: 9, y: 5, z: 0 };
+    grenState.operators[2]!.status = 'EXTRACTED';
+    grenState.operators[3]!.status = 'EXTRACTED';
+
+    const raider = grenState.enemies.find((e) => e.archetype === 'raider' || e.archetype === 'boss')!;
+    raider.pos = { x: 3, y: 5, z: 0 };
+    raider.ap = 8;
+    raider.status = 'ACTIVE';
+    raider.aiState = 'COMBAT';
+    raider.suppressedTurns = 0;
+    const frag = createItemInstance('gren_frag_rgo', 9501);
+    raider.loadout.throwables = [frag];
+    const ally = grenState.enemies.find((e) => e.id !== raider.id)!;
+    for (const other of grenState.enemies) {
+      if (other.id !== raider.id) {
+        other.status = 'KIA';
+      }
+    }
+
+    // With an ally standing inside blast radius of the clustered operators, AI must hold the grenade.
+    ally.status = 'ACTIVE';
+    ally.pos = { x: 8, y: 6, z: 0 };
+    const ffCmds = planEnemyTurnCommands(grenState, raider.id);
+    expect(ffCmds.some((cmd) => cmd.type === 'THROW_GRENADE')).toBe(false);
+
+    // Once the ally is gone, AI throws the frag at the clustered operators and consumes it.
+    ally.status = 'KIA';
+    const grenCmds = planEnemyTurnCommands(grenState, raider.id);
+    const throwCmd = grenCmds.find((cmd) => cmd.type === 'THROW_GRENADE');
+    expect(throwCmd).toBeDefined();
+    if (throwCmd && throwCmd.type === 'THROW_GRENADE') {
+      const thrown = runCmd(grenState, throwCmd);
+      const raiderAfter = thrown.nextState.enemies.find((e) => e.id === raider.id)!;
+      expect(raiderAfter.loadout.throwables?.length ?? 0).toBe(0);
+      expect(thrown.events.some((e) => e.type === 'GRENADE_THROWN' && e.unitId === raider.id)).toBe(true);
+    }
+  });
+});
+

@@ -1,5 +1,5 @@
 import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getMoveStepNoise, getOverwatchFireMode, integerDistanceTiles, isInOverwatchCone, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
-import { getAmmoDef, getThrowableDef, getWeaponDef } from '../data/catalog';
+import { getAmmoDef, getAttachedModDefs, getThrowableDef, getWeaponDef } from '../data/catalog';
 import {
   getItemInstanceWeightG,
   getOperatorBackpackSpace,
@@ -12,7 +12,13 @@ import type { MoveCostOptions } from '../map';
 import type { BasisPoints, EntityId, Grams, ItemInstanceId, Vec2, Vec3 } from '../types/common';
 import type { ItemInstance } from '../types/items';
 import type { CoverLevel, ExtractStatus, MapGrid } from '../types/map';
-import type { MovePreview, RaidState, ShotPreview, ThrowPreview } from '../types/raid';
+import type {
+  MoveDestinationTarget,
+  MovePreview,
+  RaidState,
+  ShotPreview,
+  ThrowPreview,
+} from '../types/raid';
 import type { FireMode, LimbZone, OperatorState, UnitState } from '../types/unit';
 
 export type EncumbranceTier = 'NORMAL' | 'HEAVY' | 'OVERWEIGHT';
@@ -74,6 +80,7 @@ export interface RaidExtractStatus {
 export interface DetailedMovePreview extends MovePreview {
   destinationCover: CoverLevel;
   destinationCoverByEnemyId: Record<EntityId, CoverLevel>;
+  destinationTargets: MoveDestinationTarget[];
   entersSwitch: boolean;
 }
 
@@ -115,6 +122,9 @@ export function getOperatorEncumbrance(
   }
   for (const thr of operator.loadout.throwables ?? []) {
     carriedWeightG += getItemInstanceWeightG(thr);
+  }
+  for (const key of operator.loadout.keys ?? []) {
+    carriedWeightG += getItemInstanceWeightG(key);
   }
 
   let lootWeightG = 0;
@@ -318,6 +328,7 @@ export function previewMove(
       apCost: 0,
       remainingAp: 0,
       triggersOverwatchUnitIds: [],
+      destinationTargets: [],
       usesStairs: false,
       noiseRadius: 0,
       destinationCover: 'NONE',
@@ -353,6 +364,7 @@ export function previewMove(
       apCost: 0,
       remainingAp: unit.ap,
       triggersOverwatchUnitIds: [],
+      destinationTargets: [],
       usesStairs: false,
       noiseRadius: 0,
       destinationCover: 'NONE',
@@ -376,6 +388,7 @@ export function previewMove(
       apCost: 0,
       remainingAp: unit.ap,
       triggersOverwatchUnitIds: [],
+      destinationTargets: [],
       usesStairs: false,
       noiseRadius: 0,
       destinationCover: 'NONE',
@@ -431,6 +444,13 @@ export function previewMove(
 
   const destinationCoverByEnemyId: Record<EntityId, CoverLevel> = {};
   let destinationCover: CoverLevel = 'NONE';
+  const destinationTargets: MoveDestinationTarget[] = [];
+  const weaponDef = unit.loadout.weapon ? getWeaponDef(unit.loadout.weapon.defId) : undefined;
+  const modRangeBonus = unit.loadout.weapon
+    ? getAttachedModDefs(unit.loadout.weapon).reduce((sum, m) => sum + (m.rangeBonus ?? 0), 0)
+    : 0;
+  const weaponMaxRange = weaponDef ? weaponDef.rangeTiles + modRangeBonus : unit.visionRange;
+
   for (const watcher of watchers) {
     if (isOperator) {
       const fogState = state.fog[watcher.pos.z]?.[watcher.pos.y]?.[watcher.pos.x];
@@ -447,7 +467,19 @@ export function previewMove(
     if (coverRank(cov) > coverRank(destinationCover)) {
       destinationCover = cov;
     }
+    if (isOperator && hasLineOfSight(state.map, targetPos, watcher.pos, smokeKeys)) {
+      const targetCover = resolveEffectiveCover(state.map, targetPos, watcher.pos);
+      const distanceTiles = integerDistanceTiles(targetPos, watcher.pos);
+      destinationTargets.push({
+        unitId: watcher.id,
+        coverLevel: targetCover,
+        flanked: targetCover === 'NONE',
+        distanceTiles,
+        inWeaponRange: distanceTiles <= weaponMaxRange,
+      });
+    }
   }
+  destinationTargets.sort((a, b) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0));
 
   const extractZone = state.extracts.find((zone) =>
     zone.tiles.some((tile) => samePos(tile, targetPos))
@@ -462,6 +494,7 @@ export function previewMove(
     apCost: pathResult.totalAp,
     remainingAp,
     triggersOverwatchUnitIds,
+    destinationTargets,
     usesStairs,
     noiseRadius: maxNoise,
     destinationCover,
@@ -761,30 +794,31 @@ export function previewThrow(
     noiseRadius: 0,
   });
 
-  if (!found || found.unit.status !== 'ACTIVE' || !found.isOperator) {
-    return emptyPreview('Operator not found or inactive.');
+  if (!found || found.unit.status !== 'ACTIVE') {
+    return emptyPreview('Unit not found or inactive.');
   }
-  const op = found.unit as OperatorState;
-  const item =
-    (op.loadout.throwables ?? []).find((t) => t.id === itemId) ??
-    state.squadLoot.find((t) => t.id === itemId && t.carrierOperatorId === op.id);
+  const thrower = found.unit;
+  const item = found.isOperator
+    ? (thrower.loadout.throwables ?? []).find((t) => t.id === itemId) ??
+      state.squadLoot.find((t) => t.id === itemId && t.carrierOperatorId === thrower.id)
+    : (thrower.loadout.throwables ?? []).find((t) => t.id === itemId);
   if (!item) {
-    return emptyPreview('Throwable not carried by operator.');
+    return emptyPreview('Throwable not carried by unit.');
   }
   const def = getThrowableDef(item.defId);
   if (!def) {
     return emptyPreview(`Unknown throwable definition: ${item.defId}`, item.defId);
   }
 
-  const dx = Math.trunc(targetPos.x) - op.pos.x;
-  const dy = Math.trunc(targetPos.y) - op.pos.y;
-  const dz = Math.trunc(targetPos.z) - op.pos.z;
+  const dx = Math.trunc(targetPos.x) - thrower.pos.x;
+  const dy = Math.trunc(targetPos.y) - thrower.pos.y;
+  const dz = Math.trunc(targetPos.z) - thrower.pos.z;
   const distSq = dx * dx + dy * dy;
-  const distanceTiles = integerDistanceTiles(op.pos, targetPos);
+  const distanceTiles = integerDistanceTiles(thrower.pos, targetPos);
   const targetTile = state.map.tiles[targetPos.z]?.[targetPos.y]?.[targetPos.x];
   const hasLos =
     Boolean(targetTile && targetTile.hasFloor) &&
-    hasLineOfSight(state.map, op.pos, targetPos);
+    hasLineOfSight(state.map, thrower.pos, targetPos);
   const affectedTiles =
     targetTile && targetTile.hasFloor
       ? getThrowableAoeTiles(state.map, targetPos, def.aoeRadiusTiles, def.aoeShape)
@@ -794,18 +828,34 @@ export function previewThrow(
   const affectedUnitIds: EntityId[] = [];
   const friendlyFireUnitIds: EntityId[] = [];
 
-  for (const unit of state.operators) {
-    if (unit.status !== 'ACTIVE') continue;
-    if (aoeKeySet.has(posKey(unit.pos))) {
-      affectedUnitIds.push(unit.id);
-      friendlyFireUnitIds.push(unit.id);
+  if (found.isOperator) {
+    for (const unit of state.operators) {
+      if (unit.status !== 'ACTIVE') continue;
+      if (aoeKeySet.has(posKey(unit.pos))) {
+        affectedUnitIds.push(unit.id);
+        friendlyFireUnitIds.push(unit.id);
+      }
     }
-  }
-  for (const enemy of state.enemies) {
-    if (enemy.status !== 'ACTIVE') continue;
-    const fogState = state.fog[enemy.pos.z]?.[enemy.pos.y]?.[enemy.pos.x];
-    if (fogState === 'VISIBLE' && aoeKeySet.has(posKey(enemy.pos))) {
-      affectedUnitIds.push(enemy.id);
+    for (const enemy of state.enemies) {
+      if (enemy.status !== 'ACTIVE') continue;
+      const fogState = state.fog[enemy.pos.z]?.[enemy.pos.y]?.[enemy.pos.x];
+      if (fogState === 'VISIBLE' && aoeKeySet.has(posKey(enemy.pos))) {
+        affectedUnitIds.push(enemy.id);
+      }
+    }
+  } else {
+    for (const enemy of state.enemies) {
+      if (enemy.status !== 'ACTIVE') continue;
+      if (aoeKeySet.has(posKey(enemy.pos))) {
+        affectedUnitIds.push(enemy.id);
+        friendlyFireUnitIds.push(enemy.id);
+      }
+    }
+    for (const unit of state.operators) {
+      if (unit.status !== 'ACTIVE') continue;
+      if (aoeKeySet.has(posKey(unit.pos))) {
+        affectedUnitIds.push(unit.id);
+      }
     }
   }
 
@@ -818,13 +868,13 @@ export function previewThrow(
     error = `Target out of range (max ${def.maxRangeTiles} tiles).`;
   } else if (!hasLos) {
     error = 'No line of sight to target tile.';
-  } else if (op.ap < def.apCost) {
-    error = `Insufficient AP (need ${def.apCost}, have ${op.ap}).`;
+  } else if (thrower.ap < def.apCost) {
+    error = `Insufficient AP (need ${def.apCost}, have ${thrower.ap}).`;
   }
 
   const preview: ThrowPreview = {
     ok: error === undefined,
-    throwerId: op.id,
+    throwerId: thrower.id,
     itemId: item.id,
     defId: def.id,
     throwableKind: def.throwableKind,

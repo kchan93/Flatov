@@ -53,6 +53,7 @@ import {
   getAmmoDef,
   getArmorDef,
   getItemDef,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getThrowableDef,
@@ -79,6 +80,8 @@ import {
   computeFogOfWar,
   edgeBlocksMovement,
   edgeStep,
+  findLockedDoorRecord,
+  getCanonicalDoorEdgeKey,
   getMoveStepApCost,
   hasLineOfSight,
   posKey,
@@ -108,6 +111,8 @@ export const KILL_XP_SCAV = 60;
 export const KILL_XP_RAIDER = 100;
 export const KILL_XP_BOSS = 200;
 export const DOOR_TOGGLE_AP_COST = 1;
+export const DOOR_UNLOCK_AP_COST = 1;
+export const NOISE_DOOR_UNLOCK = 3;
 export const DOOR_BREACH_BASE_AP_COST = 2;
 export const BREACH_STAGGER_AP_PENALTY = 3;
 export const SEARCH_CONTAINER_AP_COST = 3;
@@ -211,6 +216,7 @@ function cloneRaidStateForStep(state: RaidState): RaidState {
     containers: state.containers.map(cloneContainer),
     extracts: state.extracts.map((z) => ({ ...z, tiles: z.tiles.map((t) => ({ ...t })) })),
     powerSwitch: { ...state.powerSwitch, pos: { ...state.powerSwitch.pos } },
+    lockedDoors: (state.lockedDoors ?? []).map((ld) => ({ ...ld, pos: { ...ld.pos } })),
     fog: state.fog,
     squadLoot: state.squadLoot.map(cloneItemInstance),
     recentNoise: state.recentNoise.map((n) => ({ ...n, pos: { ...n.pos } })),
@@ -462,6 +468,9 @@ function collectLoadoutItems(unit: UnitState): ItemInstance[] {
   for (const thr of unit.loadout.throwables ?? []) {
     items.push(cloneItemInstance(thr));
   }
+  for (const key of unit.loadout.keys ?? []) {
+    items.push(cloneItemInstance(key));
+  }
   return items;
 }
 
@@ -528,6 +537,8 @@ function spawnCorpseForUnit(
       meds: [],
       ammoPool: [],
       rigMags: [],
+      throwables: [],
+      keys: [],
     };
     delete unit.activeAmmoDefId;
     delete unit.activeMagItemId;
@@ -549,6 +560,8 @@ function spawnCorpseForUnit(
       meds: [],
       ammoPool: [],
       rigMags: [],
+      throwables: [],
+      keys: [],
     };
   }
 
@@ -579,6 +592,7 @@ function getAllOperatorGearIds(op: OperatorState): ItemInstanceId[] {
   for (const a of op.loadout.ammoPool) ids.push(a.id);
   for (const mag of op.loadout.rigMags) ids.push(mag.id);
   for (const thr of op.loadout.throwables ?? []) ids.push(thr.id);
+  for (const key of op.loadout.keys ?? []) ids.push(key.id);
   return ids;
 }
 
@@ -1249,6 +1263,9 @@ function executeCommandInternal(
         return door;
       }
       const current = door.tile.edges[cmd.dir];
+      if (current === 'door_locked') {
+        return { ok: false, error: 'Door is locked — requires a matching key.' };
+      }
       if (current !== 'door_closed' && current !== 'door_open') {
         return { ok: false, error: 'Edge is not a toggleable door.' };
       }
@@ -1285,6 +1302,9 @@ function executeCommandInternal(
       const door = validateAndGetDoorTile(state, found.unit, cmd.pos, cmd.dir);
       if (!door.ok) {
         return door;
+      }
+      if (door.tile.edges[cmd.dir] === 'door_locked') {
+        return { ok: false, error: 'Door is locked — requires a matching key.' };
       }
       if (door.tile.edges[cmd.dir] !== 'door_closed') {
         return { ok: false, error: 'Can only breach a closed door.' };
@@ -1344,6 +1364,92 @@ function executeCommandInternal(
       return { ok: true };
     }
 
+    case 'UNLOCK_DOOR': {
+      const found = findUnit(state, cmd.unitId);
+      if (!found || !found.isOperator || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Active operator required to unlock a door.' };
+      }
+      const op = found.unit;
+      const door = validateAndGetDoorTile(state, op, cmd.pos, cmd.dir);
+      if (!door.ok) {
+        return door;
+      }
+      if (door.tile.edges[cmd.dir] !== 'door_locked') {
+        return { ok: false, error: 'Door is not locked.' };
+      }
+      const record = findLockedDoorRecord(state.lockedDoors, cmd.pos, cmd.dir);
+      if (!record) {
+        return { ok: false, error: 'Locked door metadata not found.' };
+      }
+      if (op.ap < DOOR_UNLOCK_AP_COST) {
+        return { ok: false, error: `Insufficient AP to unlock door (need ${DOOR_UNLOCK_AP_COST}).` };
+      }
+      const keyDef = getKeyDef(record.keyDefId);
+      op.loadout.keys = op.loadout.keys ?? [];
+      let keySource: 'rig' | 'backpack' | null = null;
+      let keyIdx = op.loadout.keys.findIndex(
+        (k) =>
+          k.defId === record.keyDefId &&
+          Math.trunc(k.charges ?? keyDef?.maxUses ?? 1) > 0
+      );
+      if (keyIdx >= 0) {
+        keySource = 'rig';
+      } else {
+        keyIdx = state.squadLoot.findIndex(
+          (k) =>
+            k.carrierOperatorId === op.id &&
+            k.defId === record.keyDefId &&
+            Math.trunc(k.charges ?? keyDef?.maxUses ?? 1) > 0
+        );
+        if (keyIdx >= 0) {
+          keySource = 'backpack';
+        }
+      }
+      if (keySource === null || keyIdx < 0) {
+        return {
+          ok: false,
+          error: `Requires ${keyDef?.name ?? record.keyDefId} to unlock.`,
+        };
+      }
+
+      const keyArr = keySource === 'rig' ? op.loadout.keys : state.squadLoot;
+      const keyItem = keyArr[keyIdx]!;
+      const curCharges = Math.max(0, Math.trunc(keyItem.charges ?? keyDef?.maxUses ?? 1));
+      const chargesLeft = Math.max(0, curCharges - 1);
+      const keyItemId = keyItem.id;
+      const keyDefId = keyItem.defId;
+      if (chargesLeft <= 0) {
+        keyArr.splice(keyIdx, 1);
+      } else {
+        keyItem.charges = chargesLeft;
+      }
+
+      op.ap -= DOOR_UNLOCK_AP_COST;
+      const nextMap = cloneMap(state.map);
+      setMirroredEdge(nextMap, cmd.pos, cmd.dir, 'door_open');
+      state.map = nextMap;
+
+      const unlockedCanonical = getCanonicalDoorEdgeKey(cmd.pos, cmd.dir);
+      state.lockedDoors = (state.lockedDoors ?? []).filter(
+        (ld) => getCanonicalDoorEdgeKey(ld.pos, ld.dir) !== unlockedCanonical
+      );
+
+      events.push({
+        type: 'DOOR_UNLOCKED',
+        unitId: op.id,
+        pos: { ...cmd.pos },
+        dir: cmd.dir,
+        keyItemId,
+        keyDefId,
+        chargesLeft,
+        label: record.label,
+      });
+      emitNoiseAndAlertEnemies(state, events, cmd.pos, NOISE_DOOR_UNLOCK, 'door', op.id);
+      updateFogAndSpotEnemies(state, events);
+      updateEnemySightAlerts(state, events);
+      return { ok: true };
+    }
+
     case 'SHOOT': {
       return executeShotBetweenUnits(
         state,
@@ -1362,35 +1468,37 @@ function executeCommandInternal(
         return { ok: false, error: preview.error ?? 'Cannot throw grenade there.' };
       }
       const found = findUnit(state, cmd.unitId);
-      if (!found || !found.isOperator || found.unit.status !== 'ACTIVE') {
-        return { ok: false, error: 'Active operator required to throw grenade.' };
+      if (!found || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Active unit required to throw grenade.' };
       }
-      const op = found.unit;
+      const thrower = found.unit;
       const def = getThrowableDef(preview.defId);
       if (!def) {
         return { ok: false, error: `Unknown throwable definition: ${preview.defId}` };
       }
 
       // Consume throwable from rig pockets first, else operator-owned squadLoot.
-      op.loadout.throwables = op.loadout.throwables ?? [];
-      const rigIdx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
+      thrower.loadout.throwables = thrower.loadout.throwables ?? [];
+      const rigIdx = thrower.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
       if (rigIdx >= 0) {
-        op.loadout.throwables.splice(rigIdx, 1);
-      } else {
+        thrower.loadout.throwables.splice(rigIdx, 1);
+      } else if (found.isOperator) {
         const lootIdx = state.squadLoot.findIndex(
-          (t) => t.id === cmd.itemId && t.carrierOperatorId === op.id
+          (t) => t.id === cmd.itemId && t.carrierOperatorId === thrower.id
         );
         if (lootIdx < 0) {
           return { ok: false, error: 'Throwable not carried by operator.' };
         }
         state.squadLoot.splice(lootIdx, 1);
+      } else {
+        return { ok: false, error: 'Throwable not carried by unit.' };
       }
 
-      op.ap -= def.apCost;
-      const fdx = cmd.targetPos.x - op.pos.x;
-      const fdy = cmd.targetPos.y - op.pos.y;
+      thrower.ap -= def.apCost;
+      const fdx = cmd.targetPos.x - thrower.pos.x;
+      const fdy = cmd.targetPos.y - thrower.pos.y;
       if (fdx !== 0 || fdy !== 0) {
-        op.facing = { x: sign(fdx), y: sign(fdy) };
+        thrower.facing = { x: sign(fdx), y: sign(fdy) };
       }
 
       const targetPos: Vec3 = {
@@ -1403,11 +1511,11 @@ function executeCommandInternal(
 
       events.push({
         type: 'GRENADE_THROWN',
-        unitId: op.id,
+        unitId: thrower.id,
         itemId: cmd.itemId,
         defId: def.id,
         throwableKind: def.throwableKind,
-        from: { ...op.pos },
+        from: { ...thrower.pos },
         targetPos,
         affectedTiles,
         apCost: def.apCost,
@@ -1419,7 +1527,7 @@ function executeCommandInternal(
           : def.throwableKind === 'flash'
             ? 'flashbang'
             : 'smoke';
-      emitNoiseAndAlertEnemies(state, events, targetPos, def.noiseRadius, noiseKind, op.id);
+      emitNoiseAndAlertEnemies(state, events, targetPos, def.noiseRadius, noiseKind, thrower.id);
 
       if (def.throwableKind === 'smoke') {
         const seq = Math.max(1, Math.trunc(state.nextSmokeSeq ?? 1));
@@ -1470,7 +1578,7 @@ function executeCommandInternal(
           tUnit.ap = Math.max(0, tUnit.ap - penalty);
           events.push({
             type: 'GRENADE_HIT_UNIT',
-            throwerId: op.id,
+            throwerId: thrower.id,
             targetId: tUnit.id,
             throwableKind: 'flash',
             damage: 0,
@@ -1538,34 +1646,34 @@ function executeCommandInternal(
             tUnit.limbs.LEGS.fractured = true;
             fractureApplied = true;
           }
-          if (!entry.isOperator) {
+          if (!entry.isOperator && found.isOperator) {
             const en = tUnit as EnemyState;
             en.aiState = 'COMBAT';
-            en.lastKnownTargetPos = { ...op.pos };
-            op.pendingRaidXp += HIT_XP_BONUS;
-            op.pendingCombatXp += HIT_XP_BONUS;
+            en.lastKnownTargetPos = { ...thrower.pos };
+            thrower.pendingRaidXp += HIT_XP_BONUS;
+            thrower.pendingCombatXp += HIT_XP_BONUS;
           }
         } else {
           tUnit.status = 'KIA';
           tUnit.overwatch = clearOverwatchState();
           const corpseContainerId = spawnCorpseForUnit(state, tUnit, entry.isOperator);
-          if (!entry.isOperator) {
+          if (!entry.isOperator && found.isOperator) {
             const killXp = getKillXpForEnemy(tUnit as EnemyState);
-            op.pendingRaidXp += killXp;
-            op.pendingCombatXp += killXp;
-            op.kills = Math.max(0, Math.trunc(op.kills ?? 0)) + 1;
+            thrower.pendingRaidXp += killXp;
+            thrower.pendingCombatXp += killXp;
+            thrower.kills = Math.max(0, Math.trunc(thrower.kills ?? 0)) + 1;
           }
           events.push({
             type: 'UNIT_KIA',
             unitId: tUnit.id,
-            killerId: op.id,
+            killerId: thrower.id,
             corpseContainerId,
           });
         }
 
         events.push({
           type: 'GRENADE_HIT_UNIT',
-          throwerId: op.id,
+          throwerId: thrower.id,
           targetId: tUnit.id,
           throwableKind: 'frag',
           damage: limbRes.appliedDamage,
@@ -1579,6 +1687,7 @@ function executeCommandInternal(
         });
       }
 
+      updateFogAndSpotEnemies(state, events);
       finalizeRaidIfNoActiveOperators(state, events);
       return { ok: true };
     }
@@ -1954,11 +2063,12 @@ function executeCommandInternal(
           itemDef.category !== 'med' &&
           itemDef.category !== 'ammo' &&
           itemDef.category !== 'magazine' &&
-          itemDef.category !== 'throwable'
+          itemDef.category !== 'throwable' &&
+          itemDef.category !== 'key'
         ) {
           return {
             ok: false,
-            error: `Only meds, ammo, magazines, and throwables fit in rig slots.`,
+            error: `Only meds, ammo, magazines, throwables, and keys fit in rig slots.`,
           };
         }
         if (!canFitItemInRig(found.unit.loadout, candidate, undefined, found.unit.perks)) {
@@ -2014,6 +2124,9 @@ function executeCommandInternal(
         } else if (itemDef.category === 'throwable') {
           found.unit.loadout.throwables = found.unit.loadout.throwables ?? [];
           found.unit.loadout.throwables.push(carried);
+        } else if (itemDef.category === 'key') {
+          found.unit.loadout.keys = found.unit.loadout.keys ?? [];
+          found.unit.loadout.keys.push(carried);
         }
       } else {
         carried.carrierOperatorId = found.unit.id;
@@ -2103,6 +2216,12 @@ function executeCommandInternal(
               const thrIdx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
               if (thrIdx >= 0) {
                 droppedItem = op.loadout.throwables.splice(thrIdx, 1)[0];
+              } else {
+                op.loadout.keys = op.loadout.keys ?? [];
+                const keyIdx = op.loadout.keys.findIndex((k) => k.id === cmd.itemId);
+                if (keyIdx >= 0) {
+                  droppedItem = op.loadout.keys.splice(keyIdx, 1)[0];
+                }
               }
             }
           }
@@ -2304,11 +2423,12 @@ function executeCommandInternal(
           (def.category !== 'med' &&
             def.category !== 'ammo' &&
             def.category !== 'magazine' &&
-            def.category !== 'throwable')
+            def.category !== 'throwable' &&
+            def.category !== 'key')
         ) {
           return {
             ok: false,
-            error: 'Only meds, ammo, magazines, and throwables can be placed in rig.',
+            error: 'Only meds, ammo, magazines, throwables, and keys can be placed in rig.',
           };
         }
         if (!canFitItemInRig(op.loadout, candidate, undefined, op.perks)) {
@@ -2336,6 +2456,9 @@ function executeCommandInternal(
         } else if (def.category === 'throwable') {
           op.loadout.throwables = op.loadout.throwables ?? [];
           op.loadout.throwables.push(clean);
+        } else if (def.category === 'key') {
+          op.loadout.keys = op.loadout.keys ?? [];
+          op.loadout.keys.push(clean);
         } else {
           op.loadout.rigMags.push(clean);
         }
@@ -2350,7 +2473,7 @@ function executeCommandInternal(
       }
 
       // to === 'backpack'
-      let sourceBucket: 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | null = null;
+      let sourceBucket: 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | 'keys' | null = null;
       let idx = op.loadout.meds.findIndex((m) => m.id === cmd.itemId);
       if (idx >= 0) {
         sourceBucket = 'meds';
@@ -2367,6 +2490,12 @@ function executeCommandInternal(
             idx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
             if (idx >= 0) {
               sourceBucket = 'throwables';
+            } else {
+              op.loadout.keys = op.loadout.keys ?? [];
+              idx = op.loadout.keys.findIndex((k) => k.id === cmd.itemId);
+              if (idx >= 0) {
+                sourceBucket = 'keys';
+              }
             }
           }
         }
@@ -2377,7 +2506,9 @@ function executeCommandInternal(
       const sourceArr =
         sourceBucket === 'throwables'
           ? (op.loadout.throwables = op.loadout.throwables ?? [])
-          : op.loadout[sourceBucket];
+          : sourceBucket === 'keys'
+            ? (op.loadout.keys = op.loadout.keys ?? [])
+            : op.loadout[sourceBucket];
       const candidate = sourceArr[idx]!;
       if (!canFitItemInBackpack(op.id, op.loadout, state.squadLoot, candidate, op.perks)) {
         const packSpace = getOperatorBackpackSpace(op.id, op.loadout, state.squadLoot, op.perks);

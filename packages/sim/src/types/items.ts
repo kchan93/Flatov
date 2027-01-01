@@ -1,4 +1,12 @@
-import type { BasisPoints, Credits, EntityId, Grams, ItemDefId, ItemInstanceId } from './common';
+import type {
+  BasisPoints,
+  Credits,
+  EntityId,
+  Grams,
+  ItemDefId,
+  ItemInstanceId,
+  RaidZoneId,
+} from './common';
 import type { LimbZone } from './unit';
 
 export type Caliber = '9x19' | '5.45x39' | '7.62x51' | '12ga';
@@ -21,6 +29,7 @@ export type ItemCategory =
   | 'backpack'
   | 'med'
   | 'throwable'
+  | 'key'
   | 'valuable';
 
 export type MedKind = 'bandage' | 'splint' | 'ifak' | 'painkiller';
@@ -165,6 +174,13 @@ export interface ThrowableDef extends ItemDefBase {
   clearsOverwatch?: boolean;
 }
 
+export interface KeyDef extends ItemDefBase {
+  category: 'key';
+  maxUses: number;
+  zoneId: RaidZoneId;
+  roomName: string;
+}
+
 export interface ValuableDef extends ItemDefBase {
   category: 'valuable';
   tier: 1 | 2 | 3 | 4;
@@ -181,6 +197,7 @@ export type ItemDef =
   | BackpackDef
   | MedDef
   | ThrowableDef
+  | KeyDef
   | ValuableDef;
 
 export interface AttachedMods {

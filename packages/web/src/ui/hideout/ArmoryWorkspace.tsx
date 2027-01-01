@@ -16,6 +16,7 @@ import {
   getItemDef,
   getItemInstanceWeightG,
   getItemSlotSize,
+  getKeyDef,
   getLevelBonuses,
   getLoadoutWeightG,
   getMagDef,
@@ -328,6 +329,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
       onMoveItemToOperator(selectedOp.id, payload.itemId, 'meds');
     } else if (def.category === 'throwable') {
       onMoveItemToOperator(selectedOp.id, payload.itemId, 'throwables');
+    } else if (def.category === 'key') {
+      onMoveItemToOperator(selectedOp.id, payload.itemId, 'keys');
     }
   };
 
@@ -384,6 +387,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
       onMoveItemToOperator(selectedOp.id, item.id, 'meds');
     } else if (def.category === 'throwable') {
       onMoveItemToOperator(selectedOp.id, item.id, 'throwables');
+    } else if (def.category === 'key') {
+      onMoveItemToOperator(selectedOp.id, item.id, 'keys');
     }
   };
 
@@ -1525,6 +1530,55 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                     })}
                   </div>
                 )}
+
+                {/* Keys */}
+                {(selectedOp.loadout.keys?.length ?? 0) > 0 && (
+                  <div className="bucket-list">
+                    <span className="stat-kv-label">Keys</span>
+                    {(selectedOp.loadout.keys ?? []).map((keyItem) => {
+                      const kDef = getKeyDef(keyItem.defId);
+                      const uses = keyItem.charges ?? kDef?.maxUses ?? 1;
+                      return (
+                        <div
+                          key={keyItem.id}
+                          className="slot-item-row"
+                          draggable
+                          onDragStart={(e) =>
+                            writeDragPayload(e, {
+                              source: 'rig',
+                              bucket: 'keys',
+                              itemId: keyItem.id,
+                            })
+                          }
+                          onDragEnd={() => setActiveDropTarget(null)}
+                        >
+                          <div className="slot-item-meta">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span className="slot-item-name" style={{ fontSize: 12 }}>
+                                {kDef?.shortName ?? keyItem.defId}
+                              </span>
+                              <span className="slot-badge mono">{getItemSlotSize(keyItem)}s</span>
+                            </div>
+                            <span className="slot-item-sub mono">
+                              {kDef
+                                ? `${uses}/${kDef.maxUses} uses · ${kDef.zoneId.toUpperCase()}`
+                                : 'KEY'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm"
+                            onClick={() =>
+                              onMoveItemToStash(selectedOp.id, keyItem.id, 'keys')
+                            }
+                          >
+                            Stash
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1622,7 +1676,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                   def.category === 'magazine' ||
                   def.category === 'ammo' ||
                   def.category === 'med' ||
-                  def.category === 'throwable';
+                  def.category === 'throwable' ||
+                  def.category === 'key';
                 const canFitRig =
                   isRigEligible && canFitItemInRig(selectedOp.loadout, rep, undefined, selectedOp.perks);
 

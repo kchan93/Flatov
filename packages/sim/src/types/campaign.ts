@@ -98,7 +98,7 @@ export interface CampaignState {
 }
 
 export type EquipmentSlot = 'weapon' | 'helmet' | 'vest' | 'rig' | 'backpack';
-export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags' | 'throwables';
+export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | 'keys';
 
 export type CampaignCommand =
   | {

@@ -73,6 +73,9 @@ export const PALETTE = {
   door: {
     closedFace: 0x5b4a3b,
     closedFrame: 0x9aa6b5,
+    lockedFace: 0x78350f,
+    lockedFrame: 0xf59e0b,
+    lockedBadge: 0xfbbf24,
     handle: 0xe5a93c,
     openFrame: 0x748294,
     breachedWood: 0x8a5838,
@@ -115,6 +118,9 @@ export const PALETTE = {
     reachable: 0x38bdf8,
     movePath: 0x3fb950,
     movePathWarn: 0xe5a93c,
+    losPreview: 0x38bdf8,
+    flankPreview: 0xf59e0b,
+    losOutOfRange: 0x64748b,
     shotLine: 0xf85149,
     targetReticle: 0xff6b6b,
     overwatch: 0xe5a93c,
@@ -394,7 +400,8 @@ export function drawEdgeFeature(
     return;
   }
 
-  if (feature === 'door_closed') {
+  if (feature === 'door_closed' || feature === 'door_locked') {
+    const isLocked = feature === 'door_locked';
     const h = cutaway ? WALL_CUTAWAY_HEIGHT_PX : WALL_HEIGHT_PX;
     // Side frame pillars
     const p1x = x1 + (x2 - x1) * 0.2;
@@ -405,16 +412,24 @@ export function drawEdgeFeature(
     g.poly([x1, y1, p1x, p1y, p1x, p1y - h, x1, y1 - h]).fill({ color: faceColor });
     g.poly([p2x, p2y, x2, y2, x2, y2 - h, p2x, p2y - h]).fill({ color: faceColor });
 
-    // Closed door panel
+    // Closed / locked door panel
     const doorH = cutaway ? WALL_CUTAWAY_HEIGHT_PX : WALL_HEIGHT_PX - 6;
     g.poly([p1x, p1y, p2x, p2y, p2x, p2y - doorH, p1x, p1y - doorH])
-      .fill({ color: PALETTE.door.closedFace })
-      .stroke({ width: 1.5, color: PALETTE.door.closedFrame });
+      .fill({ color: isLocked ? PALETTE.door.lockedFace : PALETTE.door.closedFace })
+      .stroke({ width: isLocked ? 2 : 1.5, color: isLocked ? PALETTE.door.lockedFrame : PALETTE.door.closedFrame });
 
-    // Door handle highlight
-    const hx = p1x + (p2x - p1x) * 0.78;
-    const hy = p1y + (p2y - p1y) * 0.78 - Math.min(doorH * 0.5, 16);
-    g.circle(hx, hy, 2).fill({ color: PALETTE.door.handle });
+    if (isLocked) {
+      // Gold padlock emblem centered on the bulkhead door
+      const lx = (p1x + p2x) * 0.5;
+      const ly = (p1y + p2y) * 0.5 - Math.min(doorH * 0.5, 16);
+      g.circle(lx, ly, 4.2).fill({ color: PALETTE.door.lockedBadge }).stroke({ width: 1.2, color: 0x1c1917 });
+      g.circle(lx, ly, 1.4).fill({ color: 0x1c1917 });
+    } else {
+      // Door handle highlight
+      const hx = p1x + (p2x - p1x) * 0.78;
+      const hy = p1y + (p2y - p1y) * 0.78 - Math.min(doorH * 0.5, 16);
+      g.circle(hx, hy, 2).fill({ color: PALETTE.door.handle });
+    }
 
     if (!cutaway) {
       g.poly([p1x, p1y - doorH, p2x, p2y - doorH, p2x, p2y - h, p1x, p1y - h])

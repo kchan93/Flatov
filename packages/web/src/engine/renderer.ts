@@ -156,6 +156,8 @@ function sameVec3(a: Vec3 | null, b: Vec3 | null): boolean {
 function edgeFeaturePriority(feature: EdgeFeature): number {
   switch (feature) {
     case 'wall':
+      return 8;
+    case 'door_locked':
       return 7;
     case 'door_closed':
       return 6;
@@ -175,7 +177,7 @@ function edgeFeaturePriority(feature: EdgeFeature): number {
 }
 
 function edgeToCoverLevel(feature: EdgeFeature): CoverLevel {
-  if (feature === 'wall' || feature === 'high_cover') {
+  if (feature === 'wall' || feature === 'high_cover' || feature === 'door_locked' || feature === 'door_closed') {
     return 'FULL';
   }
   if (feature === 'low_cover' || feature === 'window') {
@@ -1203,6 +1205,56 @@ export class FlatovRenderer {
             const camDir = rotateEdgeDirForCamera(worldDir, this.cameraRot);
             const offset = this.getShieldOffset(camDir);
             drawCoverShield(g, pd.sx + offset.x, pd.sy + offset.y, cover);
+          }
+        }
+      }
+
+      // XCOM-style LoS / Flanking preview from the hovered destination tile to spotted enemies
+      const destTargets = view.movePreview.destinationTargets;
+      if (dest && destTargets && destTargets.length > 0 && !view.shotPreview) {
+        const pd = worldToScreen(dest, w, h, this.cameraRot);
+        for (const target of destTargets) {
+          const enemyPos = this.unitPositions.get(target.unitId);
+          if (!enemyPos) continue;
+          const enemyZ = toFloorIndex(enemyPos.z);
+          if (toFloorIndex(dest.z) !== z && enemyZ !== z) continue;
+          const pe = worldToScreen(enemyPos, w, h, this.cameraRot);
+          const color = !target.inWeaponRange
+            ? PALETTE.overlay.losOutOfRange
+            : target.flanked
+              ? PALETTE.overlay.flankPreview
+              : PALETTE.overlay.losPreview;
+          drawDashedLine(
+            g,
+            pd.sx,
+            pd.sy - 12,
+            pe.sx,
+            pe.sy - 14,
+            5,
+            4,
+            color,
+            target.flanked && target.inWeaponRange ? 2 : 1.5,
+            target.inWeaponRange ? 0.85 : 0.45
+          );
+          if (enemyZ === z) {
+            if (target.flanked && target.inWeaponRange) {
+              // Amber flank diamond around exposed enemy
+              const cy = pe.sy - 14;
+              g.poly([pe.sx, cy - 19, pe.sx + 16, cy, pe.sx, cy + 19, pe.sx - 16, cy]).stroke({
+                width: 2.2,
+                color: PALETTE.overlay.flankPreview,
+                alpha: 0.95,
+              });
+            } else {
+              g.circle(pe.sx, pe.sy - 14, 13).stroke({
+                width: 1.6,
+                color,
+                alpha: target.inWeaponRange ? 0.85 : 0.45,
+              });
+              if (target.coverLevel !== 'NONE') {
+                drawCoverShield(g, pe.sx + 14, pe.sy - 26, target.coverLevel);
+              }
+            }
           }
         }
       }

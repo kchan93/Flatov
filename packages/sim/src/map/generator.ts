@@ -10,12 +10,15 @@ import type {
   ContainerKind,
   EdgeFeature,
   ExtractZone,
+  LockedDoorRecord,
   MapGrid,
   PowerSwitch,
   Tile,
 } from '../types/map';
 import type { EnemyArchetype } from '../types/unit';
 import {
+  BUNKER_CENTRAL_CHUNKS,
+  BUNKER_PERIMETER_CHUNKS,
   CENTRAL_CHUNKS,
   CLINIC_CENTRAL_CHUNKS,
   CLINIC_PERIMETER_CHUNKS,
@@ -37,6 +40,7 @@ export interface GeneratedContainerSpawn {
   lootTier: 1 | 2 | 3 | 4;
   guaranteedItemDefIds: ItemDefId[];
   isIntelDesk: boolean;
+  requiresKey?: boolean;
   chunkId: string;
 }
 
@@ -55,6 +59,7 @@ export interface GeneratedRaidMap {
   extracts: ExtractZone[];
   powerSwitch: PowerSwitch;
   containerSpawns: GeneratedContainerSpawn[];
+  lockedDoors: LockedDoorRecord[];
   enemySpawns: GeneratedEnemySpawn[];
   rngAfterGen: RngState;
   attemptNonce: number;
@@ -68,6 +73,47 @@ export interface EdgeSymmetryCheckResult {
 export function edgeStep(pos: Vec3, dir: EdgeDir): Vec3 {
   const delta = EDGE_DELTAS[dir];
   return { x: pos.x + delta.x, y: pos.y + delta.y, z: pos.z };
+}
+
+/**
+ * Computes a canonical order-independent key for a shared interior door edge
+ * so both adjacent tiles resolve to the same locked door record.
+ */
+export function getCanonicalDoorEdgeKey(pos: Vec3, dir: EdgeDir): string {
+  const opp = edgeStep(pos, dir);
+  const oppDir = OPPOSITE_DIR[dir];
+  const aKey = `${pos.x},${pos.y},${pos.z}:${dir}`;
+  const bKey = `${opp.x},${opp.y},${opp.z}:${oppDir}`;
+  const cmp =
+    pos.z !== opp.z
+      ? pos.z - opp.z
+      : pos.y !== opp.y
+        ? pos.y - opp.y
+        : pos.x !== opp.x
+          ? pos.x - opp.x
+          : dir < oppDir
+            ? -1
+            : 1;
+  return cmp <= 0 ? aKey : bKey;
+}
+
+export function findLockedDoorRecord(
+  lockedDoors: readonly LockedDoorRecord[] | undefined,
+  pos: Vec3,
+  dir: EdgeDir
+): LockedDoorRecord | undefined {
+  if (!lockedDoors || lockedDoors.length === 0) {
+    return undefined;
+  }
+  const targetKey = getCanonicalDoorEdgeKey(pos, dir);
+  for (let i = 0; i < lockedDoors.length; i++) {
+    const rec = lockedDoors[i];
+    if (!rec) continue;
+    if (getCanonicalDoorEdgeKey(rec.pos, rec.dir) === targetKey) {
+      return rec;
+    }
+  }
+  return undefined;
 }
 
 function inBounds(map: MapGrid, pos: Vec3): boolean {
@@ -271,7 +317,10 @@ function edgeOpenForWalking(feature: EdgeFeature): boolean {
   return feature === 'open' || feature === 'door_open' || feature === 'door_breached';
 }
 
-function edgeOpenForBfs(feature: EdgeFeature): boolean {
+function edgeOpenForBfs(feature: EdgeFeature, allowLockedDoors = false): boolean {
+  if (allowLockedDoors && feature === 'door_locked') {
+    return true;
+  }
   return (
     feature === 'open' ||
     feature === 'door_open' ||
@@ -412,7 +461,11 @@ function minDistSqToTiles(pos: Vec3, tiles: readonly Vec3[]): number {
  * 3D BFS reachability treating closed doors and linked stairs as traversable.
  * Orthogonal-only + stairs guarantees even stricter connectivity than diagonal A*.
  */
-function bfsReachableSet(map: MapGrid, origin: Vec3): Set<string> {
+function bfsReachableSet(
+  map: MapGrid,
+  origin: Vec3,
+  allowLockedDoors = false
+): Set<string> {
   const visited = new Set<string>();
   const originTile = map.tiles[origin.z]?.[origin.y]?.[origin.x];
   if (!originTile || !originTile.walkable || !originTile.hasFloor) {
@@ -430,12 +483,12 @@ function bfsReachableSet(map: MapGrid, origin: Vec3): Set<string> {
 
     for (let d = 0; d < EDGE_DIRS.length; d++) {
       const dir = EDGE_DIRS[d]!;
-      if (!edgeOpenForBfs(curTile.edges[dir])) continue;
+      if (!edgeOpenForBfs(curTile.edges[dir], allowLockedDoors)) continue;
       const next = edgeStep(cur, dir);
       if (!inBounds(map, next)) continue;
       const nextTile = map.tiles[next.z]?.[next.y]?.[next.x];
       if (!nextTile || !nextTile.walkable || !nextTile.hasFloor) continue;
-      if (!edgeOpenForBfs(nextTile.edges[OPPOSITE_DIR[dir]])) continue;
+      if (!edgeOpenForBfs(nextTile.edges[OPPOSITE_DIR[dir]], allowLockedDoors)) continue;
       const k = posKey(next);
       if (visited.has(k)) continue;
       visited.add(k);
@@ -473,8 +526,18 @@ function tryGenerateAttempt(
   const attemptSeed = nonce === 0 ? seedStr : `${seedStr}#${nonce}`;
   let rng = createRng(attemptSeed);
   const zoneDef = getRaidZoneDef(zoneId);
-  const centralPool = zoneId === 'clinic' ? CLINIC_CENTRAL_CHUNKS : CENTRAL_CHUNKS;
-  const perimeterPool = zoneId === 'clinic' ? CLINIC_PERIMETER_CHUNKS : PERIMETER_CHUNKS;
+  const centralPool =
+    zoneId === 'bunker'
+      ? BUNKER_CENTRAL_CHUNKS
+      : zoneId === 'clinic'
+        ? CLINIC_CENTRAL_CHUNKS
+        : CENTRAL_CHUNKS;
+  const perimeterPool =
+    zoneId === 'bunker'
+      ? BUNKER_PERIMETER_CHUNKS
+      : zoneId === 'clinic'
+        ? CLINIC_PERIMETER_CHUNKS
+        : PERIMETER_CHUNKS;
 
   const centralPick = nextRange(rng, 0, centralPool.length - 1);
   rng = centralPick.next;
@@ -574,10 +637,10 @@ function tryGenerateAttempt(
       const guaranteed: ItemDefId[] = anchor.guaranteedItemDefIds
         ? anchor.guaranteedItemDefIds.slice()
         : isIntelDesk
-          ? ['val_intel_folder']
+          ? [zoneDef.objectiveItemDefId]
           : [];
 
-      containerSpawns.push({
+      const spawn: GeneratedContainerSpawn = {
         id: `ctr_${containerSeq++}`,
         pos: wp,
         kind: anchor.kind,
@@ -586,6 +649,31 @@ function tryGenerateAttempt(
         guaranteedItemDefIds: guaranteed,
         isIntelDesk,
         chunkId: p.chunk.id,
+      };
+      if (anchor.requiresKey) {
+        spawn.requiresKey = true;
+      }
+      containerSpawns.push(spawn);
+    }
+  }
+
+  const lockedDoors: LockedDoorRecord[] = [];
+  const seenLockedKeys = new Set<string>();
+  for (let i = 0; i < placedChunks.length; i++) {
+    const p = placedChunks[i]!;
+    if (!p.chunk.lockedDoorAnchors) continue;
+    for (let j = 0; j < p.chunk.lockedDoorAnchors.length; j++) {
+      const anchor = p.chunk.lockedDoorAnchors[j]!;
+      const wp = localToWorld(anchor.localPos, p.rot, p.macroX, p.macroY);
+      const wDir = rotateEdgeDir(anchor.dir, p.rot);
+      const canonical = getCanonicalDoorEdgeKey(wp, wDir);
+      if (seenLockedKeys.has(canonical)) continue;
+      seenLockedKeys.add(canonical);
+      lockedDoors.push({
+        pos: wp,
+        dir: wDir,
+        keyDefId: anchor.keyDefId,
+        label: anchor.label,
       });
     }
   }
@@ -713,7 +801,12 @@ function tryGenerateAttempt(
   const switchKey = posKey(switchPos);
 
   // Enemy spawns: 1 Boss + 2 Raiders on central 2F landmark, plus 6-8 Scavs across non-spawn perimeter chunks.
-  const bossTemplates = listEnemyTemplatesByArchetype('boss');
+  const allBossTemplates = listEnemyTemplatesByArchetype('boss');
+  const zoneBossTemplates =
+    zoneId === 'bunker'
+      ? allBossTemplates.filter((t) => t.id === 'boss_bunker_juggernaut')
+      : allBossTemplates.filter((t) => t.id !== 'boss_bunker_juggernaut');
+  const bossTemplates = zoneBossTemplates.length > 0 ? zoneBossTemplates : allBossTemplates;
   const raiderTemplates = listEnemyTemplatesByArchetype('raider');
   const scavTemplates = listEnemyTemplatesByArchetype('scav');
 
@@ -830,24 +923,40 @@ function tryGenerateAttempt(
   const intelDesk = containerSpawns.find((c) => c.isIntelDesk && c.pos.z === 1);
   if (!intelDesk) return null;
 
-  const reachable = bfsReachableSet(map, spawnTiles[0]!);
+  const reachableUnlocked = bfsReachableSet(map, spawnTiles[0]!, false);
+  const reachableWithKeys = bfsReachableSet(map, spawnTiles[0]!, true);
 
   for (let i = 0; i < spawnTiles.length; i++) {
-    if (!reachable.has(posKey(spawnTiles[i]!))) return null;
+    if (!reachableUnlocked.has(posKey(spawnTiles[i]!))) return null;
   }
-  if (!reachable.has(posKey(intelDesk.pos))) return null;
-  if (!reachable.has(posKey(powerSwitch.pos))) return null;
+  if (!reachableUnlocked.has(posKey(intelDesk.pos))) return null;
+  if (!reachableUnlocked.has(posKey(powerSwitch.pos))) return null;
   for (let i = 0; i < alwaysTiles.length; i++) {
-    if (!reachable.has(posKey(alwaysTiles[i]!))) return null;
+    if (!reachableUnlocked.has(posKey(alwaysTiles[i]!))) return null;
   }
   for (let i = 0; i < condTiles.length; i++) {
-    if (!reachable.has(posKey(condTiles[i]!))) return null;
+    if (!reachableUnlocked.has(posKey(condTiles[i]!))) return null;
   }
   for (let i = 0; i < containerSpawns.length; i++) {
-    if (!reachable.has(posKey(containerSpawns[i]!.pos))) return null;
+    const c = containerSpawns[i]!;
+    const ck = posKey(c.pos);
+    if (c.requiresKey) {
+      if (!reachableWithKeys.has(ck) || reachableUnlocked.has(ck)) return null;
+    } else {
+      if (!reachableUnlocked.has(ck)) return null;
+    }
+  }
+  for (let i = 0; i < lockedDoors.length; i++) {
+    const ld = lockedDoors[i]!;
+    const tile = map.tiles[ld.pos.z]?.[ld.pos.y]?.[ld.pos.x];
+    if (!tile || tile.edges[ld.dir] !== 'door_locked') return null;
+    const opp = edgeStep(ld.pos, ld.dir);
+    if (!reachableUnlocked.has(posKey(ld.pos)) && !reachableUnlocked.has(posKey(opp))) {
+      return null;
+    }
   }
   for (let i = 0; i < enemySpawns.length; i++) {
-    if (!reachable.has(posKey(enemySpawns[i]!.pos))) return null;
+    if (!reachableUnlocked.has(posKey(enemySpawns[i]!.pos))) return null;
   }
 
   return {
@@ -856,6 +965,7 @@ function tryGenerateAttempt(
     extracts,
     powerSwitch,
     containerSpawns,
+    lockedDoors,
     enemySpawns,
     rngAfterGen: rng,
     attemptNonce: nonce,

@@ -8,6 +8,7 @@ import {
   getBackpackDef,
   getItemDef,
   getItemSlotSize,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getOperatorBackpackSpace,
@@ -96,7 +97,8 @@ function isRigEligible(item: ItemInstance): boolean {
     def.category === 'med' ||
     def.category === 'ammo' ||
     def.category === 'magazine' ||
-    def.category === 'throwable'
+    def.category === 'throwable' ||
+    def.category === 'key'
   );
 }
 
@@ -787,7 +789,8 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
               {activeOp.loadout.rigMags.length +
                 activeOp.loadout.ammoPool.length +
                 activeOp.loadout.meds.length +
-                (activeOp.loadout.throwables?.length ?? 0) ===
+                (activeOp.loadout.throwables?.length ?? 0) +
+                (activeOp.loadout.keys?.length ?? 0) ===
               0 ? (
                 <div className="tac-empty" style={{ padding: 12 }}>
                   Rig and pockets are empty.
@@ -978,6 +981,49 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                           className="tac-btn tac-btn-sm"
                           disabled={!activeOpActive || !canMoveToPack}
                           onClick={() => onTransferRaidItem(gren.id, 'backpack')}
+                        >
+                          → Pack
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {(activeOp.loadout.keys ?? []).map((keyItem) => {
+                    const kDef = getKeyDef(keyItem.defId);
+                    const uses = keyItem.charges ?? kDef?.maxUses ?? 1;
+                    const canMoveToPack = canFitItemInBackpack(
+                      activeOp.id,
+                      activeOp.loadout,
+                      squadLoot,
+                      keyItem,
+                      activeOp.perks
+                    );
+                    return (
+                      <div
+                        key={keyItem.id}
+                        className="slot-item-row"
+                        draggable={activeOpActive}
+                        onDragStart={(e) =>
+                          writeDragPayload(e, { source: 'rig', itemId: keyItem.id })
+                        }
+                        onDragEnd={() => setActiveDropZone(null)}
+                      >
+                        <div className="slot-item-meta">
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                            <span className="slot-item-name" style={{ fontSize: 12 }}>
+                              {kDef?.shortName ?? keyItem.defId}
+                            </span>
+                            <span className="slot-badge mono">{getItemSlotSize(keyItem)}s</span>
+                          </div>
+                          <span className="slot-item-sub mono">
+                            {kDef ? `${uses}/${kDef.maxUses} uses · ${kDef.zoneId.toUpperCase()}` : 'KEY'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm"
+                          disabled={!activeOpActive || !canMoveToPack}
+                          onClick={() => onTransferRaidItem(keyItem.id, 'backpack')}
                         >
                           → Pack
                         </button>

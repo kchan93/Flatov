@@ -240,6 +240,7 @@ export class AudioSynth {
         this.footstep(false);
         break;
       case 'DOOR_TOGGLED':
+      case 'DOOR_UNLOCKED':
         this.doorOpen();
         break;
       case 'DOOR_BREACHED':

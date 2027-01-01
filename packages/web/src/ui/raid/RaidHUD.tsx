@@ -9,6 +9,7 @@ import type {
   ItemInstanceId,
   LimbZone,
   LootContainer,
+  MovePreview,
   RaidState,
   ShotPreview,
   ThrowPreview,
@@ -39,6 +40,7 @@ export interface RaidHUDProps {
   overwatchArmed: boolean;
   armedThrowItemId?: ItemInstanceId | null;
   throwPreview?: ThrowPreview | null;
+  movePreview?: MovePreview | null;
   shotPreview: ShotPreview | null;
   combatLog?: readonly CombatLogEntry[];
   lootDrawerOpen: boolean;
@@ -62,6 +64,7 @@ export interface RaidHUDProps {
   onUnloadMag: (magItemId: ItemInstanceId) => void;
   onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onUnlockDoor?: (pos: Vec3, dir: EdgeDir) => void;
   onSearchContainer: (containerId: EntityId) => void;
   onActivatePowerSwitch: () => void;
   onUseMed: (medItemId: ItemInstanceId, targetLimb?: LimbZone) => void;
@@ -99,6 +102,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   overwatchArmed,
   armedThrowItemId = null,
   throwPreview = null,
+  movePreview = null,
   shotPreview,
   combatLog = [],
   lootDrawerOpen,
@@ -122,6 +126,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onUnloadMag,
   onToggleDoor,
   onBreachDoor,
+  onUnlockDoor,
   onSearchContainer,
   onActivatePowerSwitch,
   onUseMed,
@@ -209,6 +214,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       onUnloadMag={onUnloadMag}
       onToggleDoor={onToggleDoor}
       onBreachDoor={onBreachDoor}
+      onUnlockDoor={onUnlockDoor}
       onSearchContainer={onSearchContainer}
       onActivatePowerSwitch={onActivatePowerSwitch}
       onUseMed={onUseMed}
@@ -243,6 +249,26 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       <div className="raid-hud-top-left">
         <CombatLog entries={combatLog} />
       </div>
+
+      {/* Move Preview LoS / Flank / Overwatch Pill */}
+      {movePreview &&
+        movePreview.ok &&
+        !shotPreview &&
+        ((movePreview.destinationTargets?.length ?? 0) > 0 ||
+          movePreview.triggersOverwatchUnitIds.length > 0) && (() => {
+          const targets = movePreview.destinationTargets ?? [];
+          const inRangeCount = targets.filter((t) => t.inWeaponRange).length;
+          const flankedCount = targets.filter((t) => t.flanked && t.inWeaponRange).length;
+          const hasOw = movePreview.triggersOverwatchUnitIds.length > 0;
+          return (
+            <div className="move-preview-pill" role="status" aria-live="polite">
+              <span>MOVE {movePreview.apCost} AP</span>
+              <span className="pill-los">LoS: {inRangeCount}</span>
+              {flankedCount > 0 && <span className="pill-flank">{flankedCount} FLANK</span>}
+              {hasOw && <span className="pill-ow">OW ALERT</span>}
+            </div>
+          );
+        })()}
 
       {/* Desktop / Landscape Bottom-Left */}
       <div className="raid-hud-bottom-left">

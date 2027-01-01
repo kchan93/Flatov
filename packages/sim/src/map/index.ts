@@ -1,5 +1,7 @@
 export {
   ALL_CHUNKS,
+  BUNKER_CENTRAL_CHUNKS,
+  BUNKER_PERIMETER_CHUNKS,
   CENTRAL_CHUNKS,
   CLINIC_CENTRAL_CHUNKS,
   CLINIC_PERIMETER_CHUNKS,
@@ -8,7 +10,9 @@ export {
 export {
   OPPOSITE_DIR,
   edgeStep,
+  findLockedDoorRecord,
   generateRaidMap,
+  getCanonicalDoorEdgeKey,
   rotateChunkLocalPos,
   rotateEdgeDir,
   setMirroredEdge,

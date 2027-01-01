@@ -6,6 +6,7 @@ import type {
   ChunkDef,
   ChunkEdgeOverride,
   ChunkKind,
+  ChunkLockedDoorAnchor,
   ChunkPatrolAnchor,
   ChunkTileOverride,
   EdgeFeature,
@@ -53,6 +54,7 @@ interface ChunkBuilder {
     switchAnchor?: Vec3;
     intelAnchor?: Vec3;
     containerAnchors?: ChunkContainerAnchor[];
+    lockedDoorAnchors?: ChunkLockedDoorAnchor[];
     patrolAnchors?: ChunkPatrolAnchor[];
     bossAnchor?: Vec3;
     tags?: string[];
@@ -187,6 +189,7 @@ function createChunkBuilder(): ChunkBuilder {
       if (meta.switchAnchor) def.switchAnchor = meta.switchAnchor;
       if (meta.intelAnchor) def.intelAnchor = meta.intelAnchor;
       if (meta.containerAnchors) def.containerAnchors = meta.containerAnchors;
+      if (meta.lockedDoorAnchors) def.lockedDoorAnchors = meta.lockedDoorAnchors;
       if (meta.patrolAnchors) def.patrolAnchors = meta.patrolAnchors;
       if (meta.bossAnchor) def.bossAnchor = meta.bossAnchor;
       if (meta.tags) def.tags = meta.tags;
@@ -285,7 +288,8 @@ function buildWarehouseOffice(): ChunkDef {
   b.setTile(6, 1, 1, { roomLabel: 'Vault Room' });
   b.setEdge(3, 1, 1, 'W', 'door_closed');
   b.setEdge(3, 2, 1, 'W', 'wall');
-  b.setEdge(5, 1, 1, 'E', 'door_closed');
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(6, 1, 1, 'S', 'wall');
   b.setEdge(5, 2, 1, 'E', 'wall');
 
   // Two staircase pairs linking z=0 <-> z=1.
@@ -306,11 +310,25 @@ function buildWarehouseOffice(): ChunkDef {
         lootTier: 4,
         guaranteedItemDefIds: ['val_intel_folder'],
       },
-      { localPos: { x: 6, y: 1, z: 1 }, kind: 'safe', label: 'Manager Safe', lootTier: 4 },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Manager Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
       { localPos: { x: 1, y: 6, z: 1 }, kind: 'medcase', label: 'Office Medcase', lootTier: 3 },
       { localPos: { x: 5, y: 6, z: 1 }, kind: 'crate', label: '2F Supply Crate', lootTier: 3 },
       { localPos: { x: 2, y: 5, z: 0 }, kind: 'crate', label: 'Lobby Crate', lootTier: 2 },
       { localPos: { x: 5, y: 2, z: 0 }, kind: 'medcase', label: 'First Aid Box', lootTier: 2 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_depot_vault',
+        label: 'Depot Vault Door',
+      },
     ],
     patrolAnchors: [
       {
@@ -412,9 +430,12 @@ function buildCheckpointAdmin(): ChunkDef {
   b.setEdge(5, 2, 1, 'W', 'low_cover');
   b.setEdge(5, 3, 1, 'W', 'low_cover');
 
-  // Interior office doors.
+  // Interior office doors & locked vault.
   b.setTile(3, 1, 1, { roomLabel: 'Director Suite' });
   b.setTile(4, 1, 1, { roomLabel: 'Director Suite' });
+  b.setTile(6, 1, 1, { roomLabel: 'Admin Vault' });
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(6, 1, 1, 'S', 'wall');
   b.setEdge(2, 4, 1, 'S', 'door_closed');
   b.setEdge(4, 4, 1, 'E', 'door_closed');
 
@@ -435,10 +456,24 @@ function buildCheckpointAdmin(): ChunkDef {
         lootTier: 4,
         guaranteedItemDefIds: ['val_intel_folder'],
       },
-      { localPos: { x: 6, y: 1, z: 1 }, kind: 'safe', label: 'Admin Safe', lootTier: 4 },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Admin Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
       { localPos: { x: 2, y: 4, z: 1 }, kind: 'medcase', label: 'Clinic Cabinet', lootTier: 3 },
       { localPos: { x: 2, y: 2, z: 0 }, kind: 'crate', label: 'Records Crate', lootTier: 2 },
       { localPos: { x: 5, y: 2, z: 0 }, kind: 'crate', label: 'Evidence Crate', lootTier: 3 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_depot_vault',
+        label: 'Admin Vault Door',
+      },
     ],
     patrolAnchors: [
       {
@@ -524,6 +559,9 @@ function buildSecurityDepot(): ChunkDef {
   b.setTile(3, 1, 1, { roomLabel: 'North Vault' });
   b.setTile(4, 1, 1, { roomLabel: 'North Vault' });
   b.setTile(5, 1, 1, { roomLabel: 'North Vault' });
+  b.setTile(6, 1, 1, { roomLabel: 'Armory Vault' });
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(6, 1, 1, 'S', 'wall');
   b.setEdge(2, 2, 1, 'S', 'door_closed');
   b.setEdge(5, 2, 1, 'S', 'door_closed');
   b.setEdge(3, 2, 1, 'S', 'low_cover');
@@ -560,10 +598,24 @@ function buildSecurityDepot(): ChunkDef {
         lootTier: 4,
         guaranteedItemDefIds: ['val_intel_folder'],
       },
-      { localPos: { x: 5, y: 1, z: 1 }, kind: 'safe', label: 'Armory Safe', lootTier: 4 },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Armory Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
       { localPos: { x: 5, y: 6, z: 1 }, kind: 'medcase', label: 'Catwalk Medcase', lootTier: 3 },
       { localPos: { x: 2, y: 5, z: 0 }, kind: 'crate', label: 'West Bay Crate', lootTier: 3 },
       { localPos: { x: 5, y: 5, z: 0 }, kind: 'crate', label: 'East Bay Crate', lootTier: 2 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_depot_vault',
+        label: 'Depot Armory Door',
+      },
     ],
     patrolAnchors: [
       {
@@ -1106,12 +1158,14 @@ function buildClinicBioLab(): ChunkDef {
   b.setEdge(5, 3, 1, 'W', 'low_cover');
   b.setEdge(5, 4, 1, 'W', 'low_cover');
 
-  // Containment wing partition
+  // Containment wing partition & locked vault
   b.setTile(3, 1, 1, { roomLabel: 'Bio-Lab Containment' });
   b.setTile(4, 1, 1, { roomLabel: 'Bio-Lab Containment' });
   b.setTile(5, 1, 1, { roomLabel: 'Bio-Lab Containment' });
+  b.setTile(6, 1, 1, { roomLabel: 'Bio-Lab Vault' });
   b.setEdge(3, 1, 1, 'W', 'door_closed');
-  b.setEdge(5, 1, 1, 'E', 'door_closed');
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(6, 1, 1, 'S', 'wall');
 
   b.addStairs({ x: 1, y: 2, z: 0 }, { x: 1, y: 1, z: 1 });
   b.addStairs({ x: 6, y: 5, z: 0 }, { x: 6, y: 6, z: 1 });
@@ -1130,10 +1184,24 @@ function buildClinicBioLab(): ChunkDef {
         lootTier: 4,
         guaranteedItemDefIds: ['val_bio_sample'],
       },
-      { localPos: { x: 6, y: 1, z: 1 }, kind: 'safe', label: 'Lab Safe', lootTier: 4 },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Lab Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
       { localPos: { x: 2, y: 6, z: 1 }, kind: 'medcase', label: 'Cryo Medcase', lootTier: 3 },
       { localPos: { x: 1, y: 6, z: 0 }, kind: 'medcase', label: 'Lobby Medcase', lootTier: 3 },
       { localPos: { x: 6, y: 1, z: 0 }, kind: 'crate', label: 'Bio-Hazard Crate', lootTier: 3 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_clinic_lab',
+        label: 'Clinic Storage Door',
+      },
     ],
     patrolAnchors: [
       {
@@ -1222,10 +1290,13 @@ function buildClinicSurgery(): ChunkDef {
   b.setEdge(1, 3, 1, 'W', 'window');
   b.setEdge(6, 4, 1, 'E', 'window');
 
-  // North research room
+  // North research room & locked vault
   b.setTile(3, 1, 1, { roomLabel: 'Quarantine Lab' });
   b.setTile(4, 1, 1, { roomLabel: 'Quarantine Lab' });
   b.setTile(5, 1, 1, { roomLabel: 'Quarantine Lab' });
+  b.setTile(6, 1, 1, { roomLabel: 'Narcotics Vault' });
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(6, 1, 1, 'S', 'wall');
   b.setEdge(2, 2, 1, 'S', 'door_closed');
   b.setEdge(5, 2, 1, 'S', 'door_closed');
   b.setEdge(3, 2, 1, 'S', 'low_cover');
@@ -1250,10 +1321,24 @@ function buildClinicSurgery(): ChunkDef {
         lootTier: 4,
         guaranteedItemDefIds: ['val_bio_sample'],
       },
-      { localPos: { x: 5, y: 1, z: 1 }, kind: 'safe', label: 'Narcotics Safe', lootTier: 4 },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Narcotics Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
       { localPos: { x: 5, y: 6, z: 1 }, kind: 'medcase', label: 'Trauma Case', lootTier: 3 },
       { localPos: { x: 2, y: 1, z: 0 }, kind: 'medcase', label: 'ER Medcase', lootTier: 3 },
       { localPos: { x: 5, y: 5, z: 0 }, kind: 'crate', label: 'Surgical Crate', lootTier: 3 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_clinic_lab',
+        label: 'Narcotics Vault Door',
+      },
     ],
     patrolAnchors: [
       {
@@ -1438,6 +1523,468 @@ function buildClinicPharmacy(): ChunkDef {
   });
 }
 
+function buildBunkerCommand(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'concrete');
+  b.fillFloor(1, 1, 6, 6, 0, 'concrete', 'Command Level 1');
+  b.fillFloor(3, 3, 4, 4, 0, 'metal', 'Blast Core');
+
+  b.encloseRect(1, 1, 6, 6, 0, 'wall');
+  b.setEdge(3, 1, 0, 'N', 'door_open');
+  b.setEdge(4, 1, 0, 'N', 'door_closed');
+  b.setEdge(3, 6, 0, 'S', 'door_closed');
+  b.setEdge(4, 6, 0, 'S', 'door_open');
+  b.setEdge(1, 3, 0, 'W', 'door_open');
+  b.setEdge(1, 4, 0, 'W', 'door_closed');
+  b.setEdge(6, 3, 0, 'E', 'door_closed');
+  b.setEdge(6, 4, 0, 'E', 'door_open');
+
+  // Heavy blast partitions on 1F
+  b.setEdge(2, 2, 0, 'E', 'high_cover');
+  b.setEdge(5, 2, 0, 'W', 'high_cover');
+  b.setEdge(2, 5, 0, 'E', 'low_cover');
+  b.setEdge(5, 5, 0, 'W', 'low_cover');
+  b.setEdge(3, 3, 0, 'N', 'low_cover');
+  b.setEdge(4, 4, 0, 'S', 'low_cover');
+
+  // 2F Armored Command Deck
+  b.fillFloor(1, 1, 6, 6, 1, 'metal', 'Command Catwalk');
+  b.setVoid(3, 3, 1);
+  b.setVoid(4, 3, 1);
+  b.setVoid(3, 4, 1);
+  b.setVoid(4, 4, 1);
+  b.setVoid(1, 2, 1);
+  b.setVoid(6, 5, 1);
+
+  b.encloseRect(1, 1, 6, 6, 1, 'wall');
+  b.setEdge(1, 2, 1, 'W', 'open');
+  b.setEdge(1, 2, 1, 'N', 'open');
+  b.setEdge(1, 2, 1, 'S', 'open');
+  b.setEdge(1, 2, 1, 'E', 'low_cover');
+  b.setEdge(6, 5, 1, 'E', 'open');
+  b.setEdge(6, 5, 1, 'S', 'open');
+  b.setEdge(6, 5, 1, 'N', 'open');
+  b.setEdge(6, 5, 1, 'W', 'low_cover');
+
+  // Overlook firing slits
+  b.setEdge(2, 1, 1, 'N', 'window');
+  b.setEdge(4, 1, 1, 'N', 'window');
+  b.setEdge(2, 6, 1, 'S', 'window');
+  b.setEdge(5, 6, 1, 'S', 'window');
+  b.setEdge(1, 4, 1, 'W', 'window');
+  b.setEdge(6, 3, 1, 'E', 'window');
+
+  // Atrium railings
+  b.setEdge(3, 2, 1, 'S', 'low_cover');
+  b.setEdge(4, 2, 1, 'S', 'low_cover');
+  b.setEdge(3, 5, 1, 'N', 'low_cover');
+  b.setEdge(4, 5, 1, 'N', 'low_cover');
+  b.setEdge(2, 3, 1, 'E', 'low_cover');
+  b.setEdge(2, 4, 1, 'E', 'low_cover');
+  b.setEdge(5, 3, 1, 'W', 'low_cover');
+  b.setEdge(5, 4, 1, 'W', 'low_cover');
+
+  // Sealed 2-tile Armory Vault behind locked blast door
+  b.setTile(3, 1, 1, { roomLabel: 'Command Core' });
+  b.setTile(4, 1, 1, { roomLabel: 'Command Core' });
+  b.setTile(5, 1, 1, { roomLabel: 'Command Core' });
+  b.setTile(6, 1, 1, { roomLabel: 'Bunker Armory Vault' });
+  b.setTile(6, 2, 1, { roomLabel: 'Bunker Armory Vault' });
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(5, 2, 1, 'E', 'wall');
+  b.setEdge(6, 2, 1, 'S', 'wall');
+
+  b.addStairs({ x: 1, y: 2, z: 0 }, { x: 1, y: 1, z: 1 });
+  b.addStairs({ x: 6, y: 5, z: 0 }, { x: 6, y: 6, z: 1 });
+
+  return b.build({
+    id: 'bunker_central_command',
+    name: 'Bunker Command Core',
+    kind: 'office',
+    intelAnchor: { x: 4, y: 1, z: 1 },
+    bossAnchor: { x: 3, y: 1, z: 1 },
+    containerAnchors: [
+      {
+        localPos: { x: 4, y: 1, z: 1 },
+        kind: 'intel_desk',
+        label: 'Command Core Server',
+        lootTier: 4,
+        guaranteedItemDefIds: ['val_encrypted_drive'],
+      },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Bunker Vault Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
+      {
+        localPos: { x: 6, y: 2, z: 1 },
+        kind: 'crate',
+        label: 'Armory Weapon Crate',
+        lootTier: 4,
+        requiresKey: true,
+      },
+      { localPos: { x: 2, y: 6, z: 1 }, kind: 'medcase', label: 'Bunker Trauma Case', lootTier: 3 },
+      { localPos: { x: 1, y: 6, z: 0 }, kind: 'crate', label: 'Blast Door Crate', lootTier: 3 },
+      { localPos: { x: 6, y: 1, z: 0 }, kind: 'crate', label: 'Ordnance Crate', lootTier: 3 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_bunker_armory',
+        label: 'Bunker Armory Door',
+      },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 3, y: 1, z: 1 },
+        archetype: 'boss',
+        isBoss: true,
+        patrolWaypoints: [
+          { x: 3, y: 1, z: 1 },
+          { x: 5, y: 1, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 3, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 2, y: 3, z: 1 },
+          { x: 2, y: 5, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 3, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 5, y: 3, z: 1 },
+          { x: 5, y: 5, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 3, y: 5, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 3, y: 5, z: 0 },
+          { x: 4, y: 5, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 4, y: 2, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 4, y: 2, z: 0 },
+          { x: 3, y: 2, z: 0 },
+        ],
+      },
+    ],
+    tags: ['landmark', 'central', 'bunker', 'two_story'],
+  });
+}
+
+function buildBunkerReactor(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'concrete');
+  b.fillFloor(1, 1, 6, 6, 0, 'metal', 'Reactor Bay');
+
+  b.encloseRect(1, 1, 6, 6, 0, 'wall');
+  b.setEdge(3, 1, 0, 'N', 'door_closed');
+  b.setEdge(4, 1, 0, 'N', 'door_open');
+  b.setEdge(3, 6, 0, 'S', 'door_open');
+  b.setEdge(4, 6, 0, 'S', 'door_closed');
+  b.setEdge(1, 3, 0, 'W', 'door_closed');
+  b.setEdge(1, 4, 0, 'W', 'door_open');
+  b.setEdge(6, 3, 0, 'E', 'door_open');
+  b.setEdge(6, 4, 0, 'E', 'door_closed');
+
+  // Reactor shielding cover blocks
+  b.setEdge(2, 2, 0, 'S', 'high_cover');
+  b.setEdge(5, 2, 0, 'S', 'high_cover');
+  b.setEdge(2, 5, 0, 'N', 'low_cover');
+  b.setEdge(5, 5, 0, 'N', 'low_cover');
+
+  // 2F Reactor Catwalk
+  b.fillFloor(1, 1, 6, 6, 1, 'metal', 'Reactor Catwalk');
+  b.setVoid(3, 3, 1);
+  b.setVoid(4, 3, 1);
+  b.setVoid(3, 4, 1);
+  b.setVoid(4, 4, 1);
+  b.setVoid(1, 5, 1);
+  b.setVoid(6, 5, 1);
+
+  b.encloseRect(1, 1, 6, 6, 1, 'wall');
+  b.setEdge(1, 5, 1, 'W', 'open');
+  b.setEdge(1, 5, 1, 'S', 'open');
+  b.setEdge(1, 5, 1, 'N', 'open');
+  b.setEdge(1, 5, 1, 'E', 'low_cover');
+  b.setEdge(6, 5, 1, 'E', 'open');
+  b.setEdge(6, 5, 1, 'S', 'open');
+  b.setEdge(6, 5, 1, 'N', 'open');
+  b.setEdge(6, 5, 1, 'W', 'low_cover');
+
+  // Overlook railings
+  b.setEdge(3, 2, 1, 'S', 'low_cover');
+  b.setEdge(4, 2, 1, 'S', 'low_cover');
+  b.setEdge(3, 5, 1, 'N', 'low_cover');
+  b.setEdge(4, 5, 1, 'N', 'low_cover');
+  b.setEdge(2, 3, 1, 'E', 'low_cover');
+  b.setEdge(2, 4, 1, 'E', 'low_cover');
+  b.setEdge(5, 3, 1, 'W', 'low_cover');
+  b.setEdge(5, 4, 1, 'W', 'low_cover');
+
+  // Firing slits
+  b.setEdge(2, 1, 1, 'N', 'window');
+  b.setEdge(5, 1, 1, 'N', 'window');
+  b.setEdge(2, 6, 1, 'S', 'window');
+  b.setEdge(5, 6, 1, 'S', 'window');
+
+  // Sealed 2-tile Vault
+  b.setTile(3, 1, 1, { roomLabel: 'Reactor Control' });
+  b.setTile(4, 1, 1, { roomLabel: 'Reactor Control' });
+  b.setTile(6, 1, 1, { roomLabel: 'Bunker Armory Vault' });
+  b.setTile(6, 2, 1, { roomLabel: 'Bunker Armory Vault' });
+  b.setEdge(5, 1, 1, 'E', 'door_locked');
+  b.setEdge(5, 2, 1, 'E', 'wall');
+  b.setEdge(6, 2, 1, 'S', 'wall');
+
+  b.addStairs({ x: 1, y: 5, z: 0 }, { x: 1, y: 4, z: 1 });
+  b.addStairs({ x: 6, y: 5, z: 0 }, { x: 6, y: 6, z: 1 });
+
+  return b.build({
+    id: 'bunker_central_reactor',
+    name: 'Auxiliary Reactor Hall',
+    kind: 'office',
+    intelAnchor: { x: 3, y: 1, z: 1 },
+    bossAnchor: { x: 4, y: 2, z: 1 },
+    containerAnchors: [
+      {
+        localPos: { x: 3, y: 1, z: 1 },
+        kind: 'intel_desk',
+        label: 'Reactor Core Terminal',
+        lootTier: 4,
+        guaranteedItemDefIds: ['val_encrypted_drive'],
+      },
+      {
+        localPos: { x: 6, y: 1, z: 1 },
+        kind: 'safe',
+        label: 'Reactor Vault Safe',
+        lootTier: 4,
+        requiresKey: true,
+      },
+      {
+        localPos: { x: 6, y: 2, z: 1 },
+        kind: 'crate',
+        label: 'Reactor Armory Crate',
+        lootTier: 4,
+        requiresKey: true,
+      },
+      { localPos: { x: 2, y: 6, z: 1 }, kind: 'medcase', label: 'Radiation Medcase', lootTier: 3 },
+      { localPos: { x: 2, y: 1, z: 0 }, kind: 'crate', label: 'Coolant Crate', lootTier: 3 },
+      { localPos: { x: 5, y: 6, z: 0 }, kind: 'crate', label: 'Maintenance Crate', lootTier: 3 },
+    ],
+    lockedDoorAnchors: [
+      {
+        localPos: { x: 5, y: 1, z: 1 },
+        dir: 'E',
+        keyDefId: 'key_bunker_armory',
+        label: 'Reactor Vault Door',
+      },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 4, y: 2, z: 1 },
+        archetype: 'boss',
+        isBoss: true,
+        patrolWaypoints: [
+          { x: 4, y: 2, z: 1 },
+          { x: 3, y: 2, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 4, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 2, y: 4, z: 1 },
+          { x: 2, y: 3, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 4, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 5, y: 4, z: 1 },
+          { x: 5, y: 3, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 2, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 2, y: 2, z: 0 },
+          { x: 3, y: 2, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 5, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 5, y: 5, z: 0 },
+          { x: 4, y: 5, z: 0 },
+        ],
+      },
+    ],
+    tags: ['landmark', 'central', 'bunker', 'two_story'],
+  });
+}
+
+function buildBunkerBarracks(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'concrete');
+  b.fillFloor(1, 1, 2, 2, 0, 'concrete', 'Bunker Bunks');
+  b.encloseRect(1, 1, 2, 2, 0, 'wall');
+  b.setEdge(2, 1, 0, 'E', 'door_open');
+  b.setEdge(1, 2, 0, 'S', 'door_closed');
+  b.setEdge(5, 2, 0, 'S', 'high_cover');
+  b.setEdge(6, 5, 0, 'N', 'low_cover');
+  b.setEdge(5, 5, 0, 'W', 'low_cover');
+
+  return b.build({
+    id: 'bunker_perim_barracks',
+    name: 'Sub-Level Barracks',
+    kind: 'yard',
+    spawnAnchors: [
+      { x: 5, y: 5, z: 0 },
+      { x: 6, y: 5, z: 0 },
+      { x: 5, y: 6, z: 0 },
+      { x: 6, y: 6, z: 0 },
+    ],
+    switchAnchor: { x: 1, y: 6, z: 0 },
+    containerAnchors: [
+      { localPos: { x: 1, y: 1, z: 0 }, kind: 'crate', label: 'Footlocker Crate', lootTier: 3 },
+      { localPos: { x: 2, y: 2, z: 0 }, kind: 'medcase', label: 'Barracks Medcase', lootTier: 3 },
+      { localPos: { x: 6, y: 1, z: 0 }, kind: 'crate', label: 'Supply Pallet', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 5, y: 2, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 5, y: 2, z: 0 },
+          { x: 6, y: 2, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 5, z: 0 },
+          { x: 2, y: 6, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'bunker', 'power'],
+  });
+}
+
+function buildBunkerArmoryHall(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'concrete');
+  b.fillFloor(5, 5, 6, 6, 0, 'metal', 'Armory Alcove');
+  b.encloseRect(5, 5, 6, 6, 0, 'wall');
+  b.setEdge(5, 5, 0, 'W', 'door_closed');
+  b.setEdge(6, 5, 0, 'N', 'door_open');
+  b.setEdge(1, 2, 0, 'S', 'low_cover');
+  b.setEdge(2, 1, 0, 'E', 'high_cover');
+  b.setEdge(2, 5, 0, 'E', 'low_cover');
+
+  return b.build({
+    id: 'bunker_perim_armory_hall',
+    name: 'Armory Hallway',
+    kind: 'warehouse',
+    spawnAnchors: [
+      { x: 1, y: 1, z: 0 },
+      { x: 2, y: 1, z: 0 },
+      { x: 1, y: 2, z: 0 },
+      { x: 2, y: 2, z: 0 },
+    ],
+    containerAnchors: [
+      { localPos: { x: 6, y: 6, z: 0 }, kind: 'safe', label: 'Duty Safe', lootTier: 4 },
+      { localPos: { x: 5, y: 6, z: 0 }, kind: 'crate', label: 'Ammo Crate', lootTier: 3 },
+      { localPos: { x: 1, y: 6, z: 0 }, kind: 'crate', label: 'Staging Crate', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 5, y: 2, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 5, y: 2, z: 0 },
+          { x: 6, y: 1, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 5, z: 0 },
+          { x: 1, y: 5, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'bunker', 'loot'],
+  });
+}
+
+function buildBunkerGenerator(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'concrete');
+  b.fillFloor(1, 5, 2, 6, 0, 'metal', 'Turbine Shed');
+  b.encloseRect(1, 5, 2, 6, 0, 'wall');
+  b.setEdge(2, 5, 0, 'E', 'door_open');
+  b.setEdge(1, 5, 0, 'N', 'door_closed');
+  b.setEdge(5, 2, 0, 'W', 'low_cover');
+  b.setEdge(6, 2, 0, 'S', 'high_cover');
+  b.setEdge(2, 2, 0, 'S', 'low_cover');
+
+  return b.build({
+    id: 'bunker_perim_generator',
+    name: 'Generator Room',
+    kind: 'power',
+    spawnAnchors: [
+      { x: 5, y: 1, z: 0 },
+      { x: 6, y: 1, z: 0 },
+      { x: 5, y: 2, z: 0 },
+      { x: 6, y: 2, z: 0 },
+    ],
+    switchAnchor: { x: 2, y: 6, z: 0 },
+    containerAnchors: [
+      { localPos: { x: 1, y: 6, z: 0 }, kind: 'crate', label: 'Turbine Crate', lootTier: 3 },
+      { localPos: { x: 5, y: 6, z: 0 }, kind: 'crate', label: 'Parts Crate', lootTier: 2 },
+      { localPos: { x: 1, y: 1, z: 0 }, kind: 'medcase', label: 'Safety Kit', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 6, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 6, y: 5, z: 0 },
+          { x: 5, y: 5, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 1, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 1, z: 0 },
+          { x: 2, y: 2, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'bunker', 'power'],
+  });
+}
+
 export const CENTRAL_CHUNKS: readonly ChunkDef[] = Object.freeze([
   buildWarehouseOffice(),
   buildCheckpointAdmin(),
@@ -1471,6 +2018,22 @@ export const CLINIC_PERIMETER_CHUNKS: readonly ChunkDef[] = Object.freeze([
   buildStorageShed(),
 ]);
 
+export const BUNKER_CENTRAL_CHUNKS: readonly ChunkDef[] = Object.freeze([
+  buildBunkerCommand(),
+  buildBunkerReactor(),
+]);
+
+export const BUNKER_PERIMETER_CHUNKS: readonly ChunkDef[] = Object.freeze([
+  buildBunkerBarracks(),
+  buildBunkerArmoryHall(),
+  buildBunkerGenerator(),
+  buildGuardhouse(),
+  buildBarracks(),
+  buildSandbagYard(),
+  buildStorageShed(),
+  buildMotorPool(),
+]);
+
 export const ALL_CHUNKS: readonly ChunkDef[] = Object.freeze([
   ...CENTRAL_CHUNKS,
   ...PERIMETER_CHUNKS,
@@ -1478,4 +2041,8 @@ export const ALL_CHUNKS: readonly ChunkDef[] = Object.freeze([
   buildClinicTriage(),
   buildClinicMorgue(),
   buildClinicPharmacy(),
+  ...BUNKER_CENTRAL_CHUNKS,
+  buildBunkerBarracks(),
+  buildBunkerArmoryHall(),
+  buildBunkerGenerator(),
 ]);

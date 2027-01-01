@@ -31,6 +31,8 @@ export type UnitStatus = 'ACTIVE' | 'EXTRACTED' | 'KIA' | 'MIA';
 
 export type EnemyArchetype = 'scav' | 'raider' | 'boss';
 
+export type EnemyTacticalRole = 'standard' | 'cqb' | 'sniper' | 'heavy';
+
 export type AiState = 'PATROL' | 'INVESTIGATING' | 'COMBAT';
 
 export type PerkId =
@@ -53,6 +55,7 @@ export interface Loadout {
   ammoPool: ItemInstance[];
   rigMags: ItemInstance[];
   throwables?: ItemInstance[];
+  keys?: ItemInstance[];
 }
 
 export interface BaseUnitState {
@@ -96,6 +99,7 @@ export interface OperatorState extends BaseUnitState {
 export interface EnemyState extends BaseUnitState {
   role?: OperatorRole;
   archetype: EnemyArchetype;
+  tacticalRole?: EnemyTacticalRole;
   isBoss: boolean;
   aiState: AiState;
   patrolWaypoints: Vec3[];

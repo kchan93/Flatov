@@ -4,6 +4,7 @@ import {
   ARMOR_DEFS,
   BACKPACK_DEFS,
   BASE_OPERATOR_LIMBS,
+  KEY_DEFS,
   MAGAZINE_DEFS,
   MED_DEFS,
   MOD_DEFS,
@@ -84,6 +85,9 @@ function collectAllItemIds(state: CampaignState): string[] {
     for (const item of op.loadout.throwables ?? []) {
       push(item);
     }
+    for (const item of op.loadout.keys ?? []) {
+      push(item);
+    }
   }
   return ids;
 }
@@ -157,8 +161,10 @@ describe('campaign factory', () => {
     expect(createInitialContract(3).rewardItemDefId).toBe('hlm_c4_altyn');
     expect(createInitialContract(4).rewardItemDefId).toBe('wpn_an94');
     expect(createInitialContract(5).rewardItemDefId).toBe('rig_assault');
+    expect(createInitialContract(6).zoneId).toBe('bunker');
+    expect(createInitialContract(6).targetItemDefId).toBe('val_encrypted_drive');
 
-    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, rig, backpack, med, and throwable
+    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, rig, backpack, med, throwable, and key
     const expectedOfferCount =
       WEAPON_DEFS.length +
       AMMO_DEFS.length +
@@ -168,7 +174,8 @@ describe('campaign factory', () => {
       RIG_DEFS.length +
       BACKPACK_DEFS.length +
       MED_DEFS.length +
-      THROWABLE_DEFS.length;
+      THROWABLE_DEFS.length +
+      KEY_DEFS.length;
     const offers = createInitialTraderOffers();
     expect(offers.length).toBe(expectedOfferCount);
     expect(campaign.traderOffers.length).toBe(expectedOfferCount);
@@ -382,7 +389,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
     };
 
     const migrated = sanitizeCampaignState(legacyV5);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     expect(migrated.reloadMode).toBe('magazines');
 
     const expectedTotals = { ...initialTotals };
@@ -889,7 +896,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1105,7 +1112,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1204,7 +1211,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1390,13 +1397,14 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     expect(toStash.nextState.stash.some((i) => i.id === stashGren.id)).toBe(true);
   });
 
-  it('rotates 5 contract types deterministically and evaluates completion accurately', () => {
+  it('rotates 6 contract types deterministically and evaluates completion accurately', () => {
     const c1 = createInitialContract(1);
     const c2 = createInitialContract(2);
     const c3 = createInitialContract(3);
     const c4 = createInitialContract(4);
     const c5 = createInitialContract(5);
     const c6 = createInitialContract(6);
+    const c7 = createInitialContract(7);
 
     expect(c1.objectiveKind).toBe('recover_item');
     expect(c1.zoneId).toBe('depot');
@@ -1407,8 +1415,11 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     expect(c4.objectiveKind).toBe('eliminate_enemies');
     expect(c4.targetCount).toBe(5);
     expect(c5.objectiveKind).toBe('power_extract');
-    expect(c6.objectiveKind).toBe(c1.objectiveKind);
-    expect(c6.zoneId).toBe(c1.zoneId);
+    expect(c6.objectiveKind).toBe('recover_item');
+    expect(c6.zoneId).toBe('bunker');
+    expect(c6.targetItemDefId).toBe('val_encrypted_drive');
+    expect(c7.objectiveKind).toBe(c1.objectiveKind);
+    expect(c7.zoneId).toBe(c1.zoneId);
 
     const baseSummary: RaidSummary = {
       raidId: 'raid_1',
@@ -1481,9 +1492,16 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     ).toBe(false);
     expect(evaluateContractCompletion(c5, baseSummary)).toBe(false);
     expect(evaluateContractCompletion(c5, { ...baseSummary, powerActivated: true })).toBe(true);
+    expect(
+      evaluateContractCompletion(c6, {
+        ...baseSummary,
+        zoneId: 'bunker',
+        extractedLoot: [createItemInstance('val_encrypted_drive', 3)],
+      })
+    ).toBe(true);
   });
 
-  it('migrates v4 saves to v5 with default zone, throwables arrays, and throwable trader offers', () => {
+  it('migrates v4 saves to v7 with default zone, throwables arrays, and throwable trader offers', () => {
     const v4 = JSON.parse(JSON.stringify(createInitialCampaign())) as CampaignState;
     v4.version = 4;
     delete v4.selectedZoneId;
@@ -1493,7 +1511,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);
@@ -1501,5 +1519,57 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     for (const tDef of THROWABLE_DEFS) {
       expect(migrated.traderOffers.some((o) => o.defId === tDef.id)).toBe(true);
     }
+  });
+
+  it('migrates v6 saves to v7 with key arrays/offers, supports bunker zone selection, key moves, and charge-scaled sell prices', () => {
+    const base = createInitialCampaign('FLATOV-M1B-CAMP');
+    const v6 = JSON.parse(JSON.stringify(base)) as CampaignState;
+    v6.version = 6;
+    v6.traderOffers = v6.traderOffers.filter((o) => o.category !== 'key');
+    for (const op of v6.roster) {
+      delete (op.loadout as unknown as Record<string, unknown>).keys;
+    }
+
+    const migrated = sanitizeCampaignState(v6);
+    expect(migrated.version).toBe(7);
+    for (const op of migrated.roster) {
+      expect(Array.isArray(op.loadout.keys)).toBe(true);
+    }
+    for (const kDef of KEY_DEFS) {
+      expect(migrated.traderOffers.some((o) => o.defId === kDef.id)).toBe(true);
+    }
+
+    // SET_RAID_ZONE accepts 'bunker'
+    const zoneRes = stepCampaign(migrated, { type: 'SET_RAID_ZONE', zoneId: 'bunker' });
+    expect(zoneRes.ok).toBe(true);
+    expect(zoneRes.nextState.selectedZoneId).toBe('bunker');
+
+    // Starter stash includes key_depot_vault; move to operator rig and back to stash
+    const starterKey = zoneRes.nextState.stash.find((i) => i.defId === 'key_depot_vault');
+    expect(starterKey).toBeDefined();
+    const op = zoneRes.nextState.roster[0]!;
+    const toOp = stepCampaign(zoneRes.nextState, {
+      type: 'MOVE_ITEM_TO_OPERATOR',
+      operatorId: op.id,
+      itemId: starterKey!.id,
+      bucket: 'keys',
+    });
+    expect(toOp.ok).toBe(true);
+    expect(toOp.nextState.roster[0]!.loadout.keys!.some((k) => k.id === starterKey!.id)).toBe(true);
+
+    const toStash = stepCampaign(toOp.nextState, {
+      type: 'MOVE_ITEM_TO_STASH',
+      operatorId: op.id,
+      itemId: starterKey!.id,
+      bucket: 'keys',
+    });
+    expect(toStash.ok).toBe(true);
+    expect(toStash.nextState.stash.some((k) => k.id === starterKey!.id)).toBe(true);
+
+    // Charge-scaled sell price
+    const fullKey = createItemInstance('key_bunker_armory', 901, { charges: 3 });
+    const wornKey = createItemInstance('key_bunker_armory', 902, { charges: 1 });
+    expect(getItemSellPrice(fullKey)).toBeGreaterThan(getItemSellPrice(wornKey));
+    expect(getItemSellPrice(wornKey)).toBeGreaterThan(0);
   });
 });

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   EDGE_DIRS,
+  findLockedDoorRecord,
   getAmmoDef,
   getActiveMagDefForUnit,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getOperatorBackpackSpace,
@@ -36,7 +38,13 @@ import type {
 export interface AdjacentDoorOption {
   pos: Vec3;
   dir: EdgeDir;
-  state: 'door_closed' | 'door_open';
+  state: 'door_closed' | 'door_open' | 'door_locked';
+  lockedInfo?: {
+    keyDefId: ItemDefId;
+    label: string;
+    keyShortName: string;
+    hasKey: boolean;
+  };
 }
 
 export interface ActionDockProps {
@@ -63,6 +71,7 @@ export interface ActionDockProps {
   onUnloadMag: (magItemId: ItemInstanceId) => void;
   onToggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   onBreachDoor: (pos: Vec3, dir: EdgeDir) => void;
+  onUnlockDoor?: (pos: Vec3, dir: EdgeDir) => void;
   onSearchContainer: (containerId: EntityId) => void;
   onActivatePowerSwitch: () => void;
   onUseMed: (medItemId: ItemInstanceId, targetLimb?: LimbZone) => void;
@@ -91,6 +100,31 @@ function getAdjacentDoors(raidState: RaidState, op: OperatorState): AdjacentDoor
     const feature = tile.edges[dir];
     if (feature === 'door_closed' || feature === 'door_open') {
       results.push({ pos: op.pos, dir, state: feature });
+    } else if (feature === 'door_locked') {
+      const rec = findLockedDoorRecord(raidState.lockedDoors, op.pos, dir);
+      const keyDefId = rec?.keyDefId ?? 'key_depot_vault';
+      const keyDef = getKeyDef(keyDefId);
+      const hasKey =
+        (op.loadout.keys ?? []).some(
+          (k) => k.defId === keyDefId && Math.trunc(k.charges ?? keyDef?.maxUses ?? 1) > 0
+        ) ||
+        raidState.squadLoot.some(
+          (k) =>
+            k.carrierOperatorId === op.id &&
+            k.defId === keyDefId &&
+            Math.trunc(k.charges ?? keyDef?.maxUses ?? 1) > 0
+        );
+      results.push({
+        pos: op.pos,
+        dir,
+        state: 'door_locked',
+        lockedInfo: {
+          keyDefId,
+          label: rec?.label ?? 'Locked Door',
+          keyShortName: keyDef?.shortName ?? 'Key',
+          hasKey,
+        },
+      });
     }
   }
   return results;
@@ -145,6 +179,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onUnloadMag,
   onToggleDoor,
   onBreachDoor,
+  onUnlockDoor,
   onSearchContainer,
   onActivatePowerSwitch,
   onUseMed,
@@ -707,33 +742,66 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       <div className="dock-section">
         <span className="tac-section-title">Context</span>
 
-        {adjacentDoors.map((door) => (
-          <div key={`${door.pos.x},${door.pos.y},${door.dir}`} className="dock-grid-2">
-            <button
-              type="button"
-              className="dock-btn"
-              disabled={!opActive || (operator?.ap ?? 0) < 1}
-              onClick={() => onToggleDoor(door.pos, door.dir)}
-            >
-              <span>{door.state === 'door_closed' ? `Open ${door.dir}` : `Close ${door.dir}`}</span>
-              <span className="dock-btn-sub">1 AP</span>
-            </button>
-            {door.state === 'door_closed' && (
+        {adjacentDoors.map((door) =>
+          door.state === 'door_locked' ? (
+            <div key={`${door.pos.x},${door.pos.y},${door.dir}`} className="dock-grid-2">
               <button
                 type="button"
-                className="dock-btn breach"
-                disabled={!opActive || (operator?.ap ?? 0) < breachAp}
-                title={`Breach door ${door.dir} (noise 9, staggers enemies behind)`}
-                onClick={() => onBreachDoor(door.pos, door.dir)}
+                className="dock-btn unlock"
+                style={{ gridColumn: '1 / -1' }}
+                disabled={
+                  !opActive ||
+                  (operator?.ap ?? 0) < 1 ||
+                  !door.lockedInfo?.hasKey ||
+                  !onUnlockDoor
+                }
+                title={
+                  door.lockedInfo
+                    ? `${door.lockedInfo.label} — requires ${door.lockedInfo.keyShortName}`
+                    : 'Locked door'
+                }
+                onClick={() => onUnlockDoor?.(door.pos, door.dir)}
               >
-                <span>Breach {door.dir}</span>
+                <span>
+                  {door.lockedInfo?.hasKey
+                    ? `Unlock ${door.dir}`
+                    : `Locked ${door.dir}`}
+                </span>
                 <span className="dock-btn-sub">
-                  {breachAp} AP{roleDef?.breachApDiscount ? ' PTM' : ''}
+                  {door.lockedInfo?.hasKey
+                    ? `1 AP · ${door.lockedInfo.keyShortName}`
+                    : `Needs ${door.lockedInfo?.keyShortName ?? 'Key'}`}
                 </span>
               </button>
-            )}
-          </div>
-        ))}
+            </div>
+          ) : (
+            <div key={`${door.pos.x},${door.pos.y},${door.dir}`} className="dock-grid-2">
+              <button
+                type="button"
+                className="dock-btn"
+                disabled={!opActive || (operator?.ap ?? 0) < 1}
+                onClick={() => onToggleDoor(door.pos, door.dir)}
+              >
+                <span>{door.state === 'door_closed' ? `Open ${door.dir}` : `Close ${door.dir}`}</span>
+                <span className="dock-btn-sub">1 AP</span>
+              </button>
+              {door.state === 'door_closed' && (
+                <button
+                  type="button"
+                  className="dock-btn breach"
+                  disabled={!opActive || (operator?.ap ?? 0) < breachAp}
+                  title={`Breach door ${door.dir} (noise 9, staggers enemies behind)`}
+                  onClick={() => onBreachDoor(door.pos, door.dir)}
+                >
+                  <span>Breach {door.dir}</span>
+                  <span className="dock-btn-sub">
+                    {breachAp} AP{roleDef?.breachApDiscount ? ' PTM' : ''}
+                  </span>
+                </button>
+              )}
+            </div>
+          )
+        )}
 
         {unsearchedContainers.map((container) => (
           <button

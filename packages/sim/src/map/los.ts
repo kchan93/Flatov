@@ -18,7 +18,7 @@ function getTile(map: MapGrid, x: number, y: number, z: number): Tile | undefine
  * Solid walls and closed doors block LoS; windows, cover props, and open/breached doors allow LoS.
  */
 export function edgeBlocksLos(feature: EdgeFeature): boolean {
-  return feature === 'wall' || feature === 'door_closed';
+  return feature === 'wall' || feature === 'door_closed' || feature === 'door_locked';
 }
 
 function edgeBlockedForAxis(map: MapGrid, x: number, y: number, z: number, axis: 0 | 1 | 2, step: number): boolean {
@@ -274,7 +274,12 @@ function coverRank(level: CoverLevel): number {
 }
 
 function edgeToCoverLevel(feature: EdgeFeature): CoverLevel {
-  if (feature === 'wall' || feature === 'high_cover' || feature === 'door_closed') {
+  if (
+    feature === 'wall' ||
+    feature === 'high_cover' ||
+    feature === 'door_closed' ||
+    feature === 'door_locked'
+  ) {
     return 'FULL';
   }
   if (feature === 'low_cover' || feature === 'window') {

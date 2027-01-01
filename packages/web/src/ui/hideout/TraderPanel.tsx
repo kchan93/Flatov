@@ -6,6 +6,7 @@ import {
   getArmorDef,
   getBackpackDef,
   getItemDef,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getModDef,
@@ -35,7 +36,8 @@ type TraderBuyFilter =
   | 'magazine'
   | 'mod'
   | 'med'
-  | 'throwable';
+  | 'throwable'
+  | 'key';
 
 export interface TraderPanelProps {
   campaign: CampaignState;
@@ -64,6 +66,7 @@ const BUY_TABS: readonly { id: TraderBuyFilter; label: string }[] = [
   { id: 'mod', label: 'Mods' },
   { id: 'med', label: 'Meds' },
   { id: 'throwable', label: 'Grenades' },
+  { id: 'key', label: 'Keys' },
 ];
 
 const DEFAULT_SELL_RATIO_BP = 6000;
@@ -88,6 +91,12 @@ function fallbackSellPrice(item: ItemInstance): Credits {
     const maxChg = Math.max(1, Math.trunc(medDef?.charges ?? 1));
     const chg = Math.max(0, Math.min(maxChg, Math.trunc(item.charges ?? maxChg)));
     return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * chg) / (10000 * maxChg));
+  }
+  if (def.category === 'key') {
+    const keyDef = getKeyDef(def.id);
+    const maxUses = Math.max(1, Math.trunc(keyDef?.maxUses ?? 1));
+    const chg = Math.max(0, Math.min(maxUses, Math.trunc(item.charges ?? maxUses)));
+    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * chg) / (10000 * maxUses));
   }
   let total = Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP) / 10000);
   if (def.category === 'magazine' && (item.loadedCount ?? 0) > 0 && item.loadedAmmoDefId) {
@@ -327,6 +336,14 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                           {throwDef.apCost} AP · R{throwDef.maxRangeTiles}t · AoE {throwDef.aoeRadiusTiles}t
                         </span>
                       )}
+                      {(() => {
+                        const keyDef = getKeyDef(offer.defId);
+                        return keyDef ? (
+                          <span className="mono text-amber" style={{ fontSize: 10 }}>
+                            {keyDef.maxUses} uses · {keyDef.zoneId.toUpperCase()}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                     <h3 style={{ margin: '6px 0 3px', fontSize: 14 }}>{def.name}</h3>
                     <div className="slot-item-sub">{def.description}</div>

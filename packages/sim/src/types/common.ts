@@ -26,7 +26,7 @@ export type ItemDefId = string;
 
 export type ReloadMode = 'magazines';
 
-export type RaidZoneId = 'depot' | 'clinic';
+export type RaidZoneId = 'depot' | 'clinic' | 'bunker';
 
 export const DEFAULT_RAID_ZONE_ID: RaidZoneId = 'depot';
 

@@ -236,6 +236,8 @@ export class RaidAnimator {
         return 220;
       case 'DOOR_TOGGLED':
         return 110;
+      case 'DOOR_UNLOCKED':
+        return 210;
       case 'DOOR_BREACHED':
         return 250;
       case 'SHOT_FIRED':
@@ -308,6 +310,13 @@ export class RaidAnimator {
       case 'STAIR_TRAVERSE':
         this.trackedUnitPos.set(ev.unitId, ev.from);
         break;
+      case 'DOOR_UNLOCKED': {
+        const pt = this.anchors.getTileScreenPos(ev.pos);
+        this.spawnRipple(pt.sx, pt.sy, 1.8, PALETTE.door.lockedFrame, 380, 0.72, 1.8);
+        const label = ev.chargesLeft > 0 ? `UNLOCKED (${ev.chargesLeft})` : 'UNLOCKED';
+        this.spawnPopup(pt.sx, pt.sy - 30, label, PALETTE.door.lockedBadge, 860);
+        break;
+      }
       case 'DOOR_BREACHED': {
         const pt = this.anchors.getTileScreenPos(ev.pos);
         this.spawnRipple(pt.sx, pt.sy, 2.5, PALETTE.overlay.noiseLoud, 420, 0.72, 2.0);

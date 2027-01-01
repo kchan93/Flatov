@@ -3,6 +3,7 @@ import {
   getAmmoDef,
   getArmorDef,
   getItemDef,
+  getKeyDef,
   getMagDef,
   getMedDef,
   getModDef,
@@ -162,6 +163,13 @@ export function getItemSellPrice(item: ItemInstance): Credits {
     const maxCharges = Math.max(1, Math.trunc(medDef?.charges ?? 1));
     const charges = Math.max(0, Math.min(maxCharges, Math.trunc(item.charges ?? maxCharges)));
     return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * charges) / (10000 * maxCharges));
+  }
+
+  if (def.category === 'key') {
+    const keyDef = getKeyDef(def.id);
+    const maxUses = Math.max(1, Math.trunc(keyDef?.maxUses ?? 1));
+    const charges = Math.max(0, Math.min(maxUses, Math.trunc(item.charges ?? maxUses)));
+    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * charges) / (10000 * maxUses));
   }
 
   let total = Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP) / 10000);
@@ -421,6 +429,13 @@ function spillRigOverflowToStash(next: CampaignState, op: OperatorRosterEntry): 
           delete op.activeMagItemId;
           refreshOperatorActiveMag(op);
         }
+      }
+      continue;
+    }
+    if (op.loadout.keys && op.loadout.keys.length > 0) {
+      const removed = op.loadout.keys.pop();
+      if (removed) {
+        next.stash.push(removed);
       }
       continue;
     }
@@ -750,7 +765,9 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
             ? 'ammo'
             : cmd.bucket === 'throwables'
               ? 'throwable'
-              : 'magazine';
+              : cmd.bucket === 'keys'
+                ? 'key'
+                : 'magazine';
       if (def.category !== expectedCategory) {
         return fail(state, `Cannot move ${def.category} item into ${cmd.bucket}`);
       }
@@ -796,6 +813,9 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (cmd.bucket === 'throwables') {
         op.loadout.throwables = op.loadout.throwables ?? [];
         op.loadout.throwables.push(item);
+      } else if (cmd.bucket === 'keys') {
+        op.loadout.keys = op.loadout.keys ?? [];
+        op.loadout.keys.push(item);
       } else {
         op.loadout[cmd.bucket].push(item);
       }
@@ -814,7 +834,9 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       const bucketArr =
         cmd.bucket === 'throwables'
           ? (op.loadout.throwables = op.loadout.throwables ?? [])
-          : op.loadout[cmd.bucket];
+          : cmd.bucket === 'keys'
+            ? (op.loadout.keys = op.loadout.keys ?? [])
+            : op.loadout[cmd.bucket];
       const idx = bucketArr.findIndex((item) => item.id === cmd.itemId);
       if (idx === -1) {
         return fail(state, `Item not found in operator ${cmd.bucket}: ${cmd.itemId}`);
@@ -1209,7 +1231,7 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
     }
 
     case 'SET_RAID_ZONE': {
-      if (cmd.zoneId !== 'depot' && cmd.zoneId !== 'clinic') {
+      if (cmd.zoneId !== 'depot' && cmd.zoneId !== 'clinic' && cmd.zoneId !== 'bunker') {
         return fail(state, `Unknown raid zone: ${String(cmd.zoneId)}`);
       }
       const next = cloneCampaignState(state);
