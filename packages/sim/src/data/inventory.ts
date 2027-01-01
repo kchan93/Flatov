@@ -235,11 +235,7 @@ export function canFitItemInBackpack(
   return space.usedSlots + getItemSlotSize(item) <= space.maxSlots;
 }
 
-export function getLoadoutWeightG(
-  loadout: Loadout,
-  poolLoadedAmmoDefId?: ItemDefId,
-  poolLoadedCount?: number
-): Grams {
+export function getLoadoutWeightG(loadout: Loadout): Grams {
   let total = 0;
   total += getItemInstanceWeightG(loadout.weapon);
   total += getItemInstanceWeightG(loadout.helmet);
@@ -257,13 +253,6 @@ export function getLoadoutWeightG(
   }
   for (const throwable of loadout.throwables ?? []) {
     total += getItemInstanceWeightG(throwable);
-  }
-  const chambered = Math.max(0, Math.trunc(poolLoadedCount ?? 0));
-  if (chambered > 0 && poolLoadedAmmoDefId !== undefined) {
-    const ammoDef = getAmmoDef(poolLoadedAmmoDefId);
-    if (ammoDef) {
-      total += ammoDef.weightG * chambered;
-    }
   }
   return total;
 }

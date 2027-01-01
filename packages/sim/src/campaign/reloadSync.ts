@@ -270,7 +270,6 @@ function packOperatorMagsFromSource(
       );
       const preferredIds: (ItemDefId | undefined)[] = [
         op.activeAmmoDefId,
-        op.poolLoadedAmmoDefId,
         ...alreadyLoadedIds,
       ];
       chosenDefId = findAvailableAmmoDefInStacks(
@@ -416,212 +415,88 @@ function ensureMinimumWeaponMags(
 }
 
 /**
- * Losslessly synchronizes a campaign between `'pool'` and `'magazines'` reload modes.
- * Zero rounds are created or destroyed across round-trips; physical magazine items stay
- * intact in `rigMags` when switching back to `'pool'`.
+ * Losslessly normalizes/migrates a legacy campaign into physical `'magazines'` mode.
+ * Zero rounds are created or destroyed during migration.
  */
 export function syncCampaignToReloadMode(
   campaign: CampaignState,
-  targetMode: ReloadMode
+  _targetMode: ReloadMode = 'magazines'
 ): CampaignState {
   const next = cloneCampaignState(campaign);
 
-  if (targetMode === 'magazines') {
-    for (const op of next.roster) {
-      const loadedCount = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
-      if (loadedCount > 0 && op.poolLoadedAmmoDefId) {
-        if (!op.activeAmmoDefId) {
-          op.activeAmmoDefId = op.poolLoadedAmmoDefId;
-        }
-        next.nextItemSeq = addAmmoToStacks(
-          op.loadout.ammoPool,
-          op.poolLoadedAmmoDefId,
-          loadedCount,
-          next.nextItemSeq
-        );
-      }
-      delete op.poolLoadedAmmoDefId;
-      op.poolLoadedCount = 0;
-
-      if (op.loadout.weapon?.attachedMods?.magazine) {
-        const attachedMag = op.loadout.weapon.attachedMods.magazine;
-        const nextAttached = { ...op.loadout.weapon.attachedMods };
-        delete nextAttached.magazine;
-        op.loadout.weapon.attachedMods = nextAttached;
-
-        const magLoaded = getMagLoadedCount(attachedMag);
-        if (magLoaded > 0 && attachedMag.loadedAmmoDefId) {
-          next.nextItemSeq = addAmmoToStacks(
-            op.loadout.ammoPool,
-            attachedMag.loadedAmmoDefId,
-            magLoaded,
-            next.nextItemSeq
-          );
-        }
-        attachedMag.loadedCount = 0;
-        delete attachedMag.loadedAmmoDefId;
-
-        if (isMagCompatibleWithWeapon(attachedMag.defId, op.loadout.weapon.defId)) {
-          while (
-            !canFitItemInRig(op.loadout, attachedMag, undefined, op.perks) &&
-            op.loadout.rigMags.length > 0
-          ) {
-            const displaced = op.loadout.rigMags.pop();
-            if (displaced) {
-              next.stash.push(displaced);
-            }
-          }
-          op.loadout.rigMags.unshift(attachedMag);
-          op.activeMagItemId = attachedMag.id;
-        } else {
-          next.stash.push(attachedMag);
-        }
-      }
-
-      next.nextItemSeq = ensureMinimumWeaponMags(op, next.stash, next.nextItemSeq);
-    }
-
-    // Pass 1: pack from each operator's own ammoPool; Pass 2: pack from shared stash.
-    for (const op of next.roster) {
-      packOperatorMagsFromSource(op, op.loadout.ammoPool, ['ap', 'fmj']);
-    }
-    for (const op of next.roster) {
-      packOperatorMagsFromSource(op, next.stash, ['fmj', 'ap']);
-      finalizeOperatorActiveMag(op);
-    }
-
-    next.reloadMode = 'magazines';
-    return next;
-  }
-
-  // targetMode === 'pool'
   for (const op of next.roster) {
-    // Remember previously active magazine's ammo grade and ID so chambering & non-default mag persist.
-    const prevActiveMagId = op.activeMagItemId;
-    if (prevActiveMagId) {
-      const activeMag = op.loadout.rigMags.find((mag) => mag.id === prevActiveMagId);
-      if (activeMag && getMagLoadedCount(activeMag) > 0 && activeMag.loadedAmmoDefId) {
-        op.activeAmmoDefId = activeMag.loadedAmmoDefId;
+    const legacyOp = op as unknown as Record<string, unknown>;
+    const legacyLoadedCount = Math.max(0, Math.trunc(Number(legacyOp.poolLoadedCount ?? 0)));
+    const legacyLoadedAmmoDefId =
+      typeof legacyOp.poolLoadedAmmoDefId === 'string' ? legacyOp.poolLoadedAmmoDefId : undefined;
+    if (legacyLoadedCount > 0 && legacyLoadedAmmoDefId) {
+      if (!op.activeAmmoDefId) {
+        op.activeAmmoDefId = legacyLoadedAmmoDefId;
       }
-    }
-
-    // Unpack every rig magazine back into operator ammoPool, keeping physical mag items intact.
-    for (const mag of op.loadout.rigMags) {
-      const loaded = getMagLoadedCount(mag);
-      if (loaded > 0 && mag.loadedAmmoDefId) {
-        if (!op.activeAmmoDefId) {
-          op.activeAmmoDefId = mag.loadedAmmoDefId;
-        }
-        next.nextItemSeq = addAmmoToStacks(
-          op.loadout.ammoPool,
-          mag.loadedAmmoDefId,
-          loaded,
-          next.nextItemSeq
-        );
-      }
-      mag.loadedCount = 0;
-      delete mag.loadedAmmoDefId;
-    }
-
-    delete op.activeMagItemId;
-
-    const weapon = op.loadout.weapon;
-    const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
-    if (!weapon || !weaponDef) {
-      const chambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
-      if (chambered > 0 && op.poolLoadedAmmoDefId) {
-        next.nextItemSeq = addAmmoToStacks(
-          op.loadout.ammoPool,
-          op.poolLoadedAmmoDefId,
-          chambered,
-          next.nextItemSeq
-        );
-      }
-      delete op.poolLoadedAmmoDefId;
-      op.poolLoadedCount = 0;
-      continue;
-    }
-
-    // Preserve a non-default active magazine on the weapon when returning to pool mode.
-    // Default magazines stay in rigMags so round-trips keep starter rigMags intact.
-    if (prevActiveMagId) {
-      const prevIdx = op.loadout.rigMags.findIndex((mag) => mag.id === prevActiveMagId);
-      const prevMag = prevIdx !== -1 ? op.loadout.rigMags[prevIdx] : undefined;
-      if (
-        prevMag &&
-        prevMag.defId !== weaponDef.compatibleMagDefIds[0] &&
-        isMagCompatibleWithWeapon(prevMag.defId, weaponDef.id)
-      ) {
-        op.loadout.rigMags.splice(prevIdx, 1);
-        const nextAttached = weapon.attachedMods ? { ...weapon.attachedMods } : {};
-        if (nextAttached.magazine) {
-          next.stash.push(nextAttached.magazine);
-        }
-        nextAttached.magazine = prevMag;
-        weapon.attachedMods = nextAttached;
-      }
-    }
-
-    // Return any incompatible chambered rounds back to ammoPool first.
-    const existingChambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
-    if (existingChambered > 0 && op.poolLoadedAmmoDefId) {
-      const ammoDef = getAmmoDef(op.poolLoadedAmmoDefId);
-      if (!ammoDef || ammoDef.caliber !== weaponDef.caliber) {
-        next.nextItemSeq = addAmmoToStacks(
-          op.loadout.ammoPool,
-          op.poolLoadedAmmoDefId,
-          existingChambered,
-          next.nextItemSeq
-        );
-        delete op.poolLoadedAmmoDefId;
-        op.poolLoadedCount = 0;
-      }
-    }
-
-    const magCap = getWeaponMagCapacity(weapon, weaponDef);
-    let currentChambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
-    if (currentChambered > magCap && op.poolLoadedAmmoDefId) {
-      const excess = currentChambered - magCap;
       next.nextItemSeq = addAmmoToStacks(
         op.loadout.ammoPool,
-        op.poolLoadedAmmoDefId,
-        excess,
+        legacyLoadedAmmoDefId,
+        legacyLoadedCount,
         next.nextItemSeq
       );
-      op.poolLoadedCount = magCap;
-      currentChambered = magCap;
     }
+    delete legacyOp.poolLoadedAmmoDefId;
+    delete legacyOp.poolLoadedCount;
 
-    const room = magCap - currentChambered;
-    if (room > 0) {
-      const chosenDefId =
-        currentChambered > 0 && op.poolLoadedAmmoDefId
-          ? op.poolLoadedAmmoDefId
-          : findAvailableAmmoDefInStacks(
-              op.loadout.ammoPool,
-              weaponDef.caliber,
-              [op.activeAmmoDefId],
-              ['ap', 'fmj']
-            );
-      if (chosenDefId) {
-        const taken = consumeAmmoFromStacks(op.loadout.ammoPool, chosenDefId, room);
-        if (taken > 0) {
-          op.poolLoadedAmmoDefId = chosenDefId;
-          op.poolLoadedCount = currentChambered + taken;
-          op.activeAmmoDefId = chosenDefId;
+    if (op.loadout.weapon?.attachedMods?.magazine) {
+      const attachedMag = op.loadout.weapon.attachedMods.magazine;
+      const nextAttached = { ...op.loadout.weapon.attachedMods };
+      delete nextAttached.magazine;
+      op.loadout.weapon.attachedMods = nextAttached;
+
+      const magLoaded = getMagLoadedCount(attachedMag);
+      if (magLoaded > 0 && attachedMag.loadedAmmoDefId) {
+        next.nextItemSeq = addAmmoToStacks(
+          op.loadout.ammoPool,
+          attachedMag.loadedAmmoDefId,
+          magLoaded,
+          next.nextItemSeq
+        );
+      }
+      attachedMag.loadedCount = 0;
+      delete attachedMag.loadedAmmoDefId;
+
+      if (isMagCompatibleWithWeapon(attachedMag.defId, op.loadout.weapon.defId)) {
+        while (
+          !canFitItemInRig(op.loadout, attachedMag, undefined, op.perks) &&
+          op.loadout.rigMags.length > 0
+        ) {
+          const displaced = op.loadout.rigMags.pop();
+          if (displaced) {
+            next.stash.push(displaced);
+          }
         }
+        op.loadout.rigMags.unshift(attachedMag);
+        op.activeMagItemId = attachedMag.id;
+      } else {
+        next.stash.push(attachedMag);
       }
     }
+
+    next.nextItemSeq = ensureMinimumWeaponMags(op, next.stash, next.nextItemSeq);
   }
 
-  next.reloadMode = 'pool';
+  // Pass 1: pack from each operator's own ammoPool; Pass 2: pack from shared stash.
+  for (const op of next.roster) {
+    packOperatorMagsFromSource(op, op.loadout.ammoPool, ['ap', 'fmj']);
+  }
+  for (const op of next.roster) {
+    packOperatorMagsFromSource(op, next.stash, ['fmj', 'ap']);
+    finalizeOperatorActiveMag(op);
+  }
+
+  next.reloadMode = 'magazines';
   return next;
 }
 
 /**
  * Counts every round of ammo across the campaign (stash stacks, loaded stash mags,
- * operator ammoPools, loaded rig mags, attached weapon mags, and chambered pool rounds),
- * grouped by `ammoDefId`.
+ * operator ammoPools, loaded rig mags, and attached weapon mags), grouped by `ammoDefId`.
  */
 export function countTotalAmmoByDefId(campaign: CampaignState): Record<ItemDefId, number> {
   const counts = new Map<ItemDefId, number>();
@@ -657,9 +532,6 @@ export function countTotalAmmoByDefId(campaign: CampaignState): Record<ItemDefId
     const attachedMag = op.loadout.weapon?.attachedMods?.magazine;
     if (attachedMag && getMagDef(attachedMag.defId)) {
       add(attachedMag.loadedAmmoDefId, getMagLoadedCount(attachedMag));
-    }
-    if (op.poolLoadedAmmoDefId && (op.poolLoadedCount ?? 0) > 0) {
-      add(op.poolLoadedAmmoDefId, Math.trunc(op.poolLoadedCount ?? 0));
     }
   }
 

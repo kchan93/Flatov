@@ -274,7 +274,6 @@ export class AudioSynth {
         }
         break;
       }
-      case 'RELOAD_POOL_DONE':
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
       case 'MAG_PACKED':

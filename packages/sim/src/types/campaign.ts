@@ -46,8 +46,6 @@ export interface OperatorRosterEntry {
   loadout: Loadout;
   activeAmmoDefId?: ItemDefId;
   activeMagItemId?: ItemInstanceId;
-  poolLoadedAmmoDefId?: ItemDefId;
-  poolLoadedCount?: number;
 }
 
 export interface OperatorRaidOutcome {
@@ -139,10 +137,6 @@ export type CampaignCommand =
       itemId: ItemInstanceId;
       bucket: LoadoutBucket;
       quantity?: number;
-    }
-  | {
-      type: 'SET_RELOAD_MODE';
-      reloadMode: ReloadMode;
     }
   | {
       type: 'AUTO_PACK_MAGS';

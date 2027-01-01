@@ -93,7 +93,7 @@ describe('campaign factory', () => {
     const campaign = createInitialCampaign();
 
     expect(campaign.credits).toBe(DEFAULT_INITIAL_CREDITS);
-    expect(campaign.reloadMode).toBe('pool');
+    expect(campaign.reloadMode).toBe('magazines');
     expect(campaign.raidSeed).toBe(DEFAULT_INITIAL_RAID_SEED);
     expect(campaign.roster.map((op) => op.role)).toEqual([
       'pointman',
@@ -117,7 +117,8 @@ describe('campaign factory', () => {
       expect(op.loadout.rigMags.length).toBe(3);
 
       const weaponDef = getWeaponDef(op.loadout.weapon!.defId)!;
-      expect(op.poolLoadedCount).toBe(weaponDef.magCapacity);
+      expect(op.activeMagItemId).toBeDefined();
+      expect(op.loadout.rigMags.some((m) => m.id === op.activeMagItemId)).toBe(true);
 
       for (const mag of op.loadout.rigMags) {
         expect(isMagCompatibleWithWeapon(mag.defId, weaponDef.id)).toBe(true);
@@ -329,7 +330,7 @@ describe('hideout loadout, mods, and seed management', () => {
     expect(movedBack.ok).toBe(true);
     expect(movedBack.nextState.stash.find((i) => i.defId === 'ammo_545_ap')!.quantity).toBe(60);
 
-    // Unequip weapon returns poolLoadedCount into ammoPool cleanly
+    // Unequip weapon preserves total ammo cleanly in magazines mode
     const unequipped = stepCampaign(movedBack.nextState, {
       type: 'UNEQUIP_ITEM',
       operatorId: rifleman.id,
@@ -358,50 +359,49 @@ describe('hideout loadout, mods, and seed management', () => {
   });
 });
 
-describe('lossless reload mode sync and magazine auto-pack', () => {
-  it('conserves exact ammo counts across pool -> magazines -> pool -> magazines round-trips', () => {
+describe('legacy pool migration and magazine auto-pack', () => {
+  it('losslessly migrates legacy v5 pool-mode saves into v6 magazines mode', () => {
     const start = createInitialCampaign();
     const initialTotals = countTotalAmmoByDefId(start);
 
-    const mag1 = stepCampaign(start, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' });
-    expect(mag1.ok).toBe(true);
-    expect(mag1.nextState.reloadMode).toBe('magazines');
-    expect(countTotalAmmoByDefId(mag1.nextState)).toEqual(initialTotals);
-    for (const op of mag1.nextState.roster) {
-      expect(op.poolLoadedCount).toBe(0);
+    // Construct a legacy v5 pool-mode save with poolLoaded rounds and an attached magazine mod.
+    const legacyV5 = JSON.parse(JSON.stringify(start)) as CampaignState;
+    legacyV5.version = 5;
+    (legacyV5 as unknown as Record<string, unknown>).reloadMode = 'pool';
+    const rfl = legacyV5.roster.find((op) => op.role === 'rifleman')!;
+    const legacyAmmoDefId = 'ammo_545_fmj';
+    const legacyLoadedRounds = 17;
+    const rflLegacy = rfl as unknown as Record<string, unknown>;
+    rflLegacy.poolLoadedAmmoDefId = legacyAmmoDefId;
+    rflLegacy.poolLoadedCount = legacyLoadedRounds;
+    delete rflLegacy.activeMagItemId;
+    const attachedMag = createItemInstance('mag_an94_45', legacyV5.nextItemSeq++);
+    rfl.loadout.weapon!.attachedMods = {
+      ...(rfl.loadout.weapon!.attachedMods ?? {}),
+      magazine: attachedMag,
+    };
+
+    const migrated = sanitizeCampaignState(legacyV5);
+    expect(migrated.version).toBe(6);
+    expect(migrated.reloadMode).toBe('magazines');
+
+    const expectedTotals = { ...initialTotals };
+    expectedTotals[legacyAmmoDefId] = (expectedTotals[legacyAmmoDefId] ?? 0) + legacyLoadedRounds;
+    expect(countTotalAmmoByDefId(migrated)).toEqual(expectedTotals);
+
+    const migRfl = migrated.roster.find((op) => op.role === 'rifleman')!;
+    expect(migRfl.loadout.weapon?.attachedMods?.magazine).toBeUndefined();
+    expect(
+      migRfl.loadout.rigMags.some((m) => m.id === attachedMag.id) ||
+        migrated.stash.some((m) => m.id === attachedMag.id)
+    ).toBe(true);
+
+    for (const op of migrated.roster) {
+      const opRec = op as unknown as Record<string, unknown>;
+      expect('poolLoadedAmmoDefId' in opRec).toBe(false);
+      expect('poolLoadedCount' in opRec).toBe(false);
       expect(op.activeMagItemId).toBeDefined();
       expect(op.loadout.rigMags.some((m) => m.id === op.activeMagItemId)).toBe(true);
-    }
-
-    const backToPool = stepCampaign(mag1.nextState, {
-      type: 'SET_RELOAD_MODE',
-      reloadMode: 'pool',
-    });
-    expect(backToPool.ok).toBe(true);
-    expect(backToPool.nextState.reloadMode).toBe('pool');
-    expect(countTotalAmmoByDefId(backToPool.nextState)).toEqual(initialTotals);
-    for (const op of backToPool.nextState.roster) {
-      expect(op.activeMagItemId).toBeUndefined();
-      expect(op.loadout.rigMags.length).toBe(3);
-      for (const mag of op.loadout.rigMags) {
-        expect(mag.loadedCount).toBe(0);
-        expect(mag.loadedAmmoDefId).toBeUndefined();
-      }
-      const weaponDef = getWeaponDef(op.loadout.weapon!.defId)!;
-      expect(op.poolLoadedCount).toBe(weaponDef.magCapacity);
-    }
-
-    const mag2 = stepCampaign(backToPool.nextState, {
-      type: 'SET_RELOAD_MODE',
-      reloadMode: 'magazines',
-    });
-    expect(mag2.ok).toBe(true);
-    expect(countTotalAmmoByDefId(mag2.nextState)).toEqual(initialTotals);
-    for (const op of mag2.nextState.roster) {
-      expect(op.activeMagItemId).toBeDefined();
-      for (const mag of op.loadout.rigMags) {
-        expect(mag.loadedCount).toBe(getMagDef(mag.defId)!.capacity);
-      }
     }
   });
 
@@ -720,7 +720,6 @@ describe('applyRaidResult and emergency grant recovery', () => {
 
   it('never loses earned operator levels on KIA/MIA and restores wiped broke squads via EMERGENCY_GRANT', () => {
     let state = createInitialCampaign();
-    state = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' }).nextState;
     state.credits = 0;
     state.stash = [];
 
@@ -890,7 +889,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -900,10 +899,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
   });
 
   it('unloads and loads chosen ammo grades in both operator rigs and stash while conserving rounds', () => {
-    let state = stepCampaign(createInitialCampaign(), {
-      type: 'SET_RELOAD_MODE',
-      reloadMode: 'magazines',
-    }).nextState;
+    let state = createInitialCampaign();
     const initialTotals = countTotalAmmoByDefId(state);
 
     const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
@@ -1109,7 +1105,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1208,7 +1204,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1224,99 +1220,22 @@ describe('operator perks and v2 -> v3 save migration', () => {
 });
 
 describe('magazines as weapon attachments', () => {
-  it('attaches and detaches interchangeable magazines in pool mode with lossless ammo reconciliation, weight, and resale value', () => {
+  it('seats and ejects interchangeable magazines in magazines mode with lossless ammo conservation and rejects EBR/Vityaz cross-fit', () => {
     let state = createInitialCampaign();
     const rfl = state.roster.find((op) => op.role === 'rifleman')!;
     const mrk = state.roster.find((op) => op.role === 'marksman')!;
     const ptm = state.roster.find((op) => op.role === 'pointman')!;
-    const initialTotals = countTotalAmmoByDefId(state);
-
-    // Put test magazines in stash.
-    const mag20 = createItemInstance('mag_aks74u_20', state.nextItemSeq++);
-    const mag45 = createItemInstance('mag_an94_45', state.nextItemSeq++);
-    const magRfb = createItemInstance('mag_rfb_15', state.nextItemSeq++);
-    const magEbr = createItemInstance('mag_mk14_20', state.nextItemSeq++);
-    const magPp19 = createItemInstance('mag_pp19_30', state.nextItemSeq++);
-    state.stash.push(mag20, mag45, magRfb, magEbr, magPp19);
-
-    const baseWeapon = rfl.loadout.weapon!;
-    const baseWeight = getItemInstanceWeightG(baseWeapon);
-    const basePrice = getItemSellPrice(baseWeapon);
-
-    // Attach 20rd AKS-74U mag to AK-74M -> capacity drops 30 -> 20, 10 rounds returned to pool losslessly.
-    const att20 = stepCampaign(state, {
-      type: 'ATTACH_MOD',
-      operatorId: rfl.id,
-      modItemId: mag20.id,
-      weaponItemId: baseWeapon.id,
-    });
-    expect(att20.ok).toBe(true);
-    state = att20.nextState;
-    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
-    const rflAfter20 = state.roster.find((op) => op.id === rfl.id)!;
-    expect(getWeaponMagCapacity(rflAfter20.loadout.weapon)).toBe(20);
-    expect(rflAfter20.poolLoadedCount).toBe(20);
-    expect(getItemInstanceWeightG(rflAfter20.loadout.weapon)).toBe(
-      baseWeight + getMagDef('mag_aks74u_20')!.weightG
-    );
-    expect(getItemSellPrice(rflAfter20.loadout.weapon!)).toBe(basePrice + getItemSellPrice(mag20));
-
-    // Swap 20rd -> 45rd AN-94 mag -> 20rd returns to stash, capacity becomes 45, tops up from ammoPool.
-    const att45 = stepCampaign(state, {
-      type: 'ATTACH_MOD',
-      operatorId: rfl.id,
-      modItemId: mag45.id,
-      weaponItemId: baseWeapon.id,
-    });
-    expect(att45.ok).toBe(true);
-    state = att45.nextState;
-    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
-    expect(state.stash.some((i) => i.id === mag20.id)).toBe(true);
-    const rflAfter45 = state.roster.find((op) => op.id === rfl.id)!;
-    expect(getWeaponMagCapacity(rflAfter45.loadout.weapon)).toBe(45);
-    expect(rflAfter45.poolLoadedCount).toBe(45);
-
-    // Interchangeable SR-25 <- RFB mag succeeds; incompatible EBR & Vityaz cross-fits fail.
-    expect(
-      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magEbr.id }).ok
-    ).toBe(false);
-    expect(
-      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: ptm.id, modItemId: magPp19.id }).ok
-    ).toBe(false);
-    expect(
-      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magRfb.id }).ok
-    ).toBe(true);
-
-    // Detach 45rd mag -> restores default 30rd and returns excess rounds cleanly.
-    const detached = stepCampaign(state, {
-      type: 'DETACH_MOD',
-      operatorId: rfl.id,
-      slot: 'magazine',
-      weaponItemId: baseWeapon.id,
-    });
-    expect(detached.ok).toBe(true);
-    state = detached.nextState;
-    expect(countTotalAmmoByDefId(state)).toEqual(initialTotals);
-    expect(state.stash.some((i) => i.id === mag45.id)).toBe(true);
-    const rflRestored = state.roster.find((op) => op.id === rfl.id)!;
-    expect(getWeaponMagCapacity(rflRestored.loadout.weapon)).toBe(30);
-    expect(rflRestored.poolLoadedCount).toBe(30);
-  });
-
-  it('seats and ejects magazines in magazines mode and preserves non-default fitted mag across pool<->magazines round-trips', () => {
-    let state = createInitialCampaign();
-    const rfl = state.roster.find((op) => op.role === 'rifleman')!;
-    const mrk = state.roster.find((op) => op.role === 'marksman')!;
     const mag45 = createItemInstance('mag_an94_45', state.nextItemSeq++);
     const magRfb = createItemInstance('mag_rfb_15', state.nextItemSeq++, {
       loadedAmmoDefId: 'ammo_762_ap',
       loadedCount: 15,
     });
     const magEbr = createItemInstance('mag_mk14_20', state.nextItemSeq++);
-    state.stash.push(mag45, magRfb, magEbr);
+    const magPp19 = createItemInstance('mag_pp19_30', state.nextItemSeq++);
+    state.stash.push(mag45, magRfb, magEbr, magPp19);
     const totalsBefore = countTotalAmmoByDefId(state);
 
-    // Fit AN-94 45rd onto AK-74M in pool mode, then switch pool -> magazines -> pool.
+    // Seat AN-94 45rd mag onto AK-74M from stash.
     const fitted = stepCampaign(state, {
       type: 'ATTACH_MOD',
       operatorId: rfl.id,
@@ -1325,20 +1244,18 @@ describe('magazines as weapon attachments', () => {
     expect(fitted.ok).toBe(true);
     state = fitted.nextState;
     expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
-
-    const toMags = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'magazines' });
-    expect(toMags.ok).toBe(true);
-    state = toMags.nextState;
-    expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
     const rflMags = state.roster.find((op) => op.id === rfl.id)!;
-    expect(rflMags.loadout.weapon!.attachedMods!.magazine).toBeUndefined();
+    expect(rflMags.loadout.weapon!.attachedMods?.magazine).toBeUndefined();
     expect(rflMags.activeMagItemId).toBe(mag45.id);
     expect(rflMags.loadout.rigMags.some((m) => m.id === mag45.id)).toBe(true);
 
-    // Insert RFB 15rd mag into SR-25 from stash in magazines mode; reject EBR mag.
+    // Insert RFB 15rd mag into SR-25 from stash; reject EBR & Vityaz cross-fits.
     const mrkTotals = countTotalAmmoByDefId(state);
     expect(
       stepCampaign(state, { type: 'ATTACH_MOD', operatorId: mrk.id, modItemId: magEbr.id }).ok
+    ).toBe(false);
+    expect(
+      stepCampaign(state, { type: 'ATTACH_MOD', operatorId: ptm.id, modItemId: magPp19.id }).ok
     ).toBe(false);
     const insertRfb = stepCampaign(state, {
       type: 'ATTACH_MOD',
@@ -1352,7 +1269,7 @@ describe('magazines as weapon attachments', () => {
     expect(mrkAfterInsert.activeMagItemId).toBe(magRfb.id);
     expect(mrkAfterInsert.activeAmmoDefId).toBe('ammo_762_ap');
 
-    // Eject active mag via DETACH_MOD in magazines mode -> moves to stash and promotes next compatible mag.
+    // Eject active mag via DETACH_MOD -> moves to stash and promotes next compatible mag.
     const ejected = stepCampaign(state, {
       type: 'DETACH_MOD',
       operatorId: mrk.id,
@@ -1365,16 +1282,6 @@ describe('magazines as weapon attachments', () => {
     const mrkAfterEject = state.roster.find((op) => op.id === mrk.id)!;
     expect(mrkAfterEject.activeMagItemId).toBeDefined();
     expect(mrkAfterEject.activeMagItemId).not.toBe(magRfb.id);
-
-    // Switch back to pool mode -> Rifleman's non-default 45rd mag stays attached on AK-74M and chambers up to 45.
-    const backToPool = stepCampaign(state, { type: 'SET_RELOAD_MODE', reloadMode: 'pool' });
-    expect(backToPool.ok).toBe(true);
-    state = backToPool.nextState;
-    expect(countTotalAmmoByDefId(state)).toEqual(totalsBefore);
-    const rflPool = state.roster.find((op) => op.id === rfl.id)!;
-    expect(rflPool.loadout.weapon!.attachedMods!.magazine!.id).toBe(mag45.id);
-    expect(getWeaponMagCapacity(rflPool.loadout.weapon)).toBe(45);
-    expect(rflPool.poolLoadedCount).toBe(45);
   });
 });
 
@@ -1507,7 +1414,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
       raidId: 'raid_1',
       seed: 'FLATOV-TEST',
       zoneId: 'depot',
-      reloadMode: 'pool',
+      reloadMode: 'magazines',
       turnsElapsed: 6,
       extractedOperatorCount: 4,
       kiaOperatorCount: 0,
@@ -1586,7 +1493,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);

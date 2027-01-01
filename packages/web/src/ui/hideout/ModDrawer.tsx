@@ -15,7 +15,6 @@ import type {
   MagazineDef,
   ModDef,
   ModSlot,
-  ReloadMode,
 } from '@flatov/sim';
 
 export interface ModDrawerProps {
@@ -24,7 +23,6 @@ export interface ModDrawerProps {
   operatorName: string;
   weapon: ItemInstance | null;
   stash: ItemInstance[];
-  reloadMode?: ReloadMode;
   rigMags?: ItemInstance[];
   activeMagItemId?: ItemInstanceId;
   onAttachMod: (operatorId: EntityId, modItemId: ItemInstanceId, weaponItemId: ItemInstanceId) => void;
@@ -108,7 +106,6 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
   operatorName,
   weapon,
   stash,
-  reloadMode = 'pool',
   rigMags = [],
   activeMagItemId,
   onAttachMod,
@@ -163,16 +160,13 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
 
         {MOD_SLOTS.map((slot) => {
           if (slot === 'magazine') {
-            const isMagMode = reloadMode === 'magazines';
-            const activeMag = isMagMode
-              ? rigMags.find((m) => m.id === activeMagItemId)
-              : weapon.attachedMods?.magazine;
+            const activeMag = rigMags.find((m) => m.id === activeMagItemId);
             const activeMagDef = activeMag ? getMagDef(activeMag.defId) : undefined;
             const rigCandidates = rigMags.filter(
               (item) =>
                 getMagDef(item.defId) !== undefined &&
                 isMagCompatibleWithWeapon(item.defId, weaponDef.id) &&
-                !(isMagMode && item.id === activeMagItemId)
+                item.id !== activeMagItemId
             );
             const stashCandidates = stash.filter(
               (item) =>
@@ -190,7 +184,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                       className="tac-btn tac-btn-sm tac-btn-danger"
                       onClick={() => onDetachMod(operatorId, 'magazine', weapon.id)}
                     >
-                      {isMagMode ? 'Eject to Stash' : 'Detach'}
+                      Eject to Stash
                     </button>
                   )}
                 </div>
@@ -203,8 +197,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                   <div className="slot-item-row" style={{ borderColor: 'var(--emerald-border)' }}>
                     <div className="slot-item-meta">
                       <span className="slot-item-name text-emerald">
-                        {activeMagDef.name}
-                        {isMagMode ? ' (IN GUN)' : ''}
+                        {activeMagDef.name} (IN GUN)
                       </span>
                       <div className="mod-chips" style={{ marginTop: 4 }}>
                         {formatMagDeltas(activeMagDef).map((delta) => (
@@ -212,11 +205,9 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                             {delta}
                           </span>
                         ))}
-                        {isMagMode && (
-                          <span className="tac-pill tac-pill-amber">
-                            {formatMagLoadedBadge(activeMag, activeMagDef)}
-                          </span>
-                        )}
+                        <span className="tac-pill tac-pill-amber">
+                          {formatMagLoadedBadge(activeMag, activeMagDef)}
+                        </span>
                       </div>
                     </div>
                     <span className="mono dim" style={{ fontSize: 11 }}>
@@ -225,9 +216,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                   </div>
                 ) : (
                   <div className="slot-item-sub dim">
-                    {isMagMode
-                      ? 'No magazine seated in gun.'
-                      : `Standard Magazine (${weaponDef.magCapacity} rd — default).`}
+                    No magazine seated in gun.
                   </div>
                 )}
 
@@ -240,7 +229,6 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                       {rigCandidates.map((item) => {
                         const magDef = getMagDef(item.defId);
                         if (!magDef) return null;
-                        const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
                         return (
                           <div key={item.id} className="mod-option-card">
                             <div className="slot-item-meta">
@@ -251,11 +239,9 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                                     {delta}
                                   </span>
                                 ))}
-                                {(isMagMode || loadedCount > 0) && (
-                                  <span className="tac-pill tac-pill-muted">
-                                    {formatMagLoadedBadge(item, magDef)}
-                                  </span>
-                                )}
+                                <span className="tac-pill tac-pill-muted">
+                                  {formatMagLoadedBadge(item, magDef)}
+                                </span>
                               </div>
                             </div>
                             <button
@@ -263,7 +249,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                               className="tac-btn tac-btn-sm tac-btn-primary"
                               onClick={() => onAttachMod(operatorId, item.id, weapon.id)}
                             >
-                              {isMagMode ? 'Insert' : activeMag ? 'Swap' : 'Attach'}
+                              Insert
                             </button>
                           </div>
                         );
@@ -285,7 +271,6 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                     {stashCandidates.map((item) => {
                       const magDef = getMagDef(item.defId);
                       if (!magDef) return null;
-                      const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
                       return (
                         <div key={item.id} className="mod-option-card">
                           <div className="slot-item-meta">
@@ -296,11 +281,9 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                                   {delta}
                                 </span>
                               ))}
-                              {(isMagMode || loadedCount > 0) && (
-                                <span className="tac-pill tac-pill-muted">
-                                  {formatMagLoadedBadge(item, magDef)}
-                                </span>
-                              )}
+                              <span className="tac-pill tac-pill-muted">
+                                {formatMagLoadedBadge(item, magDef)}
+                              </span>
                             </div>
                           </div>
                           <button
@@ -308,7 +291,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
                             className="tac-btn tac-btn-sm tac-btn-primary"
                             onClick={() => onAttachMod(operatorId, item.id, weapon.id)}
                           >
-                            {isMagMode ? 'Swap in' : activeMag ? 'Swap' : 'Attach'}
+                            Swap in
                           </button>
                         </div>
                       );

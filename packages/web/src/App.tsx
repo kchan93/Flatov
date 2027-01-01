@@ -34,7 +34,6 @@ export function App() {
         onSetRaidSeed={ctrl.setRaidSeed}
         onSetRaidZone={ctrl.setRaidZone}
         onRerollRaidSeed={ctrl.rerollRaidSeed}
-        onSetReloadMode={ctrl.setReloadMode}
         onAutoPackMags={ctrl.autoPackMags}
         onUnloadMag={ctrl.unloadMagHideout}
         onLoadMag={ctrl.loadMagHideout}
@@ -152,7 +151,6 @@ export function App() {
           onArmThrowItem={ctrl.armThrowItem}
           onConfirmThrow={ctrl.confirmThrow}
           onCancelThrow={ctrl.cancelThrow}
-          onReloadPool={ctrl.reloadPool}
           onReloadTactical={ctrl.reloadTactical}
           onReloadFastDrop={ctrl.reloadFastDrop}
           onPackMag={ctrl.packMag}
@@ -171,6 +169,7 @@ export function App() {
           onTransferRaidItem={ctrl.transferRaidItem}
           onReassignCarrier={ctrl.reassignCarrier}
           onDropItem={ctrl.dropItem}
+          onEndRaidEarly={ctrl.endRaidEarly}
           onEndTurn={ctrl.endTurn}
         />
       </div>

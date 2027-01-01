@@ -70,13 +70,6 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
               >
                 {zoneDef.name.toUpperCase()} · T{zoneDef.tier}
               </span>
-              <span
-                className={`tac-pill ${
-                  summary.reloadMode === 'magazines' ? 'tac-pill-amber' : 'tac-pill-cyan'
-                }`}
-              >
-                {summary.reloadMode === 'magazines' ? 'MAGAZINES MODE' : 'POOL MODE'}
-              </span>
               <span className="seed-badge">SEED: {summary.seed}</span>
             </div>
             <h1 style={{ margin: 0, fontSize: 24, letterSpacing: '0.1em', textTransform: 'uppercase' }}>

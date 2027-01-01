@@ -244,7 +244,6 @@ export class RaidAnimator {
         return 175;
       case 'NOISE_EMITTED':
         return 50;
-      case 'RELOAD_POOL_DONE':
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
       case 'MAG_PACKED':
@@ -403,7 +402,6 @@ export class RaidAnimator {
         }
         break;
       }
-      case 'RELOAD_POOL_DONE':
       case 'RELOAD_TACTICAL_DONE':
       case 'RELOAD_FAST_DROP_DONE':
       case 'MAG_PACKED':

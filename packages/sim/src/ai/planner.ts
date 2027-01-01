@@ -165,20 +165,6 @@ function chooseReloadCommand(state: RaidState, enemy: EnemyState): RaidCommand |
     return null;
   }
 
-  if (state.rulesConfig.reloadMode === 'pool') {
-    const apCost = getReloadApCost('RELOAD_POOL', enemy, weaponDef);
-    if (enemy.ap < apCost) {
-      return null;
-    }
-    const stack = enemy.loadout.ammoPool.find(
-      (s) => Math.trunc(s.quantity ?? 0) > 0 && getAmmoDef(s.defId)?.caliber === weaponDef.caliber
-    );
-    if (!stack) {
-      return null;
-    }
-    return { type: 'RELOAD_POOL', unitId: enemy.id, ammoDefId: stack.defId };
-  }
-
   const apCost = getReloadApCost('RELOAD_TACTICAL', enemy, weaponDef);
   if (enemy.ap < apCost) {
     return null;

@@ -106,7 +106,6 @@ export interface GameController {
   setRaidSeed: (seed: string) => void;
   setRaidZone: (zoneId: RaidZoneId) => void;
   rerollRaidSeed: () => void;
-  setReloadMode: (mode: 'pool' | 'magazines') => void;
   autoPackMags: (operatorId?: EntityId) => void;
   unloadMagHideout: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
   loadMagHideout: (
@@ -150,11 +149,11 @@ export interface GameController {
   armThrowItem: (itemId: ItemInstanceId | null) => void;
   confirmThrow: () => void;
   cancelThrow: () => void;
-  reloadPool: (ammoDefId: ItemDefId) => void;
   reloadTactical: (magItemId?: ItemInstanceId) => void;
   reloadFastDrop: (magItemId?: ItemInstanceId) => void;
   packMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
   unloadMagRaid: (magItemId: ItemInstanceId) => void;
+  endRaidEarly: (outcome: 'extract' | 'mia') => void;
   toggleDoor: (pos: Vec3, dir: EdgeDir) => void;
   breachDoor: (pos: Vec3, dir: EdgeDir) => void;
   searchContainer: (containerId: EntityId) => void;
@@ -940,7 +939,7 @@ export function useGameController(): GameController {
           }
         : undefined;
     const nextRaid = createInitialRaidState(currentCampaign, currentCampaign.raidSeed, {
-      reloadMode: currentCampaign.reloadMode,
+      reloadMode: 'magazines',
       zoneId: currentCampaign.selectedZoneId ?? 'depot',
       ...(activeContract ? { contractObjective: activeContract } : {}),
     });
@@ -981,13 +980,6 @@ export function useGameController(): GameController {
   const rerollRaidSeed = useCallback(() => {
     dispatchCampaign({ type: 'REFRESH_RAID_SEED' });
   }, [dispatchCampaign]);
-
-  const setReloadMode = useCallback(
-    (mode: 'pool' | 'magazines') => {
-      dispatchCampaign({ type: 'SET_RELOAD_MODE', reloadMode: mode });
-    },
-    [dispatchCampaign]
-  );
 
   const autoPackMags = useCallback(
     (operatorId?: EntityId) => {
@@ -1215,15 +1207,13 @@ export function useGameController(): GameController {
     [dispatchRaid]
   );
 
-  const reloadPool = useCallback(
-    (ammoDefId: ItemDefId) => {
-      const op = raidStateRef.current?.operators.find(
-        (o) => o.id === raidStateRef.current?.activeOperatorId
-      );
-      if (!op) return;
-      dispatchRaid({ type: 'RELOAD_POOL', unitId: op.id, ammoDefId });
+  const endRaidEarly = useCallback(
+    (outcome: 'extract' | 'mia') => {
+      animatorRef.current?.fastForward();
+      clearPreviews();
+      dispatchRaid({ type: 'END_RAID_EARLY', outcome });
     },
-    [dispatchRaid]
+    [clearPreviews, dispatchRaid]
   );
 
   const reloadTactical = useCallback(
@@ -1462,7 +1452,7 @@ export function useGameController(): GameController {
             }
           : undefined;
       const nextRaid = createInitialRaidState(readyCampaign, normalizedSeed, {
-        reloadMode: readyCampaign.reloadMode,
+        reloadMode: 'magazines',
         zoneId: readyCampaign.selectedZoneId ?? 'depot',
         ...(activeContract ? { contractObjective: activeContract } : {}),
       });
@@ -1651,7 +1641,6 @@ export function useGameController(): GameController {
     setRaidSeed,
     setRaidZone,
     rerollRaidSeed,
-    setReloadMode,
     autoPackMags,
     unloadMagHideout,
     loadMagHideout,
@@ -1696,7 +1685,7 @@ export function useGameController(): GameController {
     armThrowItem,
     confirmThrow,
     cancelThrow,
-    reloadPool,
+    endRaidEarly,
     reloadTactical,
     reloadFastDrop,
     packMag,

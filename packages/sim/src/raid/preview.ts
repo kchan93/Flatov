@@ -117,14 +117,6 @@ export function getOperatorEncumbrance(
     carriedWeightG += getItemInstanceWeightG(thr);
   }
 
-  const poolLoaded = Math.max(0, Math.trunc(operator.poolLoadedCount ?? 0));
-  if (poolLoaded > 0 && operator.poolLoadedAmmoDefId !== undefined) {
-    const ammoDef = getAmmoDef(operator.poolLoadedAmmoDefId);
-    if (ammoDef) {
-      carriedWeightG += ammoDef.weightG * poolLoaded;
-    }
-  }
-
   let lootWeightG = 0;
   let lootItemCount = 0;
   for (const item of squadLoot) {

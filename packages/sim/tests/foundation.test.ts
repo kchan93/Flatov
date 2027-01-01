@@ -257,7 +257,6 @@ describe('catalog integrity', () => {
     for (const weapon of WEAPON_DEFS) {
       expect(weapon.snapAp).toBeGreaterThanOrEqual(2);
       expect(weapon.aimedAp).toBeGreaterThanOrEqual(4);
-      expect(weapon.reloadPoolAp).toBeGreaterThanOrEqual(2);
       expect(weapon.reloadTacticalAp).toBeGreaterThanOrEqual(2);
       expect(weapon.reloadFastDropAp).toBeGreaterThanOrEqual(1);
       if (weapon.burstCount === 0) {
@@ -527,5 +526,16 @@ describe('canonical hashing', () => {
 
     expect(hashRaidState(stateA)).toBe(hashRaidState(stateB));
     expect(hashRaidState(stateA)).not.toBe(hashRaidState({ ...stateA, turn: 2 }));
+  });
+
+  it('defines buffed frag grenade stats in catalog', async () => {
+    const { getThrowableDef } = await import('../src/data/catalog');
+    const frag = getThrowableDef('gren_frag_rgo');
+    expect(frag).toBeDefined();
+    expect(frag?.damage).toBe(90);
+    expect(frag?.outerDamagePctBp).toBe(7500);
+    expect(frag?.armorDamage).toBe(30);
+    expect(frag?.bleedChanceBp).toBe(6000);
+    expect(frag?.fractureChanceBp).toBe(3500);
   });
 });

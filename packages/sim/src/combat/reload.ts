@@ -18,7 +18,6 @@ export const PACK_MAG_MAX_ROUNDS = 10;
 export const UNLOAD_MAG_AP_COST = 2;
 
 export type ReloadActionKind =
-  | 'RELOAD_POOL'
   | 'RELOAD_TACTICAL'
   | 'RELOAD_FAST_DROP'
   | 'PACK_MAG';
@@ -40,9 +39,6 @@ export function getReloadApCost(
 ): number {
   let baseCost: number;
   switch (actionKind) {
-    case 'RELOAD_POOL':
-      baseCost = weaponDef.reloadPoolAp;
-      break;
     case 'RELOAD_TACTICAL':
       baseCost = weaponDef.reloadTacticalAp;
       break;
@@ -125,115 +121,6 @@ function addAmmoToPool(
     quantity: toAdd,
   });
   return next;
-}
-
-export interface ReloadPoolResult<T extends UnitState> {
-  ok: boolean;
-  error?: string;
-  unit: T;
-  ammoDefId: ItemDefId;
-  loadedCount: number;
-  roundsConsumed: number;
-  roundsReturned: number;
-  ammoDelta: number;
-  apCost: number;
-  noiseRadius: number;
-}
-
-export function resolveReloadPool<T extends UnitState>(
-  unit: T,
-  weaponDef: WeaponDef,
-  ammoDefId: ItemDefId
-): ReloadPoolResult<T> {
-  const apCost = getReloadApCost('RELOAD_POOL', unit, weaponDef);
-  if (!isAmmoCompatibleWithWeapon(ammoDefId, weaponDef.id)) {
-    return {
-      ok: false,
-      error: `Ammo ${ammoDefId} is not compatible with ${weaponDef.id}.`,
-      unit,
-      ammoDefId,
-      loadedCount: Math.max(0, Math.trunc(unit.poolLoadedCount ?? 0)),
-      roundsConsumed: 0,
-      roundsReturned: 0,
-      ammoDelta: 0,
-      apCost,
-      noiseRadius: NOISE_RELOAD,
-    };
-  }
-
-  const magCap = getWeaponMagCapacity(unit.loadout.weapon, weaponDef);
-  const currentCount = Math.max(0, Math.trunc(unit.poolLoadedCount ?? 0));
-  const currentAmmoId = unit.poolLoadedAmmoDefId;
-  const sameAmmo = currentAmmoId === ammoDefId || currentCount === 0;
-
-  if (sameAmmo && currentCount >= magCap) {
-    return {
-      ok: false,
-      error: 'Weapon magazine pool is already full.',
-      unit,
-      ammoDefId,
-      loadedCount: currentCount,
-      roundsConsumed: 0,
-      roundsReturned: 0,
-      ammoDelta: 0,
-      apCost,
-      noiseRadius: NOISE_RELOAD,
-    };
-  }
-
-  const available = countAmmoInPool(unit.loadout.ammoPool, ammoDefId);
-  if (available <= 0) {
-    return {
-      ok: false,
-      error: `No ${ammoDefId} rounds available in ammo pool.`,
-      unit,
-      ammoDefId,
-      loadedCount: currentCount,
-      roundsConsumed: 0,
-      roundsReturned: 0,
-      ammoDelta: 0,
-      apCost,
-      noiseRadius: NOISE_RELOAD,
-    };
-  }
-
-  let nextPool = unit.loadout.ammoPool;
-  let roundsReturned = 0;
-  let baseLoaded = currentCount;
-
-  if (!sameAmmo && currentAmmoId !== undefined && currentCount > 0) {
-    nextPool = addAmmoToPool(nextPool, currentAmmoId, currentCount, unit.id);
-    roundsReturned = currentCount;
-    baseLoaded = 0;
-  }
-
-  const needed = Math.max(0, magCap - baseLoaded);
-  const roundsConsumed = Math.min(needed, available);
-  nextPool = deductAmmoFromPool(nextPool, ammoDefId, roundsConsumed);
-  const loadedCount = baseLoaded + roundsConsumed;
-
-  const updatedUnit = {
-    ...unit,
-    loadout: {
-      ...unit.loadout,
-      ammoPool: nextPool,
-    },
-    poolLoadedAmmoDefId: ammoDefId,
-    poolLoadedCount: loadedCount,
-    activeAmmoDefId: ammoDefId,
-  } as T;
-
-  return {
-    ok: true,
-    unit: updatedUnit,
-    ammoDefId,
-    loadedCount,
-    roundsConsumed,
-    roundsReturned,
-    ammoDelta: -roundsConsumed,
-    apCost,
-    noiseRadius: NOISE_RELOAD,
-  };
 }
 
 function selectTargetRigMag(
@@ -734,17 +621,7 @@ export interface LoadedAmmoState {
   magItemId?: ItemInstanceId;
 }
 
-export function getLoadedAmmoState(unit: UnitState, mode: ReloadMode): LoadedAmmoState {
-  if (mode === 'pool') {
-    const count = Math.max(0, Math.trunc(unit.poolLoadedCount ?? 0));
-    const state: LoadedAmmoState = { mode, count };
-    const ammoId = unit.poolLoadedAmmoDefId ?? unit.activeAmmoDefId;
-    if (ammoId !== undefined) {
-      state.ammoDefId = ammoId;
-    }
-    return state;
-  }
-
+export function getLoadedAmmoState(unit: UnitState, mode: ReloadMode = 'magazines'): LoadedAmmoState {
   const state: LoadedAmmoState = { mode, count: 0 };
   if (unit.activeMagItemId === undefined) {
     return state;
@@ -772,35 +649,8 @@ export interface ConsumeRoundResult<T extends UnitState> {
 
 export function consumeLoadedRound<T extends UnitState>(
   unit: T,
-  mode: ReloadMode
+  _mode: ReloadMode = 'magazines'
 ): ConsumeRoundResult<T> {
-  if (mode === 'pool') {
-    const count = Math.max(0, Math.trunc(unit.poolLoadedCount ?? 0));
-    if (count <= 0) {
-      return {
-        ok: false,
-        error: 'No loaded rounds remaining in pool.',
-        unit,
-        remainingCount: 0,
-      };
-    }
-    const firedAmmoDefId = unit.poolLoadedAmmoDefId ?? unit.activeAmmoDefId;
-    const remainingCount = count - 1;
-    const updatedUnit = {
-      ...unit,
-      poolLoadedCount: remainingCount,
-    } as T;
-    const result: ConsumeRoundResult<T> = {
-      ok: true,
-      unit: updatedUnit,
-      remainingCount,
-    };
-    if (firedAmmoDefId !== undefined) {
-      result.ammoDefId = firedAmmoDefId;
-    }
-    return result;
-  }
-
   if (unit.activeMagItemId === undefined) {
     return {
       ok: false,

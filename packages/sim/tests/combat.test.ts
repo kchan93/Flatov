@@ -51,7 +51,6 @@ import {
   makeNoiseRecord,
   resolvePackMag,
   resolveReloadFastDrop,
-  resolveReloadPool,
   resolveReloadTactical,
   resolveShot,
   resolveUnloadMag,
@@ -99,8 +98,6 @@ function makeOperator(overrides: Partial<OperatorState> = {}): OperatorState {
     status: overrides.status ?? 'ACTIVE',
     activeAmmoDefId: overrides.activeAmmoDefId,
     activeMagItemId: overrides.activeMagItemId,
-    poolLoadedAmmoDefId: overrides.poolLoadedAmmoDefId,
-    poolLoadedCount: overrides.poolLoadedCount,
     perks: overrides.perks,
   };
 }
@@ -735,7 +732,6 @@ describe('ballistics', () => {
     const rflSleight = makeOperator({ role: 'rifleman', perks: ['perk_sleight_of_hand'] });
 
     expect(getReloadApCost('RELOAD_TACTICAL', mrkSleight, ak)).toBe(2);
-    expect(getReloadApCost('RELOAD_POOL', rflSleight, ak)).toBe(1);
     expect(getReloadApCost('RELOAD_FAST_DROP', rflSleight, ak)).toBe(1); // clamped min 1
     expect(getPackMagApCost(mrkSleight)).toBe(PACK_MAG_AP_COST - 1);
     expect(getUnloadMagApCost(mrkSleight)).toBe(UNLOAD_MAG_AP_COST - 1);
@@ -978,7 +974,6 @@ describe('reload (pool & magazines)', () => {
     const mrkBlack = makeOperator({ role: 'marksman', limbs: blackArms, analgesiaTurns: 0 });
     const mrkAnalgesia = makeOperator({ role: 'marksman', limbs: blackArms, analgesiaTurns: 1 });
 
-    expect(getReloadApCost('RELOAD_POOL', rfl, ak)).toBe(2);
     expect(getReloadApCost('RELOAD_TACTICAL', rfl, ak)).toBe(2);
     expect(getReloadApCost('RELOAD_FAST_DROP', rfl, ak)).toBe(1);
     expect(getReloadApCost('RELOAD_TACTICAL', mrk, ak)).toBe(3);
@@ -986,61 +981,6 @@ describe('reload (pool & magazines)', () => {
     expect(getReloadApCost('RELOAD_TACTICAL', mrkAnalgesia, ak)).toBe(3);
     expect(getPackMagApCost()).toBe(PACK_MAG_AP_COST);
     expect(PACK_MAG_AP_COST).toBe(4);
-  });
-
-  it('supports pool reload, ammo switching refund, and round consumption', () => {
-    const ak = getWeaponDef('wpn_ak74m')!;
-    const op = makeOperator({
-      role: 'rifleman',
-      poolLoadedAmmoDefId: 'ammo_545_fmj',
-      poolLoadedCount: 10,
-      activeAmmoDefId: 'ammo_545_fmj',
-      loadout: {
-        weapon: { id: 'w1', defId: 'wpn_ak74m' },
-        helmet: null,
-        vest: null,
-      rig: null,
-      backpack: null,
-        meds: [],
-        ammoPool: [
-          { id: 'ap1', defId: 'ammo_545_ap', quantity: 40 },
-          { id: 'fmj1', defId: 'ammo_545_fmj', quantity: 15 },
-        ],
-        rigMags: [],
-      },
-    });
-
-    // Top up with FMJ (needs 20, only 15 available).
-    const topUp = resolveReloadPool(op, ak, 'ammo_545_fmj');
-    expect(topUp.ok).toBe(true);
-    expect(topUp.loadedCount).toBe(25);
-    expect(topUp.ammoDelta).toBe(-15);
-    expect(topUp.noiseRadius).toBe(NOISE_RELOAD);
-    expect(topUp.apCost).toBe(2);
-
-    // Switch to AP => returns 25 FMJ back into pool and loads 30 AP.
-    const switched = resolveReloadPool(topUp.unit, ak, 'ammo_545_ap');
-    expect(switched.ok).toBe(true);
-    expect(switched.loadedCount).toBe(30);
-    expect(switched.roundsReturned).toBe(25);
-    expect(switched.roundsConsumed).toBe(30);
-    expect(switched.unit.poolLoadedAmmoDefId).toBe('ammo_545_ap');
-    expect(switched.unit.activeAmmoDefId).toBe('ammo_545_ap');
-    const returnedFmj = switched.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_fmj');
-    expect(returnedFmj?.quantity).toBe(25);
-    const remainingAp = switched.unit.loadout.ammoPool.find((s) => s.defId === 'ammo_545_ap');
-    expect(remainingAp?.quantity).toBe(10);
-
-    // Consume rounds identically via helper.
-    expect(getLoadedAmmoState(switched.unit, 'pool')).toEqual({
-      mode: 'pool',
-      count: 30,
-      ammoDefId: 'ammo_545_ap',
-    });
-    const fired = consumeLoadedRound(switched.unit, 'pool');
-    expect(fired.ok).toBe(true);
-    expect(fired.ammoDefId).toBe('ammo_545_ap');
-    expect(fired.remainingCount).toBe(29);
   });
 
   it('supports tactical reload, fast drop reload, pack mag, and caliber/grade guards', () => {
@@ -1454,83 +1394,6 @@ describe('medical', () => {
 });
 
 describe('interchangeable magazines and handling modifiers', () => {
-  it('honors attached magazine capacity in resolveReloadPool across AK and DMR families', () => {
-    const akDef = getWeaponDef('wpn_ak74m')!;
-    const srDef = getWeaponDef('wpn_sr25')!;
-
-    // AK-74M fitted with compact 20rd AKS-74U magazine caps pool reload at 20.
-    const op20 = makeOperator({
-      poolLoadedAmmoDefId: 'ammo_545_fmj',
-      poolLoadedCount: 0,
-      loadout: {
-        weapon: {
-          id: 'w_ak_20',
-          defId: 'wpn_ak74m',
-          attachedMods: { magazine: { id: 'mag_20', defId: 'mag_aks74u_20' } },
-        },
-        helmet: null,
-        vest: null,
-        rig: null,
-        backpack: null,
-        meds: [],
-        ammoPool: [{ id: 'a1', defId: 'ammo_545_fmj', quantity: 60 }],
-        rigMags: [],
-      },
-    });
-    const res20 = resolveReloadPool(op20, akDef, 'ammo_545_fmj');
-    expect(res20.ok).toBe(true);
-    expect(res20.loadedCount).toBe(20);
-    expect(res20.roundsConsumed).toBe(20);
-    expect(resolveReloadPool(res20.unit, akDef, 'ammo_545_fmj').ok).toBe(false);
-
-    // AK-74M fitted with extended 45rd AN-94 magazine reloads up to 45.
-    const op45 = makeOperator({
-      poolLoadedAmmoDefId: 'ammo_545_fmj',
-      poolLoadedCount: 10,
-      loadout: {
-        weapon: {
-          id: 'w_ak_45',
-          defId: 'wpn_ak74m',
-          attachedMods: { magazine: { id: 'mag_45', defId: 'mag_an94_45' } },
-        },
-        helmet: null,
-        vest: null,
-        rig: null,
-        backpack: null,
-        meds: [],
-        ammoPool: [{ id: 'a2', defId: 'ammo_545_fmj', quantity: 60 }],
-        rigMags: [],
-      },
-    });
-    const res45 = resolveReloadPool(op45, akDef, 'ammo_545_fmj');
-    expect(res45.ok).toBe(true);
-    expect(res45.loadedCount).toBe(45);
-    expect(res45.roundsConsumed).toBe(35);
-
-    // SR-25 fitted with RFB 15rd magazine reloads up to 15.
-    const opRfbMag = makeOperator({
-      poolLoadedAmmoDefId: 'ammo_762_fmj',
-      poolLoadedCount: 0,
-      loadout: {
-        weapon: {
-          id: 'w_sr_15',
-          defId: 'wpn_sr25',
-          attachedMods: { magazine: { id: 'mag_rfb', defId: 'mag_rfb_15' } },
-        },
-        helmet: null,
-        vest: null,
-        rig: null,
-        backpack: null,
-        meds: [],
-        ammoPool: [{ id: 'a3', defId: 'ammo_762_fmj', quantity: 30 }],
-        rigMags: [],
-      },
-    });
-    const res15 = resolveReloadPool(opRfbMag, srDef, 'ammo_762_fmj');
-    expect(res15.ok).toBe(true);
-    expect(res15.loadedCount).toBe(15);
-  });
-
   it('swaps between interchangeable mags in resolveReloadTactical and rejects EBR/Vityaz cross-fit', () => {
     const akDef = getWeaponDef('wpn_ak74m')!;
     const srDef = getWeaponDef('wpn_sr25')!;

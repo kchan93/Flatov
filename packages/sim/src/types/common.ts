@@ -24,7 +24,7 @@ export type ItemInstanceId = string;
 
 export type ItemDefId = string;
 
-export type ReloadMode = 'pool' | 'magazines';
+export type ReloadMode = 'magazines';
 
 export type RaidZoneId = 'depot' | 'clinic';
 

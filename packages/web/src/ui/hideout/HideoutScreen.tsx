@@ -13,7 +13,6 @@ import type {
   OperatorRosterEntry,
   PerkId,
   RaidZoneId,
-  ReloadMode,
 } from '@flatov/sim';
 import { ArmoryWorkspace } from './ArmoryWorkspace';
 import { TraderPanel } from './TraderPanel';
@@ -34,7 +33,6 @@ export interface HideoutScreenProps {
   onSetRaidSeed: (seed: string) => void;
   onSetRaidZone?: (zoneId: RaidZoneId) => void;
   onRerollRaidSeed: () => void;
-  onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
   onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
   onLoadMag: (
@@ -81,7 +79,6 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onSetRaidSeed,
   onSetRaidZone,
   onRerollRaidSeed,
-  onSetReloadMode,
   onAutoPackMags,
   onUnloadMag,
   onLoadMag,
@@ -182,14 +179,6 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             <span>{campaign.credits.toLocaleString()}</span>
             <span>₽</span>
           </div>
-
-          <span
-            className={`tac-pill ${
-              campaign.reloadMode === 'magazines' ? 'tac-pill-amber' : 'tac-pill-cyan'
-            }`}
-          >
-            {campaign.reloadMode === 'magazines' ? 'MAGAZINES' : 'POOL'}
-          </span>
 
           <div className="tac-segmented" role="group" aria-label="Raid zone">
             {RAID_ZONE_LIST.map((zone) => {
@@ -325,7 +314,6 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             getArmorItemRepairCost={getArmorItemRepairCost}
             getOperatorRepairCost={getOperatorRepairCost}
             onSelectOperator={setSelectedOperatorId}
-            onSetReloadMode={onSetReloadMode}
             onAutoPackMags={onAutoPackMags}
             onUnloadMag={onUnloadMag}
             onLoadMag={onLoadMag}

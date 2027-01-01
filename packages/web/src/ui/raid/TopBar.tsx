@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getRaidZoneDef } from '@flatov/sim';
-import type { CameraRot, RaidZoneId, ReloadMode } from '@flatov/sim';
+import type { CameraRot, RaidZoneId } from '@flatov/sim';
 
 export type FloorViewMode = 'F1' | 'F2' | 'AUTO';
 
@@ -9,16 +9,17 @@ export interface TopBarProps {
   maxTurns: number;
   seed: string;
   zoneId?: RaidZoneId;
-  reloadMode: ReloadMode;
   floorMode: FloorViewMode;
   cameraRot: CameraRot;
   muted: boolean;
   isAnimating: boolean;
+  raidOver?: boolean;
   phaseLabel?: string;
   onSetFloorMode: (mode: FloorViewMode) => void;
   onRotateCamera: (delta: -1 | 1) => void;
   onToggleMute: () => void;
   onFastForward?: () => void;
+  onEndRaidEarly?: (outcome: 'extract' | 'mia') => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -26,20 +27,28 @@ export const TopBar: React.FC<TopBarProps> = ({
   maxTurns,
   seed,
   zoneId = 'depot',
-  reloadMode,
   floorMode,
   cameraRot,
   muted,
   isAnimating,
+  raidOver = false,
   phaseLabel,
   onSetFloorMode,
   onRotateCamera,
   onToggleMute,
   onFastForward,
+  onEndRaidEarly,
 }) => {
+  const [endMenuOpen, setEndMenuOpen] = useState(false);
   const turnsLeft = Math.max(0, maxTurns - turn);
   const isUrgent = turnsLeft <= 4;
   const zoneDef = getRaidZoneDef(zoneId);
+
+  useEffect(() => {
+    if (raidOver) {
+      setEndMenuOpen(false);
+    }
+  }, [raidOver]);
 
   return (
     <header className="topbar" aria-label="Raid status and viewport controls">
@@ -60,17 +69,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <span className="seed-badge" title="Deterministic raid seed">
           {seed}
-        </span>
-
-        <span
-          className={`tac-pill ${reloadMode === 'magazines' ? 'tac-pill-amber' : 'tac-pill-cyan'}`}
-          title={
-            reloadMode === 'magazines'
-              ? 'Physical Magazines mode: tac/drop reload & pack mags'
-              : 'Simplified Pool mode: draw loose rounds by grade'
-          }
-        >
-          {reloadMode === 'magazines' ? 'MAGS' : 'POOL'}
         </span>
 
         {phaseLabel && (
@@ -147,6 +145,61 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             ▶▶ Skip
           </button>
+        )}
+
+        {onEndRaidEarly && (
+          <div className="topbar-menu-wrap">
+            <button
+              type="button"
+              className={`tac-btn tac-btn-sm${endMenuOpen ? ' tac-btn-active' : ' tac-btn-ghost'}`}
+              disabled={raidOver}
+              aria-expanded={endMenuOpen}
+              aria-haspopup="menu"
+              title="Testing tool: end raid early"
+              onClick={() => setEndMenuOpen((open) => !open)}
+            >
+              End Raid
+            </button>
+            {endMenuOpen && !raidOver && (
+              <div
+                className="topbar-popover"
+                role="menu"
+                aria-label="End raid early testing options"
+              >
+                <span className="stat-kv-label">TEST · END RAID EARLY</span>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tac-btn tac-btn-sm tac-btn-emerald"
+                  onClick={() => {
+                    setEndMenuOpen(false);
+                    onEndRaidEarly('extract');
+                  }}
+                >
+                  Extract Squad Now
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tac-btn tac-btn-sm tac-btn-danger"
+                  onClick={() => {
+                    setEndMenuOpen(false);
+                    onEndRaidEarly('mia');
+                  }}
+                >
+                  Abort Raid (MIA)
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tac-btn tac-btn-sm tac-btn-ghost"
+                  onClick={() => setEndMenuOpen(false)}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </header>

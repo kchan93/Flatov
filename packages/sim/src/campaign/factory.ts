@@ -13,6 +13,7 @@ import {
   getItemDef,
   getMagDef,
   getMedDef,
+  isMagCompatibleWithWeapon,
 } from '../data/catalog';
 import { sanitizeLoadout } from '../data/inventory';
 import { sanitizePerks } from '../data/perks';
@@ -29,7 +30,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 5;
+export const CAMPAIGN_VERSION = 6;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
@@ -135,12 +136,6 @@ export function cloneOperatorRosterEntry(entry: OperatorRosterEntry): OperatorRo
   if (entry.activeMagItemId !== undefined) {
     cloned.activeMagItemId = entry.activeMagItemId;
   }
-  if (entry.poolLoadedAmmoDefId !== undefined) {
-    cloned.poolLoadedAmmoDefId = entry.poolLoadedAmmoDefId;
-  }
-  if (entry.poolLoadedCount !== undefined) {
-    cloned.poolLoadedCount = entry.poolLoadedCount;
-  }
   return cloned;
 }
 
@@ -150,7 +145,7 @@ export function cloneCampaignState(state: CampaignState): CampaignState {
   return {
     version: state.version,
     credits: state.credits,
-    reloadMode: state.reloadMode,
+    reloadMode: 'magazines',
     raidSeed: state.raidSeed,
     selectedZoneId,
     stash: state.stash.map(cloneItemInstance),
@@ -452,7 +447,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
       throwables.push(alloc('gren_smoke_rdg'));
     }
 
-    // Pre-pack compatible rig magazines so switching to 'magazines' works immediately.
+    // Pre-pack compatible rig magazines and insert the first magazine into the weapon.
     const rigMags: ItemInstance[] = [];
     for (let i = 0; i < DEFAULT_STARTER_MAGS_PER_OPERATOR; i++) {
       rigMags.push(
@@ -463,7 +458,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
       );
     }
 
-    return {
+    const opEntry: OperatorRosterEntry = {
       id,
       name,
       role,
@@ -484,9 +479,11 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
         throwables,
       },
       activeAmmoDefId: roleDef.defaultAmmoDefId,
-      poolLoadedAmmoDefId: roleDef.defaultAmmoDefId,
-      poolLoadedCount: magCap,
     };
+    if (rigMags[0]) {
+      opEntry.activeMagItemId = rigMags[0].id;
+    }
+    return opEntry;
   });
 
   const stash: ItemInstance[] = [
@@ -567,7 +564,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
   return {
     version: CAMPAIGN_VERSION,
     credits: DEFAULT_INITIAL_CREDITS,
-    reloadMode: 'pool',
+    reloadMode: 'magazines',
     raidSeed: sanitizedSeed,
     selectedZoneId: DEFAULT_RAID_ZONE_ID,
     stash,
@@ -605,7 +602,9 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
   };
 
   for (const item of next.stash) trackSeq(item);
-  for (const op of next.roster) {
+  for (let i = 0; i < next.roster.length; i++) {
+    const op = next.roster[i]!;
+    const rawOp = raw.roster[i] as unknown as Record<string, unknown> | undefined;
     op.perks = sanitizePerks(op.level, op.perks);
     const expectedMax = getOperatorLimbMaxHp(op.level, op.perks);
     for (const zone of LIMB_ZONES) {
@@ -619,6 +618,83 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
       }
     }
     op.loadout = sanitizeLoadout(op.loadout);
+
+    // Losslessly migrate legacy pool-reload saves into physical magazine inventories.
+    const legacyLoadedCount = Math.max(0, Math.trunc(Number(rawOp?.poolLoadedCount ?? 0)));
+    const legacyLoadedAmmoDefId =
+      typeof rawOp?.poolLoadedAmmoDefId === 'string' ? rawOp.poolLoadedAmmoDefId : undefined;
+    if (legacyLoadedCount > 0 && legacyLoadedAmmoDefId) {
+      const existingStack = op.loadout.ammoPool.find((s) => s.defId === legacyLoadedAmmoDefId);
+      if (existingStack) {
+        existingStack.quantity =
+          Math.max(0, Math.trunc(existingStack.quantity ?? 0)) + legacyLoadedCount;
+      } else {
+        op.loadout.ammoPool.push(
+          createItemInstance(legacyLoadedAmmoDefId, nextSeq, { quantity: legacyLoadedCount })
+        );
+        nextSeq++;
+      }
+      if (!op.activeAmmoDefId) {
+        op.activeAmmoDefId = legacyLoadedAmmoDefId;
+      }
+    }
+    const opRecord = op as unknown as Record<string, unknown>;
+    delete opRecord.poolLoadedAmmoDefId;
+    delete opRecord.poolLoadedCount;
+
+    if (op.loadout.weapon?.attachedMods?.magazine) {
+      const attachedMag = op.loadout.weapon.attachedMods.magazine;
+      const nextAttached: AttachedMods = { ...op.loadout.weapon.attachedMods };
+      delete nextAttached.magazine;
+      op.loadout.weapon.attachedMods = nextAttached;
+      if (isMagCompatibleWithWeapon(attachedMag.defId, op.loadout.weapon.defId)) {
+        op.loadout.rigMags.unshift(attachedMag);
+        if (Math.trunc(attachedMag.loadedCount ?? 0) > 0 || !op.activeMagItemId) {
+          op.activeMagItemId = attachedMag.id;
+        }
+      } else {
+        next.stash.push(attachedMag);
+      }
+    }
+
+    if (op.loadout.weapon) {
+      const currentActive = op.activeMagItemId
+        ? op.loadout.rigMags.find(
+            (m) =>
+              m.id === op.activeMagItemId &&
+              isMagCompatibleWithWeapon(m.defId, op.loadout.weapon!.defId)
+          )
+        : undefined;
+      if (currentActive) {
+        if (Math.trunc(currentActive.loadedCount ?? 0) > 0 && currentActive.loadedAmmoDefId) {
+          op.activeAmmoDefId = currentActive.loadedAmmoDefId;
+        }
+      } else {
+        let bestMag: ItemInstance | undefined;
+        let bestCount = -1;
+        for (const mag of op.loadout.rigMags) {
+          if (!isMagCompatibleWithWeapon(mag.defId, op.loadout.weapon.defId)) {
+            continue;
+          }
+          const cnt = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+          if (cnt > bestCount) {
+            bestCount = cnt;
+            bestMag = mag;
+          }
+        }
+        if (bestMag) {
+          op.activeMagItemId = bestMag.id;
+          if (Math.trunc(bestMag.loadedCount ?? 0) > 0 && bestMag.loadedAmmoDefId) {
+            op.activeAmmoDefId = bestMag.loadedAmmoDefId;
+          }
+        } else {
+          delete op.activeMagItemId;
+        }
+      }
+    } else {
+      delete op.activeMagItemId;
+    }
+
     trackSeq(op.loadout.weapon);
     trackSeq(op.loadout.helmet);
     trackSeq(op.loadout.vest);
@@ -630,6 +706,7 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     for (const thr of op.loadout.throwables ?? []) trackSeq(thr);
   }
 
+  next.reloadMode = 'magazines';
   if (next.selectedZoneId !== 'clinic') {
     next.selectedZoneId = DEFAULT_RAID_ZONE_ID;
   }

@@ -139,11 +139,13 @@ describe('raid initialization & previews', () => {
     expect(state.extracts.some((e) => e.kind === 'conditional' && e.status === 'LOCKED')).toBe(true);
     expect(state.powerSwitch.activated).toBe(false);
 
-    // Every operator starts with visible tile under foot and loaded weapon ammo.
+    // Every operator starts with visible tile under foot and loaded physical magazine.
     let visibleCount = 0;
     for (const op of state.operators) {
       expect(state.fog[op.pos.z]![op.pos.y]![op.pos.x]).toBe('VISIBLE');
-      expect(op.poolLoadedCount).toBeGreaterThan(0);
+      expect(op.activeMagItemId).toBeDefined();
+      const activeMag = op.loadout.rigMags.find((m) => m.id === op.activeMagItemId);
+      expect(activeMag?.loadedCount ?? 0).toBeGreaterThan(0);
       const enc = getOperatorEncumbrance(op, state.squadLoot);
       expect(enc.tier).toBe('NORMAL');
       expect(enc.apPenalty).toBe(0);
@@ -166,103 +168,65 @@ describe('raid initialization & previews', () => {
     expect(extracts.powerActivated).toBe(false);
     expect(extracts.extracts.length).toBe(2);
 
-    // Check pool vs magazines reload mode initialization.
-    const magCampaign = syncCampaignToReloadMode(campaign, 'magazines');
-    const magState = createInitialRaidState(magCampaign, 'FLATOV-1042', {
-      reloadMode: 'magazines',
-    });
-    for (const op of magState.operators) {
-      expect(op.activeMagItemId).toBeDefined();
-    }
-
-    // Immutability check: input campaign unchanged.
-    expect(campaign.reloadMode).toBe('pool');
+    expect(campaign.reloadMode).toBe('magazines');
   });
 });
 
-describe('dual reload replay determinism & mode guards', () => {
-  it('replays identical scripted raids with byte-identical hashes in pool and magazines modes', () => {
-    for (const mode of ['pool', 'magazines'] as const) {
-      const baseCampaign = createInitialCampaign('REPLAY-77');
-      const campaign =
-        mode === 'magazines' ? syncCampaignToReloadMode(baseCampaign, 'magazines') : baseCampaign;
-      const initial = createInitialRaidState(campaign, 'REPLAY-77', { reloadMode: mode });
-      const op = initial.operators[0]!;
-      const op2 = initial.operators[1]!;
+describe('magazines replay determinism', () => {
+  it('replays identical scripted raids with byte-identical hashes in magazines mode', () => {
+    const campaign = createInitialCampaign('REPLAY-77');
+    const initial = createInitialRaidState(campaign, 'REPLAY-77', { reloadMode: 'magazines' });
+    const op = initial.operators[0]!;
+    const op2 = initial.operators[1]!;
 
-      // Reject opposite-mode reload commands strictly.
-      if (mode === 'pool') {
-        expect(stepRaid(initial, { type: 'RELOAD_TACTICAL', unitId: op.id }).ok).toBe(false);
-        expect(stepRaid(initial, { type: 'RELOAD_FAST_DROP', unitId: op.id }).ok).toBe(false);
-        expect(
-          stepRaid(initial, {
-            type: 'PACK_MAG',
-            unitId: op.id,
-            magItemId: op.loadout.rigMags[0]!.id,
-          }).ok
-        ).toBe(false);
-      } else {
-        expect(
-          stepRaid(initial, { type: 'RELOAD_POOL', unitId: op.id, ammoDefId: 'ammo_12ga_buck' }).ok
-        ).toBe(false);
-        expect(
-          stepRaid(initial, { type: 'SET_ACTIVE_AMMO', unitId: op.id, ammoDefId: 'ammo_12ga_buck' })
-            .ok
-        ).toBe(false);
+    const cmds: RaidCommand[] = [];
+    let cur = initial;
+
+    const apply = (cmd: RaidCommand) => {
+      const res = runCmd(cur, cmd);
+      cmds.push(cmd);
+      cur = res.nextState;
+      return res;
+    };
+
+    apply({ type: 'SELECT_OPERATOR', operatorId: op2.id });
+    apply({ type: 'SELECT_OPERATOR', operatorId: op.id });
+
+    const occupied = new Set([
+      ...cur.operators.filter((o) => o.id !== op.id).map((o) => `${o.pos.x},${o.pos.y},${o.pos.z}`),
+      ...cur.enemies.map((e) => `${e.pos.x},${e.pos.y},${e.pos.z}`),
+    ]);
+    // Find a short walkable target near op.
+    let dest: Vec3 | null = null;
+    for (let dx = -2; dx <= 2 && !dest; dx++) {
+      for (let dy = -2; dy <= 2 && !dest; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const cand = { x: op.pos.x + dx, y: op.pos.y + dy, z: op.pos.z };
+        if (cand.x < 0 || cand.y < 0 || cand.x >= 24 || cand.y >= 24) continue;
+        if (occupied.has(`${cand.x},${cand.y},${cand.z}`)) continue;
+        const p = findPath(cur.map, op.pos, cand, { occupiedKeys: occupied });
+        if (p && p.totalAp <= 4) dest = cand;
       }
-
-      const cmds: RaidCommand[] = [];
-      let cur = initial;
-
-      const apply = (cmd: RaidCommand) => {
-        const res = runCmd(cur, cmd);
-        cmds.push(cmd);
-        cur = res.nextState;
-        return res;
-      };
-
-      apply({ type: 'SELECT_OPERATOR', operatorId: op2.id });
-      apply({ type: 'SELECT_OPERATOR', operatorId: op.id });
-
-      const occupied = new Set([
-        ...cur.operators.filter((o) => o.id !== op.id).map((o) => `${o.pos.x},${o.pos.y},${o.pos.z}`),
-        ...cur.enemies.map((e) => `${e.pos.x},${e.pos.y},${e.pos.z}`),
-      ]);
-      // Find a short walkable target near op.
-      let dest: Vec3 | null = null;
-      for (let dx = -2; dx <= 2 && !dest; dx++) {
-        for (let dy = -2; dy <= 2 && !dest; dy++) {
-          if (dx === 0 && dy === 0) continue;
-          const cand = { x: op.pos.x + dx, y: op.pos.y + dy, z: op.pos.z };
-          if (cand.x < 0 || cand.y < 0 || cand.x >= 24 || cand.y >= 24) continue;
-          if (occupied.has(`${cand.x},${cand.y},${cand.z}`)) continue;
-          const p = findPath(cur.map, op.pos, cand, { occupiedKeys: occupied });
-          if (p && p.totalAp <= 4) dest = cand;
-        }
-      }
-      expect(dest).not.toBeNull();
-      const mvPreview = previewMove(cur, op.id, dest!, false);
-      expect(mvPreview.ok).toBe(true);
-      apply({ type: 'MOVE', unitId: op.id, path: mvPreview.path, sprint: false });
-
-      if (mode === 'pool') {
-        apply({ type: 'SET_ACTIVE_AMMO', unitId: op.id, ammoDefId: 'ammo_12ga_buck' });
-      }
-      const owPrev = previewOverwatch(cur, op.id, { x: 1, y: 0 });
-      expect(owPrev.ok).toBe(true);
-      expect(owPrev.coveredTiles.length).toBeGreaterThan(0);
-      apply({ type: 'SET_OVERWATCH', unitId: op.id, facing: { x: 1, y: 0 } });
-      apply({ type: 'END_TURN' });
-
-      const hashBefore = hashRaidState(cur);
-      const replayLog = createReplayLog(initial, cmds, cur);
-      const roundTripped = JSON.parse(JSON.stringify(replayLog));
-      const verified = verifyReplay(roundTripped);
-
-      expect(verified.ok).toBe(true);
-      expect(verified.actualHash).toBe(hashBefore);
-      expect(verified.expectedHash).toBe(hashBefore);
     }
+    expect(dest).not.toBeNull();
+    const mvPreview = previewMove(cur, op.id, dest!, false);
+    expect(mvPreview.ok).toBe(true);
+    apply({ type: 'MOVE', unitId: op.id, path: mvPreview.path, sprint: false });
+
+    const owPrev = previewOverwatch(cur, op.id, { x: 1, y: 0 });
+    expect(owPrev.ok).toBe(true);
+    expect(owPrev.coveredTiles.length).toBeGreaterThan(0);
+    apply({ type: 'SET_OVERWATCH', unitId: op.id, facing: { x: 1, y: 0 } });
+    apply({ type: 'END_TURN' });
+
+    const hashBefore = hashRaidState(cur);
+    const replayLog = createReplayLog(initial, cmds, cur);
+    const roundTripped = JSON.parse(JSON.stringify(replayLog));
+    const verified = verifyReplay(roundTripped);
+
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashBefore);
+    expect(verified.expectedHash).toBe(hashBefore);
   });
 });
 
@@ -410,7 +374,10 @@ describe('combat, corpses, squad loot, carrier reassignment, and looted meds', (
     let corpseId: string | undefined;
     for (let attempt = 0; attempt < 6; attempt++) {
       kiaState.enemies[0]!.ap = 12;
-      kiaState.enemies[0]!.poolLoadedCount = 24;
+      const eMag = kiaState.enemies[0]!.loadout.rigMags.find(
+        (m) => m.id === kiaState.enemies[0]!.activeMagItemId
+      );
+      if (eMag) eMag.loadedCount = 24;
       const shotRes = runCmd(kiaState, {
         type: 'SHOOT',
         unitId: scav.id,
@@ -1564,31 +1531,9 @@ describe('enemy directional vision alerts and in-raid perks', () => {
     expect(verified.expectedHash).toBe(hashBefore);
   });
 
-  it('deploys pool-mode 45rd mag on AK-74M and reloads SR-25 into interchangeable RFB 15rd mag with replay determinism', () => {
-    // Pool mode: Rifleman deploys with AN-94 45rd magazine fitted on AK-74M.
-    const poolCampaign = createInitialCampaign('FLATOV-MAG-POOL');
-    const rifleman = poolCampaign.roster[1]!;
-    rifleman.loadout.weapon!.attachedMods = {
-      magazine: createItemInstance('mag_an94_45', poolCampaign.nextItemSeq++),
-    };
-    rifleman.poolLoadedCount = 0; // force raid initialization to chamber from ammoPool up to 45
-    rifleman.loadout.ammoPool.push(
-      createItemInstance('ammo_545_fmj', poolCampaign.nextItemSeq++, { quantity: 60 })
-    );
-    const poolRaid = createInitialRaidState(sanitizeCampaignState(poolCampaign));
-    expect(poolRaid.operators[1]!.poolLoadedCount).toBe(45);
-    const poolCmds: RaidCommand[] = [{ type: 'END_TURN' }];
-    const poolAfter = runCmd(poolRaid, poolCmds[0]!).nextState;
-    const poolLog = createReplayLog(poolRaid, poolCmds, poolAfter);
-    const poolVerified = verifyReplay(JSON.parse(JSON.stringify(poolLog)));
-    expect(poolVerified.ok).toBe(true);
-    expect(poolVerified.actualHash).toBe(hashRaidState(poolAfter));
-
+  it('reloads SR-25 into interchangeable RFB 15rd mag in magazines mode with replay determinism', () => {
     // Magazines mode: Marksman deploys with SR-25 holding both SR-25 10rd and RFB 15rd loaded mags.
-    const magCampaign = syncCampaignToReloadMode(
-      createInitialCampaign('FLATOV-MAG-TACTICAL'),
-      'magazines'
-    );
+    const magCampaign = createInitialCampaign('FLATOV-MAG-TACTICAL');
     const mrk = magCampaign.roster[2]!;
     const srMag = createItemInstance('mag_sr25_10', magCampaign.nextItemSeq++, {
       loadedAmmoDefId: 'ammo_762_fmj',
@@ -1749,6 +1694,117 @@ describe('throwables (frag, smoke, flashbang) and Clinic replay determinism', ()
     const verified = verifyReplay(JSON.parse(JSON.stringify(log)));
     expect(verified.ok).toBe(true);
     expect(verified.actualHash).toBe(hashRaidState(cur));
+  });
+
+  it('kills an unarmored scav with a direct frag blast and shreds Raider vest armor by 30', () => {
+    const campaign = createInitialCampaign('FLATOV-FRAG-BUFF');
+    const baseState = createInitialRaidState(campaign);
+    const op0 = baseState.operators[0]!;
+    op0.ap = 20;
+
+    // Clear a flat patch in front of op0.
+    const center: Vec3 = { x: op0.pos.x + 3, y: op0.pos.y, z: op0.pos.z };
+    for (let dx = 0; dx <= 5; dx++) {
+      for (let dy = -2; dy <= 2; dy++) {
+        const tile = baseState.map.tiles[op0.pos.z]?.[op0.pos.y + dy]?.[op0.pos.x + dx];
+        if (tile) {
+          tile.walkable = true;
+          tile.hasFloor = true;
+          tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+        }
+      }
+    }
+
+    // Place unarmored scav directly at center and armored raider adjacent (1 tile away).
+    const scav = baseState.enemies.find((e) => !e.loadout.vest) ?? baseState.enemies[0]!;
+    scav.pos = { ...center };
+    scav.loadout.vest = null;
+    scav.loadout.helmet = null;
+    scav.status = 'ACTIVE';
+
+    const raider = baseState.enemies.find((e) => e.id !== scav.id) ?? baseState.enemies[1]!;
+    raider.pos = { x: center.x + 1, y: center.y, z: center.z };
+    raider.status = 'ACTIVE';
+    const vestBefore = createItemInstance('arm_c3_tac', 9600, {
+      durability: 60,
+      maxDurability: 60,
+    });
+    raider.loadout.vest = vestBefore;
+    const durBefore = vestBefore.durability!;
+
+    // Keep other teammates far away.
+    for (let i = 1; i < baseState.operators.length; i++) {
+      baseState.operators[i]!.pos = { x: 0, y: 0, z: 0 };
+    }
+
+    const frag = createItemInstance('gren_frag_rgo', 9601);
+    op0.loadout.throwables = [frag];
+
+    const res = runCmd(baseState, {
+      type: 'THROW_GRENADE',
+      unitId: op0.id,
+      itemId: frag.id,
+      targetPos: center,
+    });
+
+    const scavAfter = res.nextState.enemies.find((e) => e.id === scav.id)!;
+    expect(scavAfter.status).toBe('KIA');
+
+    const raiderAfter = res.nextState.enemies.find((e) => e.id === raider.id)!;
+    expect(raiderAfter.loadout.vest?.durability).toBe(durBefore - 30);
+  });
+});
+
+describe('END_RAID_EARLY testing command', () => {
+  it('extracts all active operators cleanly, preserves gear/loot in applyRaidResult, and replays deterministically', () => {
+    const campaign = createInitialCampaign('FLATOV-EARLY-EXT');
+    const initial = createInitialRaidState(campaign);
+    const cmds: RaidCommand[] = [{ type: 'END_RAID_EARLY', outcome: 'extract' }];
+    const res = runCmd(initial, cmds[0]!);
+    const after = res.nextState;
+
+    expect(after.raidOver).toBe(true);
+    expect(after.phase).toBe('RAID_OVER');
+    expect(after.summary).toBeDefined();
+    expect(after.summary?.extractedOperatorCount).toBe(after.operators.length);
+    for (const op of after.operators) {
+      expect(op.status).toBe('EXTRACTED');
+    }
+
+    const log = createReplayLog(initial, cmds, after);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(log)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashRaidState(after));
+    expect(verified.expectedHash).toBe(hashRaidState(after));
+
+    const updatedCampaign = applyRaidResult(campaign, after.summary!);
+    expect(updatedCampaign.roster.length).toBe(campaign.roster.length);
+    for (const op of updatedCampaign.roster) {
+      expect(op.loadout.weapon).not.toBeNull();
+    }
+  });
+
+  it('marks all active operators MIA and replays deterministically on early abort', () => {
+    const campaign = createInitialCampaign('FLATOV-EARLY-MIA');
+    const initial = createInitialRaidState(campaign);
+    const cmds: RaidCommand[] = [{ type: 'END_RAID_EARLY', outcome: 'mia' }];
+    const res = runCmd(initial, cmds[0]!);
+    const after = res.nextState;
+
+    expect(after.raidOver).toBe(true);
+    expect(after.phase).toBe('RAID_OVER');
+    expect(after.summary).toBeDefined();
+    expect(after.summary?.miaOperatorCount).toBe(after.operators.length);
+    expect(after.summary?.extractedOperatorCount).toBe(0);
+    for (const op of after.operators) {
+      expect(op.status).toBe('MIA');
+    }
+
+    const log = createReplayLog(initial, cmds, after);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(log)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashRaidState(after));
+    expect(verified.expectedHash).toBe(hashRaidState(after));
   });
 });
 

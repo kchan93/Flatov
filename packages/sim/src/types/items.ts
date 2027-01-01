@@ -60,7 +60,6 @@ export interface WeaponDef extends ItemDefBase {
   compatibleMagDefIds: ItemDefId[];
   /** Per-round accuracy penalty in bp applied cumulatively during a burst. */
   burstRecoilBp: BasisPoints;
-  reloadPoolAp: number;
   reloadTacticalAp: number;
   reloadFastDropAp: number;
 }

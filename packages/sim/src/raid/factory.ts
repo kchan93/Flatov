@@ -232,8 +232,7 @@ function buildOperatorFromRoster(
   entry: OperatorRosterEntry,
   spawnPos: Vec3,
   mapWidth: number,
-  mapHeight: number,
-  reloadMode: RaidRulesConfig['reloadMode']
+  mapHeight: number
 ): OperatorState {
   const perks = sanitizePerks(entry.level, entry.perks);
   const loadout = cloneLoadout(entry.loadout);
@@ -250,86 +249,40 @@ function buildOperatorFromRoster(
 
   let activeAmmoDefId = entry.activeAmmoDefId;
   let activeMagItemId = entry.activeMagItemId;
-  let poolLoadedAmmoDefId = entry.poolLoadedAmmoDefId;
-  let poolLoadedCount = Math.max(0, Math.trunc(entry.poolLoadedCount ?? 0));
 
   if (weaponDef) {
-    if (reloadMode === 'pool') {
-      const hasValidPool =
-        poolLoadedCount > 0 &&
-        poolLoadedAmmoDefId !== undefined &&
-        isAmmoCompatibleWithWeapon(poolLoadedAmmoDefId, weaponDef.id);
-      if (!hasValidPool) {
-        let chosenAmmo: ItemDefId | undefined;
-        if (
-          activeAmmoDefId !== undefined &&
-          isAmmoCompatibleWithWeapon(activeAmmoDefId, weaponDef.id) &&
-          loadout.ammoPool.some((s) => s.defId === activeAmmoDefId && (s.quantity ?? 0) > 0)
-        ) {
-          chosenAmmo = activeAmmoDefId;
-        } else {
-          const fallback = loadout.ammoPool.find(
-            (s) => isAmmoCompatibleWithWeapon(s.defId, weaponDef.id) && (s.quantity ?? 0) > 0
-          );
-          chosenAmmo = fallback?.defId;
-        }
-
-        if (chosenAmmo !== undefined) {
-          const available = loadout.ammoPool
-            .filter((s) => s.defId === chosenAmmo)
-            .reduce((sum, s) => sum + Math.max(0, Math.trunc(s.quantity ?? 0)), 0);
-          const magCap = getWeaponMagCapacity(loadout.weapon, weaponDef);
-          const loadCount = Math.min(magCap, available);
-          if (loadCount > 0) {
-            loadout.ammoPool = deductLooseAmmo(loadout.ammoPool, chosenAmmo, loadCount);
-            poolLoadedAmmoDefId = chosenAmmo;
-            poolLoadedCount = loadCount;
-            activeAmmoDefId = chosenAmmo;
-          }
-        } else {
-          poolLoadedCount = 0;
-          poolLoadedAmmoDefId = undefined;
-        }
-      } else {
-        activeAmmoDefId = poolLoadedAmmoDefId;
-      }
+    const currentMag =
+      activeMagItemId !== undefined
+        ? loadout.rigMags.find(
+            (m) => m.id === activeMagItemId && isMagCompatibleWithWeapon(m.defId, weaponDef.id)
+          )
+        : undefined;
+    if (currentMag && Math.trunc(currentMag.loadedCount ?? 0) > 0) {
+      activeAmmoDefId = currentMag.loadedAmmoDefId;
     } else {
-      // 'magazines' mode: select active loaded mag cleanly if not already set.
-      const currentMag =
-        activeMagItemId !== undefined
-          ? loadout.rigMags.find(
-              (m) => m.id === activeMagItemId && isMagCompatibleWithWeapon(m.defId, weaponDef.id)
-            )
-          : undefined;
-      if (currentMag && Math.trunc(currentMag.loadedCount ?? 0) > 0) {
-        activeAmmoDefId = currentMag.loadedAmmoDefId;
+      let bestMag: ItemInstance | undefined;
+      let bestCount = -1;
+      for (const mag of loadout.rigMags) {
+        if (!isMagCompatibleWithWeapon(mag.defId, weaponDef.id)) {
+          continue;
+        }
+        const cnt = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
+        if (cnt > bestCount) {
+          bestCount = cnt;
+          bestMag = mag;
+        }
+      }
+      if (bestMag) {
+        activeMagItemId = bestMag.id;
+        activeAmmoDefId = bestMag.loadedAmmoDefId;
       } else {
-        let bestMag: ItemInstance | undefined;
-        let bestCount = -1;
-        for (const mag of loadout.rigMags) {
-          if (!isMagCompatibleWithWeapon(mag.defId, weaponDef.id)) {
-            continue;
-          }
-          const cnt = Math.max(0, Math.trunc(mag.loadedCount ?? 0));
-          if (cnt > bestCount) {
-            bestCount = cnt;
-            bestMag = mag;
-          }
-        }
-        if (bestMag) {
-          activeMagItemId = bestMag.id;
-          activeAmmoDefId = bestMag.loadedAmmoDefId;
-        } else {
-          activeMagItemId = undefined;
-          activeAmmoDefId = undefined;
-        }
+        activeMagItemId = undefined;
+        activeAmmoDefId = undefined;
       }
     }
   } else {
     activeMagItemId = undefined;
     activeAmmoDefId = undefined;
-    poolLoadedAmmoDefId = undefined;
-    poolLoadedCount = 0;
   }
 
   const op: OperatorState = {
@@ -354,7 +307,6 @@ function buildOperatorFromRoster(
     facing: facingTowardCenter(spawnPos, mapWidth, mapHeight),
     extractHoldTurns: 0,
     status: 'ACTIVE',
-    poolLoadedCount,
     kills: 0,
   };
 
@@ -363,9 +315,6 @@ function buildOperatorFromRoster(
   }
   if (activeMagItemId !== undefined) {
     op.activeMagItemId = activeMagItemId;
-  }
-  if (poolLoadedAmmoDefId !== undefined) {
-    op.poolLoadedAmmoDefId = poolLoadedAmmoDefId;
   }
 
   const enc = getOperatorEncumbrance(op, []);
@@ -485,7 +434,7 @@ export function createInitialRaidState(
       ? 'clinic'
       : 'depot';
   const mergedRules: RaidRulesConfig = {
-    reloadMode: rulesConfig?.reloadMode ?? campaign.reloadMode,
+    reloadMode: 'magazines',
     maxTurns: Math.max(1, Math.trunc(rulesConfig?.maxTurns ?? DEFAULT_MAX_RAID_TURNS)),
     holdExtractTurns: Math.max(
       1,
@@ -520,8 +469,7 @@ export function createInitialRaidState(
       entry,
       spawnPos,
       gen.map.width,
-      gen.map.height,
-      mergedRules.reloadMode
+      gen.map.height
     );
   });
 
@@ -625,8 +573,6 @@ export function createInitialRaidState(
       patrolIndex: 0,
       activeAmmoDefId: tpl.ammoDefId,
       activeMagItemId: rigMags[0]?.id,
-      poolLoadedAmmoDefId: tpl.ammoDefId,
-      poolLoadedCount: magCap,
       xpReward: tpl.xpReward,
       accuracyBonusBp: tpl.accuracyBonusBp,
       kills: 0,
@@ -692,14 +638,24 @@ export function createInitialRaidState(
  * rig/backpack/throwables/smokeClouds fields load safely without runtime crashes.
  */
 export function sanitizeRaidState(raw: RaidState): RaidState {
+  const stripLegacyPool = <T extends { [key: string]: unknown }>(unit: T): T => {
+    const cleaned = { ...unit };
+    delete cleaned.poolLoadedAmmoDefId;
+    delete cleaned.poolLoadedCount;
+    return cleaned;
+  };
   return {
     ...raw,
+    rulesConfig: {
+      ...raw.rulesConfig,
+      reloadMode: 'magazines',
+    },
     zoneId: raw.zoneId === 'clinic' ? 'clinic' : 'depot',
     operators: Array.isArray(raw.operators)
       ? raw.operators.map((op) => {
           const loadout = sanitizeLoadout(op.loadout);
           const perks = sanitizePerks(op.level, op.perks);
-          return {
+          return stripLegacyPool({
             ...op,
             perks,
             loadout,
@@ -707,14 +663,16 @@ export function sanitizeRaidState(raw: RaidState): RaidState {
               op.carryCapacityG > 0
                 ? op.carryCapacityG
                 : getOperatorMaxCarryCapacityG(op.role, op.level, loadout, perks),
-          };
+          } as unknown as Record<string, unknown>) as unknown as OperatorState;
         })
       : [],
     enemies: Array.isArray(raw.enemies)
-      ? raw.enemies.map((enemy) => ({
-          ...enemy,
-          loadout: sanitizeLoadout(enemy.loadout),
-        }))
+      ? raw.enemies.map((enemy) =>
+          stripLegacyPool({
+            ...enemy,
+            loadout: sanitizeLoadout(enemy.loadout),
+          } as unknown as Record<string, unknown>) as unknown as EnemyState
+        )
       : [],
     squadLoot: Array.isArray(raw.squadLoot) ? raw.squadLoot : [],
     smokeClouds: Array.isArray(raw.smokeClouds) ? raw.smokeClouds : [],

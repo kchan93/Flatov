@@ -49,8 +49,6 @@ export interface ReturnedOperatorSnapshot {
   loadout?: Loadout;
   activeAmmoDefId?: ItemDefId;
   activeMagItemId?: ItemInstanceId;
-  poolLoadedAmmoDefId?: ItemDefId;
-  poolLoadedCount?: number;
   pendingRaidXp?: number;
   pendingCombatXp?: number;
 }
@@ -238,16 +236,6 @@ export function applyRaidResult(
         } else if (returned.loadout) {
           delete op.activeMagItemId;
         }
-        if (returned.poolLoadedAmmoDefId !== undefined) {
-          op.poolLoadedAmmoDefId = returned.poolLoadedAmmoDefId;
-        } else if (returned.loadout) {
-          delete op.poolLoadedAmmoDefId;
-        }
-        if (returned.poolLoadedCount !== undefined) {
-          op.poolLoadedCount = Math.max(0, Math.trunc(returned.poolLoadedCount));
-        } else if (returned.loadout) {
-          op.poolLoadedCount = 0;
-        }
       }
     } else {
       // KIA / MIA: no permadeath; keep 25% of pending combat XP, never lose earned levels.
@@ -276,8 +264,6 @@ export function applyRaidResult(
       };
       delete op.activeAmmoDefId;
       delete op.activeMagItemId;
-      delete op.poolLoadedAmmoDefId;
-      op.poolLoadedCount = 0;
     }
   }
 

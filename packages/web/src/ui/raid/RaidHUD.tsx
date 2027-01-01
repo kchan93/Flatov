@@ -51,7 +51,6 @@ export interface RaidHUDProps {
   onArmThrowItem?: (itemId: ItemInstanceId | null) => void;
   onConfirmThrow?: () => void;
   onCancelThrow?: () => void;
-  onReloadPool: (ammoDefId: ItemDefId) => void;
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
   onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
@@ -79,6 +78,7 @@ export interface RaidHUDProps {
   onTransferRaidItem: (itemId: ItemInstanceId, to: 'rig' | 'backpack') => void;
   onReassignCarrier: (itemId: ItemInstanceId, newCarrierOperatorId: EntityId) => void;
   onDropItem: (itemId: ItemInstanceId) => void;
+  onEndRaidEarly?: (outcome: 'extract' | 'mia') => void;
   onEndTurn: () => void;
 }
 
@@ -108,7 +108,6 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onArmThrowItem,
   onConfirmThrow,
   onCancelThrow,
-  onReloadPool,
   onReloadTactical,
   onReloadFastDrop,
   onPackMag,
@@ -127,6 +126,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onTransferRaidItem,
   onReassignCarrier,
   onDropItem,
+  onEndRaidEarly,
   onEndTurn,
 }) => {
   const [selectedMedLimb, setSelectedMedLimb] = useState<LimbZone | null>(null);
@@ -195,7 +195,6 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       onArmThrowItem={onArmThrowItem}
       onConfirmThrow={onConfirmThrow}
       onCancelThrow={onCancelThrow}
-      onReloadPool={onReloadPool}
       onReloadTactical={onReloadTactical}
       onReloadFastDrop={onReloadFastDrop}
       onPackMag={onPackMag}
@@ -218,16 +217,17 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           maxTurns={raidState.rulesConfig.maxTurns}
           seed={raidState.seed}
           zoneId={raidState.zoneId}
-          reloadMode={raidState.rulesConfig.reloadMode}
           floorMode={floorMode}
           cameraRot={cameraRot}
           muted={muted}
           isAnimating={isAnimating}
+          raidOver={raidState.raidOver}
           phaseLabel={phaseLabel}
           onSetFloorMode={onSetFloorMode}
           onRotateCamera={onRotateCamera}
           onToggleMute={onToggleMute}
           onFastForward={onFastForward}
+          onEndRaidEarly={onEndRaidEarly}
         />
       </div>
 
@@ -273,7 +273,6 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       {/* Slide-over Loot Drawer (Desktop / explicitly opened) */}
       <LootDrawer
         open={lootDrawerOpen}
-        reloadMode={raidState.rulesConfig.reloadMode}
         operators={raidState.operators}
         activeOperatorId={activeOp?.id ?? null}
         squadLoot={raidState.squadLoot}
@@ -380,7 +379,6 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
               <LootDrawer
                 open
                 isInline
-                reloadMode={raidState.rulesConfig.reloadMode}
                 operators={raidState.operators}
                 activeOperatorId={activeOp?.id ?? null}
                 squadLoot={raidState.squadLoot}

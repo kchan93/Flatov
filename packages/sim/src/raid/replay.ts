@@ -117,12 +117,6 @@ function snapshotSquadFromRaid(initialState: RaidState): OperatorRosterEntry[] {
     if (op.activeMagItemId !== undefined) {
       entry.activeMagItemId = op.activeMagItemId;
     }
-    if (op.poolLoadedAmmoDefId !== undefined) {
-      entry.poolLoadedAmmoDefId = op.poolLoadedAmmoDefId;
-    }
-    if (op.poolLoadedCount !== undefined) {
-      entry.poolLoadedCount = op.poolLoadedCount;
-    }
     return entry;
   });
 }
@@ -201,19 +195,13 @@ export function verifyReplay(log: RaidReplayLog): ReplayVerificationResult {
     if (entry.activeMagItemId !== undefined) {
       cloned.activeMagItemId = entry.activeMagItemId;
     }
-    if (entry.poolLoadedAmmoDefId !== undefined) {
-      cloned.poolLoadedAmmoDefId = entry.poolLoadedAmmoDefId;
-    }
-    if (entry.poolLoadedCount !== undefined) {
-      cloned.poolLoadedCount = entry.poolLoadedCount;
-    }
     return cloned;
   });
 
   const syntheticCampaign: CampaignState = {
     version: CAMPAIGN_VERSION,
     credits: 0,
-    reloadMode: log.rulesConfig.reloadMode,
+    reloadMode: 'magazines',
     raidSeed: log.seed,
     selectedZoneId: log.rulesConfig.zoneId ?? 'depot',
     stash: [],

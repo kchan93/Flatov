@@ -57,7 +57,6 @@ export interface ActionDockProps {
   onArmThrowItem?: (itemId: ItemInstanceId | null) => void;
   onConfirmThrow?: () => void;
   onCancelThrow?: () => void;
-  onReloadPool: (ammoDefId: ItemDefId) => void;
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
   onPackMag: (magItemId: ItemInstanceId, ammoDefId?: ItemDefId) => void;
@@ -116,10 +115,7 @@ function isPowerSwitchAdjacent(raidState: RaidState, op: OperatorState): boolean
   );
 }
 
-function getLoadedCount(raidState: RaidState, op: OperatorState): number {
-  if (raidState.rulesConfig.reloadMode === 'pool') {
-    return Math.max(0, op.poolLoadedCount ?? 0);
-  }
+function getLoadedCount(op: OperatorState): number {
   if (!op.activeMagItemId) return 0;
   const mag = op.loadout.rigMags.find((m) => m.id === op.activeMagItemId);
   return Math.max(0, mag?.loadedCount ?? 0);
@@ -143,7 +139,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onArmThrowItem,
   onConfirmThrow,
   onCancelThrow,
-  onReloadPool,
   onReloadTactical,
   onReloadFastDrop,
   onPackMag,
@@ -160,7 +155,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const [showReloadPicker, setShowReloadPicker] = useState<'tac' | 'drop' | 'pack' | 'unload' | null>(null);
   const [showMedPicker, setShowMedPicker] = useState(false);
   const [showThrowPicker, setShowThrowPicker] = useState(false);
-  const [selectedPoolAmmoId, setSelectedPoolAmmoId] = useState<ItemDefId>('');
   const [selectedPackAmmoId, setSelectedPackAmmoId] = useState<ItemDefId>('');
 
   const remainingSquadAp = raidState.operators
@@ -177,7 +171,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     setShowThrowPicker(false);
   }, [operator?.id]);
 
-  const reloadMode = raidState.rulesConfig.reloadMode;
   const weapon = operator?.loadout.weapon ?? null;
   const weaponDef = weapon ? getWeaponDef(weapon.defId) : undefined;
   const roleDef = operator ? getRoleDef(operator.role) : undefined;
@@ -193,21 +186,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
   useEffect(() => {
     if (uniquePoolAmmoDefIds.length === 0) {
-      if (selectedPoolAmmoId !== '') setSelectedPoolAmmoId('');
       if (selectedPackAmmoId !== '') setSelectedPackAmmoId('');
       return;
-    }
-    if (!uniquePoolAmmoDefIds.includes(selectedPoolAmmoId)) {
-      const preferred =
-        operator?.activeAmmoDefId && uniquePoolAmmoDefIds.includes(operator.activeAmmoDefId)
-          ? operator.activeAmmoDefId
-          : uniquePoolAmmoDefIds[0] ?? '';
-      setSelectedPoolAmmoId(preferred);
     }
     if (!uniquePoolAmmoDefIds.includes(selectedPackAmmoId)) {
       setSelectedPackAmmoId(uniquePoolAmmoDefIds[0] ?? '');
     }
-  }, [operator?.activeAmmoDefId, selectedPackAmmoId, selectedPoolAmmoId, uniquePoolAmmoDefIds]);
+  }, [selectedPackAmmoId, uniquePoolAmmoDefIds]);
 
   const compatRigMags =
     operator && weaponDef
@@ -254,7 +239,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
     operator.analgesiaTurns <= 0 &&
     (operator.limbs.LEGS.fractured || operator.limbs.LEGS.blacked);
   const canSprint = opActive && !isOverweight && !legImpaired;
-  const loadedRounds = operator ? getLoadedCount(raidState, operator) : 0;
+  const loadedRounds = operator ? getLoadedCount(operator) : 0;
   const activeMagDef = operator
     ? getActiveMagDefForUnit(operator.loadout, operator.activeMagItemId)
     : undefined;
@@ -280,8 +265,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const unsearchedContainers = adjacentContainers.filter((c) => !c.searched);
   const canSwitch = operator ? isPowerSwitchAdjacent(raidState, operator) : false;
 
-  const poolReloadAp =
-    operator && weaponDef ? getReloadApCost('RELOAD_POOL', operator, weaponDef) : 3;
   const tacReloadAp =
     operator && weaponDef ? getReloadApCost('RELOAD_TACTICAL', operator, weaponDef) : 3;
   const dropReloadAp =
@@ -529,55 +512,13 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         )}
       </div>
 
-      {/* Reload (mode-aware) */}
+      {/* Reload (physical magazines) */}
       <div className="dock-section">
         <div className="slot-header">
-          <span className="tac-section-title">
-            Reload ({reloadMode === 'magazines' ? 'Magazines' : 'Pool'})
-          </span>
+          <span className="tac-section-title">Reload</span>
         </div>
 
-        {reloadMode === 'pool' ? (
-          <>
-            {uniquePoolAmmoDefIds.length > 0 && (
-              <select
-                className="tac-select"
-                aria-label="Ammo grade for pool reload"
-                value={selectedPoolAmmoId}
-                onChange={(e) => setSelectedPoolAmmoId(e.target.value)}
-                disabled={!opActive}
-              >
-                {uniquePoolAmmoDefIds.map((defId) => {
-                  const ammoDef = getAmmoDef(defId);
-                  const totalCount = compatAmmoStacks
-                    .filter((s) => s.defId === defId)
-                    .reduce((sum, s) => sum + (s.quantity ?? 0), 0);
-                  return (
-                    <option key={defId} value={defId}>
-                      {ammoDef?.shortName ?? defId} ({totalCount} rd)
-                    </option>
-                  );
-                })}
-              </select>
-            )}
-            <button
-              type="button"
-              className="dock-btn"
-              disabled={
-                !opActive ||
-                !weaponDef ||
-                !selectedPoolAmmoId ||
-                (operator?.ap ?? 0) < poolReloadAp
-              }
-              onClick={() => onReloadPool(selectedPoolAmmoId)}
-            >
-              <span>Reload</span>
-              <span className="dock-btn-sub">{poolReloadAp} AP</span>
-            </button>
-          </>
-        ) : (
-          <>
-            <div className="dock-grid-2">
+        <div className="dock-grid-2">
               <button
                 type="button"
                 className={`dock-btn${showReloadPicker === 'tac' ? ' active' : ''}`}
@@ -760,8 +701,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                 })}
               </div>
             )}
-          </>
-        )}
       </div>
 
       {/* Context Interactions */}

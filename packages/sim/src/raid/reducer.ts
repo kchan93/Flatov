@@ -41,7 +41,6 @@ import {
   makeNoiseRecord,
   resolvePackMag,
   resolveReloadFastDrop,
-  resolveReloadPool,
   resolveReloadTactical,
   resolveShot,
   resolveUnloadMag,
@@ -530,8 +529,6 @@ function spawnCorpseForUnit(
     };
     delete unit.activeAmmoDefId;
     delete unit.activeMagItemId;
-    delete unit.poolLoadedAmmoDefId;
-    unit.poolLoadedCount = 0;
   } else {
     const tpl = ENEMY_TEMPLATE_LIST.find((t) => t.name === unit.name);
     if (tpl) {
@@ -1462,11 +1459,11 @@ function executeCommandInternal(
       }
 
       // Frag grenade resolution: distance falloff, vest armor mitigation + shred, limb damage, bleed/fracture RNG.
-      const baseDamage = Math.max(0, Math.trunc(def.damage ?? 55));
-      const outerPctBp = Math.max(1000, Math.min(10000, Math.trunc(def.outerDamagePctBp ?? 6500)));
-      const armorDmg = Math.max(0, Math.trunc(def.armorDamage ?? 20));
-      const bleedBp = Math.max(0, Math.min(10000, Math.trunc(def.bleedChanceBp ?? 4500)));
-      const fractureBp = Math.max(0, Math.min(10000, Math.trunc(def.fractureChanceBp ?? 2500)));
+      const baseDamage = Math.max(0, Math.trunc(def.damage ?? 90));
+      const outerPctBp = Math.max(1000, Math.min(10000, Math.trunc(def.outerDamagePctBp ?? 7500)));
+      const armorDmg = Math.max(0, Math.trunc(def.armorDamage ?? 30));
+      const bleedBp = Math.max(0, Math.min(10000, Math.trunc(def.bleedChanceBp ?? 6000)));
+      const fractureBp = Math.max(0, Math.min(10000, Math.trunc(def.fractureChanceBp ?? 3500)));
 
       for (const entry of targets) {
         const tUnit = entry.unit;
@@ -1481,7 +1478,7 @@ function executeCommandInternal(
           const vestDef = getArmorDef(tUnit.loadout.vest.defId);
           const curDur = Math.max(0, Math.trunc(tUnit.loadout.vest.durability ?? vestDef?.maxDurability ?? 0));
           if (vestDef && curDur > 0) {
-            const mitigationBp = Math.min(4000, vestDef.armorClass * 1000);
+            const mitigationBp = Math.min(2500, vestDef.armorClass * 600);
             dmg = Math.max(1, Math.floor((dmg * (10000 - mitigationBp)) / 10000));
             const nextDur = Math.max(0, curDur - armorDmg);
             appliedArmorDmg = curDur - nextDur;
@@ -1582,51 +1579,7 @@ function executeCommandInternal(
       return { ok: true };
     }
 
-    case 'RELOAD_POOL': {
-      if (state.rulesConfig.reloadMode !== 'pool') {
-        return { ok: false, error: 'RELOAD_POOL is only allowed in pool reload mode.' };
-      }
-      const found = findUnit(state, cmd.unitId);
-      if (!found || found.unit.status !== 'ACTIVE') {
-        return { ok: false, error: 'Unit not found or inactive.' };
-      }
-      const weapon = found.unit.loadout.weapon;
-      if (!weapon) {
-        return { ok: false, error: 'No weapon equipped.' };
-      }
-      const weaponDef = getWeaponDef(weapon.defId);
-      if (!weaponDef) {
-        return { ok: false, error: 'Unknown weapon definition.' };
-      }
-      const apCost = getReloadApCost('RELOAD_POOL', found.unit, weaponDef);
-      if (found.unit.ap < apCost) {
-        return { ok: false, error: `Insufficient AP to reload (need ${apCost}).` };
-      }
-      const res = resolveReloadPool(found.unit, weaponDef, cmd.ammoDefId);
-      if (!res.ok) {
-        return { ok: false, error: res.error ?? 'Reload failed.' };
-      }
-      res.unit.ap -= res.apCost;
-      if (found.isOperator) {
-        state.operators[found.index] = res.unit as OperatorState;
-      } else {
-        state.enemies[found.index] = res.unit as EnemyState;
-      }
-      events.push({
-        type: 'RELOAD_POOL_DONE',
-        unitId: res.unit.id,
-        ammoDefId: res.ammoDefId,
-        loadedCount: res.loadedCount,
-        apCost: res.apCost,
-      });
-      emitNoiseAndAlertEnemies(state, events, res.unit.pos, NOISE_RELOAD, 'reload_drop', res.unit.id);
-      return { ok: true };
-    }
-
     case 'RELOAD_TACTICAL': {
-      if (state.rulesConfig.reloadMode !== 'magazines') {
-        return { ok: false, error: 'RELOAD_TACTICAL is only allowed in magazines reload mode.' };
-      }
       const found = findUnit(state, cmd.unitId);
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
@@ -1669,9 +1622,6 @@ function executeCommandInternal(
     }
 
     case 'RELOAD_FAST_DROP': {
-      if (state.rulesConfig.reloadMode !== 'magazines') {
-        return { ok: false, error: 'RELOAD_FAST_DROP is only allowed in magazines reload mode.' };
-      }
       const found = findUnit(state, cmd.unitId);
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
@@ -1739,9 +1689,6 @@ function executeCommandInternal(
     }
 
     case 'PACK_MAG': {
-      if (state.rulesConfig.reloadMode !== 'magazines') {
-        return { ok: false, error: 'PACK_MAG is only allowed in magazines reload mode.' };
-      }
       const found = findUnit(state, cmd.unitId);
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
@@ -1774,9 +1721,6 @@ function executeCommandInternal(
     }
 
     case 'UNLOAD_MAG': {
-      if (state.rulesConfig.reloadMode !== 'magazines') {
-        return { ok: false, error: 'UNLOAD_MAG is only allowed in magazines reload mode.' };
-      }
       const found = findUnit(state, cmd.unitId);
       if (!found || found.unit.status !== 'ACTIVE') {
         return { ok: false, error: 'Unit not found or inactive.' };
@@ -1906,27 +1850,6 @@ function executeCommandInternal(
         'reload_drop',
         found.unit.id
       );
-      return { ok: true };
-    }
-
-    case 'SET_ACTIVE_AMMO': {
-      if (state.rulesConfig.reloadMode !== 'pool') {
-        return { ok: false, error: 'SET_ACTIVE_AMMO is only allowed in pool reload mode.' };
-      }
-      const found = findUnit(state, cmd.unitId);
-      if (!found || found.unit.status !== 'ACTIVE') {
-        return { ok: false, error: 'Unit not found or inactive.' };
-      }
-      const weapon = found.unit.loadout.weapon;
-      if (weapon && !isAmmoCompatibleWithWeapon(cmd.ammoDefId, weapon.defId)) {
-        return { ok: false, error: `Ammo ${cmd.ammoDefId} is not compatible with ${weapon.defId}.` };
-      }
-      found.unit.activeAmmoDefId = cmd.ammoDefId;
-      events.push({
-        type: 'ACTIVE_AMMO_SET',
-        unitId: found.unit.id,
-        ammoDefId: cmd.ammoDefId,
-      });
       return { ok: true };
     }
 
@@ -2097,8 +2020,6 @@ function executeCommandInternal(
         droppedItem = op.loadout.weapon;
         op.loadout.weapon = null;
         delete op.activeMagItemId;
-        delete op.poolLoadedAmmoDefId;
-        op.poolLoadedCount = 0;
       } else if (op.loadout.helmet?.id === cmd.itemId) {
         droppedItem = op.loadout.helmet;
         op.loadout.helmet = null;
@@ -2303,42 +2224,11 @@ function executeCommandInternal(
       }
 
       if (cmd.slot === 'weapon') {
-        const chambered = Math.max(0, Math.trunc(op.poolLoadedCount ?? 0));
-        if (
-          chambered > 0 &&
-          op.poolLoadedAmmoDefId &&
-          !isAmmoCompatibleWithWeapon(op.poolLoadedAmmoDefId, newItem.defId)
-        ) {
-          const tempAmmo: ItemInstance = {
-            id: 'tmp_chambered',
-            defId: op.poolLoadedAmmoDefId,
-            quantity: chambered,
-          };
-          if (canFitItemInRig(op.loadout, tempAmmo, chambered, op.perks)) {
-            state.nextItemSeq = addAmmoToStacks(
-              op.loadout.ammoPool,
-              op.poolLoadedAmmoDefId,
-              chambered,
-              state.nextItemSeq
-            );
-          } else {
-            const retStack = createItemInstance(op.poolLoadedAmmoDefId, state.nextItemSeq, {
-              quantity: chambered,
-              carrierOperatorId: op.id,
-            });
-            state.nextItemSeq++;
-            state.squadLoot.push(retStack);
-          }
-          delete op.poolLoadedAmmoDefId;
-          op.poolLoadedCount = 0;
-        }
         if (op.activeAmmoDefId && !isAmmoCompatibleWithWeapon(op.activeAmmoDefId, newItem.defId)) {
           delete op.activeAmmoDefId;
         }
         delete op.activeMagItemId;
-        if (state.rulesConfig.reloadMode === 'magazines') {
-          refreshRaidOperatorActiveMag(op);
-        }
+        refreshRaidOperatorActiveMag(op);
       }
 
       op.ap -= EQUIP_RAID_ITEM_AP_COST;
@@ -2670,6 +2560,34 @@ function executeCommandInternal(
         'power_switch',
         found.unit.id
       );
+      return { ok: true };
+    }
+
+    case 'END_RAID_EARLY': {
+      if (cmd.outcome !== 'extract' && cmd.outcome !== 'mia') {
+        return { ok: false, error: `Invalid early raid outcome: ${String(cmd.outcome)}` };
+      }
+      for (const op of state.operators) {
+        if (op.status !== 'ACTIVE') {
+          continue;
+        }
+        op.overwatch = clearOverwatchState();
+        if (cmd.outcome === 'extract') {
+          op.status = 'EXTRACTED';
+          events.push({
+            type: 'OPERATOR_EXTRACTED',
+            unitId: op.id,
+            extractId: 'test_early_extract',
+          });
+        } else {
+          op.status = 'MIA';
+          events.push({
+            type: 'OPERATOR_MIA',
+            unitId: op.id,
+          });
+        }
+      }
+      finalizeRaidIfNoActiveOperators(state, events);
       return { ok: true };
     }
 

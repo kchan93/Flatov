@@ -79,8 +79,6 @@ export interface BaseUnitState {
   status: UnitStatus;
   activeAmmoDefId?: ItemDefId;
   activeMagItemId?: ItemInstanceId;
-  poolLoadedAmmoDefId?: ItemDefId;
-  poolLoadedCount?: number;
   kills?: number;
 }
 

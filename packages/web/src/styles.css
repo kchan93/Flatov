@@ -1054,6 +1054,28 @@ select:focus-visible,
   flex-wrap: wrap;
 }
 
+.topbar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.topbar-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 176px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-steel);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-panel);
+}
+
 .turn-badge {
   display: inline-flex;
   align-items: center;

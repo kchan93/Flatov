@@ -31,7 +31,6 @@ import type {
   ItemInstanceId,
   LootContainer,
   OperatorState,
-  ReloadMode,
 } from '@flatov/sim';
 import {
   getCategoryTag,
@@ -42,7 +41,6 @@ import {
 export interface LootDrawerProps {
   open: boolean;
   isInline?: boolean;
-  reloadMode: ReloadMode;
   operators: OperatorState[];
   activeOperatorId: EntityId | null;
   squadLoot: ItemInstance[];
@@ -146,7 +144,6 @@ function readDragPayload(e: React.DragEvent<HTMLElement>): RaidLootDragPayload |
 export const LootDrawer: React.FC<LootDrawerProps> = ({
   open,
   isInline = false,
-  reloadMode,
   operators,
   activeOperatorId,
   squadLoot,
@@ -594,7 +591,6 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                   rigEligible &&
                   canFitItemInRig(activeOp.loadout, item, undefined, activeOp.perks);
                 const isLoadedMag =
-                  reloadMode === 'magazines' &&
                   getMagDef(item.defId) !== undefined &&
                   (item.loadedCount ?? 0) > 0;
                 const slotSize = getItemSlotSize(item);
@@ -807,8 +803,7 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                     const isCompat =
                       activeWeaponDef !== undefined &&
                       isMagCompatibleWithWeapon(mag.defId, activeWeaponDef.id);
-                    const isActiveMag =
-                      reloadMode === 'magazines' && activeOp.activeMagItemId === mag.id;
+                    const isActiveMag = activeOp.activeMagItemId === mag.id;
                     const canMoveToPack = canFitItemInBackpack(
                       activeOp.id,
                       activeOp.loadout,
@@ -843,7 +838,7 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
                           </span>
                         </div>
                         <div className="slot-actions">
-                          {reloadMode === 'magazines' && loadedCount > 0 && (
+                          {loadedCount > 0 && (
                             <button
                               type="button"
                               className="tac-btn tac-btn-sm tac-btn-danger"

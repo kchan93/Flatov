@@ -49,7 +49,6 @@ import type {
   ModSlot,
   OperatorRosterEntry,
   PerkId,
-  ReloadMode,
 } from '@flatov/sim';
 import { MiniLimbSvg } from '../raid/LimbDoll';
 import {
@@ -73,7 +72,6 @@ export interface ArmoryWorkspaceProps {
   getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
   getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
   onSelectOperator: (operatorId: EntityId) => void;
-  onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
   onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
   onLoadMag: (
@@ -157,7 +155,6 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   getArmorItemRepairCost,
   getOperatorRepairCost: _getOperatorRepairCost,
   onSelectOperator,
-  onSetReloadMode,
   onAutoPackMags,
   onUnloadMag,
   onLoadMag,
@@ -219,11 +216,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   const nextApGain = nextLv ? getLevelBonuses(nextLv).maxApBonus - levelBonuses.maxApBonus : 0;
   const unspentPerksCount = getUnspentPerkTiers(selectedOp.level, selectedOp.perks).length;
 
-  const weightG = getLoadoutWeightG(
-    selectedOp.loadout,
-    campaign.reloadMode === 'pool' ? selectedOp.poolLoadedAmmoDefId : undefined,
-    campaign.reloadMode === 'pool' ? selectedOp.poolLoadedCount : 0
-  );
+  const weightG = getLoadoutWeightG(selectedOp.loadout);
   const maxWeightG = getOperatorMaxCarryCapacityG(
     selectedOp.role,
     selectedOp.level,
@@ -739,11 +732,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
               slot,
               label: 'Mag',
               shortValue: activeMagDef?.shortName ?? `Std ${weaponDef.magCapacity}rd`,
-              occupied: Boolean(
-                campaign.reloadMode === 'magazines'
-                  ? selectedOp.activeMagItemId
-                  : weapon.attachedMods?.magazine
-              ),
+              occupied: Boolean(selectedOp.activeMagItemId),
             };
           }
           const modItem = weapon.attachedMods?.[slot];
@@ -761,44 +750,21 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
 
   return (
     <section className="armory-root" aria-label="Squad armory and stash">
-      {/* Compact Reload Mode Toolbar */}
+      {/* Compact Loadout Toolbar */}
       <div className="loadout-toolbar tac-panel">
         <div className="reload-mode-box">
-          <span className="tac-section-title">Reload Mode</span>
-          <div className="tac-segmented" role="group" aria-label="Reload mode">
-            <button
-              type="button"
-              className={campaign.reloadMode === 'pool' ? 'active' : undefined}
-              aria-pressed={campaign.reloadMode === 'pool'}
-              onClick={() => onSetReloadMode('pool')}
-            >
-              Pool
-            </button>
-            <button
-              type="button"
-              className={campaign.reloadMode === 'magazines' ? 'active' : undefined}
-              aria-pressed={campaign.reloadMode === 'magazines'}
-              onClick={() => onSetReloadMode('magazines')}
-            >
-              Magazines
-            </button>
-          </div>
           <span className="reload-tooltip">
-            {campaign.reloadMode === 'pool'
-              ? 'Simplified Pool: reload from loose carried rounds. Click any slot to filter Stash.'
-              : 'Physical Magazines: track rig mags, choose ammo per mag, and insert/swap mags.'}
+            Physical Magazines · Click any slot to filter Stash · Drag gear to equip or stash.
           </span>
         </div>
 
-        {campaign.reloadMode === 'magazines' && (
-          <button
-            type="button"
-            className="tac-btn tac-btn-cyan"
-            onClick={() => onAutoPackMags(undefined)}
-          >
-            Auto-Pack All
-          </button>
-        )}
+        <button
+          type="button"
+          className="tac-btn tac-btn-cyan"
+          onClick={() => onAutoPackMags(undefined)}
+        >
+          Auto-Pack All
+        </button>
       </div>
 
       {/* 3-Column Tarkov Armory Layout */}
@@ -1235,15 +1201,13 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                     Rig &amp; Pockets ({rigSpace.usedSlots}/{rigSpace.maxSlots}s)
                   </span>
                   <div className="slot-actions" onClick={(e) => e.stopPropagation()}>
-                    {campaign.reloadMode === 'magazines' && (
-                      <button
-                        type="button"
-                        className="tac-btn tac-btn-sm tac-btn-cyan"
-                        onClick={() => onAutoPackMags(selectedOp.id)}
-                      >
-                        Auto-Pack
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm tac-btn-cyan"
+                      onClick={() => onAutoPackMags(selectedOp.id)}
+                    >
+                      Auto-Pack
+                    </button>
                     <button
                       type="button"
                       className="tac-btn tac-btn-sm"
@@ -1271,9 +1235,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                       const loadedAmmo = mag.loadedAmmoDefId
                         ? getAmmoDef(mag.loadedAmmoDefId)
                         : undefined;
-                      const isActive =
-                        campaign.reloadMode === 'magazines' &&
-                        selectedOp.activeMagItemId === mag.id;
+                      const isActive = selectedOp.activeMagItemId === mag.id;
                       const isCompatWithWeapon =
                         weaponDef !== undefined &&
                         isMagCompatibleWithWeapon(mag.defId, weaponDef.id);
@@ -1337,18 +1299,15 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                               </span>
                             </div>
                             <div className="slot-actions">
-                              {campaign.reloadMode === 'magazines' &&
-                                weapon &&
-                                isCompatWithWeapon &&
-                                !isActive && (
-                                  <button
-                                    type="button"
-                                    className="tac-btn tac-btn-sm tac-btn-primary"
-                                    onClick={() => onAttachMod(selectedOp.id, mag.id, weapon.id)}
-                                  >
-                                    Insert
-                                  </button>
-                                )}
+                              {weapon && isCompatWithWeapon && !isActive && (
+                                <button
+                                  type="button"
+                                  className="tac-btn tac-btn-sm tac-btn-primary"
+                                  onClick={() => onAttachMod(selectedOp.id, mag.id, weapon.id)}
+                                >
+                                  Insert
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="tac-btn tac-btn-sm"
@@ -1658,12 +1617,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                 const modDefItem = def.category === 'mod' ? getModDef(rep.defId) : undefined;
                 const replacesExisting =
                   (modDefItem && Boolean(weapon?.attachedMods?.[modDefItem.slot])) ||
-                  (def.category === 'magazine' &&
-                    Boolean(
-                      campaign.reloadMode === 'magazines'
-                        ? selectedOp.activeMagItemId
-                        : weapon?.attachedMods?.magazine
-                    ));
+                  (def.category === 'magazine' && Boolean(selectedOp.activeMagItemId));
                 const isRigEligible =
                   def.category === 'magazine' ||
                   def.category === 'ammo' ||
@@ -1730,7 +1684,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                             className="tac-btn tac-btn-sm tac-btn-cyan"
                             onClick={() => handleQuickStashPrimaryAction(rep)}
                           >
-                            {canAttachMag && campaign.reloadMode === 'magazines'
+                            {canAttachMag
                               ? 'Insert'
                               : replacesExisting
                                 ? 'Swap'
@@ -1770,7 +1724,6 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
         operatorName={selectedOp.name}
         weapon={weapon}
         stash={campaign.stash}
-        reloadMode={campaign.reloadMode}
         rigMags={selectedOp.loadout.rigMags}
         activeMagItemId={selectedOp.activeMagItemId}
         onAttachMod={onAttachMod}

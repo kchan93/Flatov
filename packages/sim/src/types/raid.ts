@@ -106,7 +106,6 @@ export type RaidCommand =
   | { type: 'SHOOT'; unitId: EntityId; targetId: EntityId; mode: FireMode }
   | { type: 'THROW_GRENADE'; unitId: EntityId; itemId: ItemInstanceId; targetPos: Vec3 }
   | { type: 'SET_OVERWATCH'; unitId: EntityId; facing: Vec2 }
-  | { type: 'RELOAD_POOL'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'RELOAD_TACTICAL'; unitId: EntityId; magItemId?: ItemInstanceId }
   | { type: 'RELOAD_FAST_DROP'; unitId: EntityId; magItemId?: ItemInstanceId }
   | {
@@ -120,7 +119,6 @@ export type RaidCommand =
       unitId: EntityId;
       magItemId: ItemInstanceId;
     }
-  | { type: 'SET_ACTIVE_AMMO'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'SEARCH_CONTAINER'; unitId: EntityId; containerId: EntityId }
   | {
       type: 'TAKE_ITEM';
@@ -157,6 +155,7 @@ export type RaidCommand =
       targetLimb?: LimbZone;
     }
   | { type: 'ACTIVATE_POWER_SWITCH'; unitId: EntityId }
+  | { type: 'END_RAID_EARLY'; outcome: 'extract' | 'mia' }
   | { type: 'END_TURN' };
 
 export type RaidEvent =
@@ -226,13 +225,6 @@ export type RaidEvent =
   | { type: 'OVERWATCH_SET'; unitId: EntityId; facing: Vec2; reservedAp: number }
   | { type: 'OVERWATCH_TRIGGERED'; unitId: EntityId; targetId: EntityId; mode: FireMode }
   | {
-      type: 'RELOAD_POOL_DONE';
-      unitId: EntityId;
-      ammoDefId: ItemDefId;
-      loadedCount: number;
-      apCost: number;
-    }
-  | {
       type: 'RELOAD_TACTICAL_DONE';
       unitId: EntityId;
       newMagItemId: ItemInstanceId;
@@ -266,7 +258,6 @@ export type RaidEvent =
       roundsRemoved: number;
       apCost: number;
     }
-  | { type: 'ACTIVE_AMMO_SET'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'NOISE_EMITTED'; noise: NoiseEventRecord }
   | {
       type: 'CONTAINER_SEARCHED';
