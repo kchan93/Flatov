@@ -11,6 +11,7 @@ import {
   getReloadApCost,
   getRoleDef,
   getShotApCost,
+  getThrowableDef,
   getUnloadMagApCost,
   getWeaponDef,
   getWeaponMagCapacity,
@@ -27,6 +28,7 @@ import type {
   LootContainer,
   OperatorState,
   RaidState,
+  ThrowPreview,
   Vec2,
   Vec3,
 } from '@flatov/sim';
@@ -43,6 +45,8 @@ export interface ActionDockProps {
   sprintMode: boolean;
   selectedFireMode: FireMode;
   overwatchArmed: boolean;
+  armedThrowItemId?: ItemInstanceId | null;
+  throwPreview?: ThrowPreview | null;
   selectedMedLimb?: LimbZone | null;
   lootDrawerOpen: boolean;
   disabled?: boolean;
@@ -50,6 +54,9 @@ export interface ActionDockProps {
   onSelectFireMode: (mode: FireMode) => void;
   onToggleOverwatchArmed: () => void;
   onSetOverwatch: (facing: Vec2) => void;
+  onArmThrowItem?: (itemId: ItemInstanceId | null) => void;
+  onConfirmThrow?: () => void;
+  onCancelThrow?: () => void;
   onReloadPool: (ammoDefId: ItemDefId) => void;
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
@@ -124,6 +131,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   sprintMode,
   selectedFireMode,
   overwatchArmed,
+  armedThrowItemId = null,
+  throwPreview = null,
   selectedMedLimb = null,
   lootDrawerOpen,
   disabled = false,
@@ -131,6 +140,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onSelectFireMode,
   onToggleOverwatchArmed,
   onSetOverwatch,
+  onArmThrowItem,
+  onConfirmThrow,
+  onCancelThrow,
   onReloadPool,
   onReloadTactical,
   onReloadFastDrop,
@@ -147,6 +159,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   const [confirmEndTurn, setConfirmEndTurn] = useState(false);
   const [showReloadPicker, setShowReloadPicker] = useState<'tac' | 'drop' | 'pack' | 'unload' | null>(null);
   const [showMedPicker, setShowMedPicker] = useState(false);
+  const [showThrowPicker, setShowThrowPicker] = useState(false);
   const [selectedPoolAmmoId, setSelectedPoolAmmoId] = useState<ItemDefId>('');
   const [selectedPackAmmoId, setSelectedPackAmmoId] = useState<ItemDefId>('');
 
@@ -161,6 +174,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   useEffect(() => {
     setShowReloadPicker(null);
     setShowMedPicker(false);
+    setShowThrowPicker(false);
   }, [operator?.id]);
 
   const reloadMode = raidState.rulesConfig.reloadMode;
@@ -220,6 +234,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           (item) => item.carrierOperatorId === operator.id && getMedDef(item.defId) !== undefined
         ),
       ].filter((m) => (m.charges ?? getMedDef(m.defId)?.charges ?? 0) > 0)
+    : [];
+
+  const carriedThrowables = operator
+    ? [
+        ...(operator.loadout.throwables ?? []),
+        ...raidState.squadLoot.filter(
+          (item) =>
+            item.carrierOperatorId === operator.id && getThrowableDef(item.defId) !== undefined
+        ),
+      ]
     : [];
 
   const opActive = operator !== null && operator.status === 'ACTIVE' && !disabled;
@@ -411,6 +435,96 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                 </button>
               )
             )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className={`dock-btn${armedThrowItemId || showThrowPicker ? ' active' : ''}`}
+          disabled={!opActive || carriedThrowables.length === 0 || !onArmThrowItem}
+          aria-pressed={Boolean(armedThrowItemId)}
+          title={
+            carriedThrowables.length === 0
+              ? 'No grenades in rig or pack'
+              : 'Throw frag, smoke, or flashbang grenade'
+          }
+          onClick={() => {
+            if (armedThrowItemId) {
+              onCancelThrow?.();
+              return;
+            }
+            setShowThrowPicker((open) => !open);
+          }}
+        >
+          <span>{armedThrowItemId ? 'Cancel Throw' : `Throw (${carriedThrowables.length})`}</span>
+          <span className="dock-btn-sub">
+            {armedThrowItemId ? 'TAP TILE TO AIM' : 'FRAG · SMOKE · FLASH'}
+          </span>
+        </button>
+
+        {showThrowPicker && !armedThrowItemId && carriedThrowables.length > 0 && (
+          <div className="dock-popover" aria-label="Select throwable grenade">
+            {carriedThrowables.map((item) => {
+              const tDef = getThrowableDef(item.defId);
+              if (!tDef) return null;
+              const lowAp = (operator?.ap ?? 0) < tDef.apCost;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`tac-btn tac-btn-sm ${
+                    tDef.kind === 'frag'
+                      ? 'tac-btn-danger'
+                      : tDef.kind === 'smoke'
+                        ? 'tac-btn-cyan'
+                        : 'tac-btn-primary'
+                  }`}
+                  disabled={!opActive || lowAp}
+                  onClick={() => {
+                    onArmThrowItem?.(item.id);
+                    setShowThrowPicker(false);
+                  }}
+                >
+                  {tDef.shortName} · {tDef.apCost} AP · R{tDef.rangeTiles}t
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {armedThrowItemId && (
+          <div className="dock-popover" aria-label="Throw targeting controls">
+            <span className="slot-item-sub mono">
+              {throwPreview
+                ? throwPreview.ok
+                  ? `Target (${throwPreview.targetPos.x},${throwPreview.targetPos.y}) · ${throwPreview.distanceTiles}t · ${throwPreview.apCost} AP`
+                  : throwPreview.reason ?? 'Invalid target'
+                : 'Tap a tile on the map to aim grenade.'}
+            </span>
+            {throwPreview &&
+              throwPreview.friendlyFireUnitIds.length > 0 &&
+              (throwPreview.kind === 'frag' || throwPreview.kind === 'flash') && (
+                <span className="tac-pill tac-pill-crimson">
+                  FRIENDLY FIRE: {throwPreview.friendlyFireUnitIds.length}
+                </span>
+              )}
+            <div className="dock-grid-2">
+              <button
+                type="button"
+                className="tac-btn tac-btn-sm tac-btn-primary"
+                disabled={!opActive || !throwPreview?.ok || !onConfirmThrow}
+                onClick={() => onConfirmThrow?.()}
+              >
+                Confirm Throw
+              </button>
+              <button
+                type="button"
+                className="tac-btn tac-btn-sm"
+                onClick={() => onCancelThrow?.()}
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
       </div>

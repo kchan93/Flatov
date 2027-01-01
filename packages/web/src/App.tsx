@@ -27,8 +27,12 @@ export function App() {
         getSellPrice={ctrl.getSellPrice}
         getOperatorHealCost={ctrl.getOperatorHealCost}
         squadHealCost={ctrl.squadHealCost}
+        getArmorItemRepairCost={ctrl.getArmorItemRepairCost}
+        getOperatorRepairCost={ctrl.getOperatorRepairCost}
+        squadArmorRepairCost={ctrl.squadArmorRepairCost}
         onDeployRaid={ctrl.deployRaid}
         onSetRaidSeed={ctrl.setRaidSeed}
+        onSetRaidZone={ctrl.setRaidZone}
         onRerollRaidSeed={ctrl.rerollRaidSeed}
         onSetReloadMode={ctrl.setReloadMode}
         onAutoPackMags={ctrl.autoPackMags}
@@ -44,6 +48,8 @@ export function App() {
         onSellItem={ctrl.sellItem}
         onClinicHealOperator={ctrl.clinicHealOperator}
         onClinicHealAll={ctrl.clinicHealAll}
+        onRepairArmor={ctrl.repairArmor}
+        onRepairAllArmor={ctrl.repairAllArmor}
         onClaimContract={ctrl.claimContract}
         onSelectPerk={ctrl.selectPerk}
         onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
@@ -129,6 +135,8 @@ export function App() {
           sprintMode={ctrl.sprintMode}
           selectedFireMode={ctrl.selectedFireMode}
           overwatchArmed={ctrl.overwatchArmed}
+          armedThrowItemId={ctrl.armedThrowItemId}
+          throwPreview={ctrl.throwPreview}
           shotPreview={ctrl.shotPreview}
           lootDrawerOpen={ctrl.lootDrawerOpen}
           activeContainerId={ctrl.activeContainerId}
@@ -141,6 +149,9 @@ export function App() {
           onSelectFireMode={ctrl.selectFireMode}
           onToggleOverwatchArmed={ctrl.toggleOverwatchArmed}
           onSetOverwatch={ctrl.setOverwatch}
+          onArmThrowItem={ctrl.armThrowItem}
+          onConfirmThrow={ctrl.confirmThrow}
+          onCancelThrow={ctrl.cancelThrow}
           onReloadPool={ctrl.reloadPool}
           onReloadTactical={ctrl.reloadTactical}
           onReloadFastDrop={ctrl.reloadFastDrop}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { getUnspentPerkTiers } from '@flatov/sim';
+import { RAID_ZONE_LIST, getUnspentPerkTiers } from '@flatov/sim';
 import type {
   CampaignState,
   Credits,
@@ -12,6 +12,7 @@ import type {
   ModSlot,
   OperatorRosterEntry,
   PerkId,
+  RaidZoneId,
   ReloadMode,
 } from '@flatov/sim';
 import { ArmoryWorkspace } from './ArmoryWorkspace';
@@ -26,8 +27,12 @@ export interface HideoutScreenProps {
   getSellPrice?: (item: ItemInstance) => Credits;
   getOperatorHealCost?: (entry: OperatorRosterEntry) => Credits;
   squadHealCost?: Credits;
+  getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
+  getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
+  squadArmorRepairCost?: Credits;
   onDeployRaid: () => void;
   onSetRaidSeed: (seed: string) => void;
+  onSetRaidZone?: (zoneId: RaidZoneId) => void;
   onRerollRaidSeed: () => void;
   onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
@@ -54,6 +59,8 @@ export interface HideoutScreenProps {
   onSellItem: (itemId: ItemInstanceId) => void;
   onClinicHealOperator: (operatorId: EntityId) => void;
   onClinicHealAll: () => void;
+  onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
+  onRepairAllArmor?: () => void;
   onClaimContract: () => void;
   onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onClaimEmergencyGrant: () => void;
@@ -67,8 +74,12 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   getSellPrice,
   getOperatorHealCost,
   squadHealCost,
+  getArmorItemRepairCost,
+  getOperatorRepairCost,
+  squadArmorRepairCost,
   onDeployRaid,
   onSetRaidSeed,
+  onSetRaidZone,
   onRerollRaidSeed,
   onSetReloadMode,
   onAutoPackMags,
@@ -85,6 +96,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onSellItem,
   onClinicHealOperator,
   onClinicHealAll,
+  onRepairArmor,
+  onRepairAllArmor,
   onClaimContract,
   onSelectPerk,
   onClaimEmergencyGrant,
@@ -177,6 +190,26 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           >
             {campaign.reloadMode === 'magazines' ? 'MAGAZINES' : 'POOL'}
           </span>
+
+          <div className="tac-segmented" role="group" aria-label="Raid zone">
+            {RAID_ZONE_LIST.map((zone) => {
+              const activeZoneId = campaign.selectedZoneId ?? 'depot';
+              const isSelected = activeZoneId === zone.id;
+              return (
+                <button
+                  key={zone.id}
+                  type="button"
+                  className={isSelected ? 'active' : undefined}
+                  aria-pressed={isSelected}
+                  disabled={!onSetRaidZone}
+                  title={zone.description}
+                  onClick={() => onSetRaidZone?.(zone.id)}
+                >
+                  {zone.shortName} T{zone.tier}
+                </button>
+              );
+            })}
+          </div>
 
           <div className="seed-control" role="group" aria-label="Raid seed controls">
             <label htmlFor="raid-seed-input" className="sr-only">
@@ -289,6 +322,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           <ArmoryWorkspace
             campaign={campaign}
             selectedOperatorId={selectedOperatorId}
+            getArmorItemRepairCost={getArmorItemRepairCost}
+            getOperatorRepairCost={getOperatorRepairCost}
             onSelectOperator={setSelectedOperatorId}
             onSetReloadMode={onSetReloadMode}
             onAutoPackMags={onAutoPackMags}
@@ -302,6 +337,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onDetachMod={onDetachMod}
             onSelectPerk={onSelectPerk}
             onQuickUseMed={onQuickUseMed}
+            onRepairArmor={onRepairArmor}
           />
         )}
 
@@ -311,10 +347,15 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             getSellPrice={getSellPrice}
             getOperatorHealCost={getOperatorHealCost}
             squadHealCost={squadHealCost}
+            getArmorItemRepairCost={getArmorItemRepairCost}
+            getOperatorRepairCost={getOperatorRepairCost}
+            squadArmorRepairCost={squadArmorRepairCost}
             onBuyOffer={onBuyOffer}
             onSellItem={onSellItem}
             onClinicHealOperator={onClinicHealOperator}
             onClinicHealAll={onClinicHealAll}
+            onRepairArmor={onRepairArmor}
+            onRepairAllArmor={onRepairAllArmor}
             onClaimContract={onClaimContract}
           />
         )}

@@ -271,6 +271,12 @@ export class RaidAnimator {
         return 160;
       case 'UNIT_STAGGERED':
         return 150;
+      case 'GRENADE_THROWN':
+        return 320;
+      case 'GRENADE_HIT_UNIT':
+        return 160;
+      case 'SMOKE_DEPLOYED':
+        return 180;
       default:
         return 0;
     }
@@ -516,6 +522,70 @@ export class RaidAnimator {
       case 'ENEMY_SPOTTED': {
         const pt = this.anchors.getTileScreenPos(ev.pos);
         this.spawnPopup(pt.sx, pt.sy - 36, 'SPOTTED!', PALETTE.overlay.overwatch, 760);
+        break;
+      }
+      case 'GRENADE_THROWN': {
+        const fromPt = this.anchors.getTileScreenPos(ev.from);
+        const toPt = this.anchors.getTileScreenPos(ev.targetPos);
+        const color =
+          ev.throwableKind === 'frag'
+            ? 0xf97316
+            : ev.throwableKind === 'flash'
+              ? 0xfef08a
+              : 0xcbd5e1;
+        this.spawnTracer(fromPt.sx, fromPt.sy - 16, toPt.sx, toPt.sy, false);
+        this.spawnRipple(
+          toPt.sx,
+          toPt.sy,
+          ev.throwableKind === 'smoke' ? 2.2 : 2.8,
+          color,
+          ev.throwableKind === 'frag' ? 580 : 480,
+          0.85,
+          ev.throwableKind === 'frag' ? 3.2 : 2.2
+        );
+        const text =
+          ev.throwableKind === 'frag'
+            ? 'BOOM!'
+            : ev.throwableKind === 'flash'
+              ? 'FLASH!'
+              : 'SMOKE';
+        this.spawnPopup(toPt.sx, toPt.sy - 34, text, color, 820);
+        if (ev.throwableKind === 'frag') {
+          this.triggerShake(7.5, 260);
+        } else if (ev.throwableKind === 'flash') {
+          this.triggerShake(4.0, 180);
+        }
+        break;
+      }
+      case 'GRENADE_HIT_UNIT': {
+        const pt = this.getUnitScreen(ev.targetId);
+        if (pt) {
+          if (ev.throwableKind === 'flash') {
+            const label = ev.overwatchCleared
+              ? `FLASHED -${ev.staggerApPenalty} AP · OW`
+              : `FLASHED -${ev.staggerApPenalty} AP`;
+            this.spawnPopup(pt.sx, pt.sy - 44, label, 0xfacc15, 920);
+          } else {
+            this.spawnPopup(
+              pt.sx,
+              pt.sy - 40,
+              ev.targetKilled ? `BLAST -${ev.damage} KIA` : `BLAST -${ev.damage}`,
+              0xef4444,
+              920
+            );
+            if (ev.bleedApplied) {
+              this.spawnPopup(pt.sx, pt.sy - 54, 'BLEED', PALETTE.overlay.bleed, 920);
+            }
+            if (ev.fractureApplied) {
+              this.spawnPopup(pt.sx, pt.sy - 68, 'FRACTURE', PALETTE.overlay.fracture, 920);
+            }
+          }
+        }
+        break;
+      }
+      case 'SMOKE_DEPLOYED': {
+        const pt = this.anchors.getTileScreenPos(ev.center);
+        this.spawnRipple(pt.sx, pt.sy, 2.0, 0xe2e8f0, 520, 0.55, 2.0);
         break;
       }
       default:

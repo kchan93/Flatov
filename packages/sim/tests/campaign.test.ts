@@ -8,6 +8,7 @@ import {
   MED_DEFS,
   MOD_DEFS,
   RIG_DEFS,
+  THROWABLE_DEFS,
   WEAPON_DEFS,
   getBackpackCapacitySlots,
   getItemInstanceWeightG,
@@ -34,8 +35,13 @@ import {
   createInitialContract,
   createInitialTraderOffers,
   createItemInstance,
+  evaluateContractCompletion,
+  getArmorRepairCost,
+  getArmorRepairRatePerPoint,
   getClinicHealCost,
   getItemSellPrice,
+  getOperatorArmorRepairCost,
+  getSquadArmorRepairCost,
   getSquadClinicHealCost,
   isEmergencyGrantEligible,
   sanitizeCampaignState,
@@ -73,6 +79,9 @@ function collectAllItemIds(state: CampaignState): string[] {
       push(item);
     }
     for (const item of op.loadout.rigMags) {
+      push(item);
+    }
+    for (const item of op.loadout.throwables ?? []) {
       push(item);
     }
   }
@@ -142,11 +151,13 @@ describe('campaign factory', () => {
     expect(campaign.contract.rewardCredits).toBe(4500);
     expect(campaign.contract.rewardItemDefId).toBe('arm_c4_heavy');
 
-    // Contract alternation
+    // Contract rotation
     expect(createInitialContract(2).rewardItemDefId).toBe('mod_suppressor');
-    expect(createInitialContract(3).rewardItemDefId).toBe('arm_c4_heavy');
+    expect(createInitialContract(3).rewardItemDefId).toBe('hlm_c4_altyn');
+    expect(createInitialContract(4).rewardItemDefId).toBe('wpn_an94');
+    expect(createInitialContract(5).rewardItemDefId).toBe('rig_assault');
 
-    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, rig, backpack, and med
+    // Trader stocks every weapon, ammo, mag, mod, vest, helmet, rig, backpack, med, and throwable
     const expectedOfferCount =
       WEAPON_DEFS.length +
       AMMO_DEFS.length +
@@ -155,7 +166,8 @@ describe('campaign factory', () => {
       ARMOR_DEFS.length +
       RIG_DEFS.length +
       BACKPACK_DEFS.length +
-      MED_DEFS.length;
+      MED_DEFS.length +
+      THROWABLE_DEFS.length;
     const offers = createInitialTraderOffers();
     expect(offers.length).toBe(expectedOfferCount);
     expect(campaign.traderOffers.length).toBe(expectedOfferCount);
@@ -554,7 +566,7 @@ describe('trader, clinic, and contract economy', () => {
     expect(claim2.ok).toBe(true);
     expect(claim2.nextState.stash.some((i) => i.defId === 'mod_suppressor')).toBe(true);
     expect(claim2.nextState.contract.id).toBe('contract_3');
-    expect(claim2.nextState.contract.rewardItemDefId).toBe('arm_c4_heavy');
+    expect(claim2.nextState.contract.rewardItemDefId).toBe('hlm_c4_altyn');
   });
 });
 
@@ -878,7 +890,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1097,7 +1109,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1196,7 +1208,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(4);
+    expect(migrated.version).toBe(5);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1363,5 +1375,224 @@ describe('magazines as weapon attachments', () => {
     expect(rflPool.loadout.weapon!.attachedMods!.magazine!.id).toBe(mag45.id);
     expect(getWeaponMagCapacity(rflPool.loadout.weapon)).toBe(45);
     expect(rflPool.poolLoadedCount).toBe(45);
+  });
+});
+
+describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration', () => {
+  it('computes armor repair rates and repairs stash, single operator, and full squad with guards', () => {
+    expect(getArmorRepairRatePerPoint(2)).toBe(12);
+    expect(getArmorRepairRatePerPoint(3)).toBe(22);
+    expect(getArmorRepairRatePerPoint(4)).toBe(35);
+
+    let state = createInitialCampaign();
+    const op0 = state.roster[0]!;
+    const op1 = state.roster[1]!;
+
+    // Full-durability armor costs 0 and rejects repair
+    expect(getArmorRepairCost(op0.loadout.vest)).toBe(0);
+    expect(
+      stepCampaign(state, { type: 'REPAIR_ARMOR', itemId: op0.loadout.vest!.id }).ok
+    ).toBe(false);
+
+    // Non-armor item rejected
+    expect(
+      stepCampaign(state, { type: 'REPAIR_ARMOR', itemId: op0.loadout.weapon!.id }).ok
+    ).toBe(false);
+
+    // Damage op0 vest (C2, -10 dur = 120), op1 helmet (C2, -5 dur = 60), and stash vest (C2, -20 dur = 240)
+    const vestMax = op0.loadout.vest!.maxDurability ?? 45;
+    op0.loadout.vest!.durability = vestMax - 10;
+    const helmMax = op1.loadout.helmet!.maxDurability ?? 35;
+    op1.loadout.helmet!.durability = helmMax - 5;
+    const stashVest = state.stash.find((i) => i.defId === 'arm_c2_light')!;
+    const stashVestMax = stashVest.maxDurability ?? 45;
+    stashVest.durability = stashVestMax - 20;
+
+    expect(getArmorRepairCost(op0.loadout.vest)).toBe(120);
+    expect(getOperatorArmorRepairCost(op0)).toBe(120);
+    expect(getOperatorArmorRepairCost(op1)).toBe(60);
+    expect(getSquadArmorRepairCost(state)).toBe(120 + 60);
+
+    // Insufficient credits guard
+    const broke = JSON.parse(JSON.stringify(state)) as CampaignState;
+    broke.credits = 10;
+    expect(stepCampaign(broke, { type: 'REPAIR_ARMOR', fullSquad: true }).ok).toBe(false);
+
+    // Repair single stash item
+    const credits0 = state.credits;
+    const repStash = stepCampaign(state, { type: 'REPAIR_ARMOR', itemId: stashVest.id });
+    expect(repStash.ok).toBe(true);
+    expect(repStash.nextState.credits).toBe(credits0 - 240);
+    expect(repStash.nextState.stash.find((i) => i.id === stashVest.id)!.durability).toBe(stashVestMax);
+    state = repStash.nextState;
+
+    // Repair single operator
+    const repOp0 = stepCampaign(state, { type: 'REPAIR_ARMOR', operatorId: op0.id });
+    expect(repOp0.ok).toBe(true);
+    expect(repOp0.nextState.credits).toBe(credits0 - 240 - 120);
+    expect(repOp0.nextState.roster[0]!.loadout.vest!.durability).toBe(vestMax);
+    state = repOp0.nextState;
+
+    // Repair remaining damaged armor via fullSquad
+    const repAll = stepCampaign(state, { type: 'REPAIR_ARMOR', fullSquad: true });
+    expect(repAll.ok).toBe(true);
+    expect(repAll.nextState.credits).toBe(credits0 - 240 - 120 - 60);
+    expect(getSquadArmorRepairCost(repAll.nextState)).toBe(0);
+    expect(repAll.nextState.roster[1]!.loadout.helmet!.durability).toBe(helmMax);
+  });
+
+  it('switches raid zones via SET_RAID_ZONE and transfers throwables stash <-> rig', () => {
+    let state = createInitialCampaign();
+    expect(state.selectedZoneId).toBe('depot');
+
+    const toClinic = stepCampaign(state, { type: 'SET_RAID_ZONE', zoneId: 'clinic' });
+    expect(toClinic.ok).toBe(true);
+    expect(toClinic.nextState.selectedZoneId).toBe('clinic');
+
+    const badZone = stepCampaign(toClinic.nextState, {
+      type: 'SET_RAID_ZONE',
+      zoneId: 'invalid_zone' as 'depot',
+    });
+    expect(badZone.ok).toBe(false);
+
+    // Move a stash grenade into Marksman's rig, then back to stash
+    state = toClinic.nextState;
+    const mrk = state.roster[2]!;
+    const stashGren = state.stash.find((i) => i.defId === 'gren_frag_rgo')!;
+    const mrkGrenBefore = (mrk.loadout.throwables ?? []).length;
+
+    const toRig = stepCampaign(state, {
+      type: 'MOVE_ITEM_TO_OPERATOR',
+      operatorId: mrk.id,
+      itemId: stashGren.id,
+      bucket: 'throwables',
+    });
+    expect(toRig.ok).toBe(true);
+    state = toRig.nextState;
+    expect(state.roster[2]!.loadout.throwables!.length).toBe(mrkGrenBefore + 1);
+    expect(state.stash.some((i) => i.id === stashGren.id)).toBe(false);
+
+    const toStash = stepCampaign(state, {
+      type: 'MOVE_ITEM_TO_STASH',
+      operatorId: mrk.id,
+      itemId: stashGren.id,
+      bucket: 'throwables',
+    });
+    expect(toStash.ok).toBe(true);
+    expect(toStash.nextState.roster[2]!.loadout.throwables!.length).toBe(mrkGrenBefore);
+    expect(toStash.nextState.stash.some((i) => i.id === stashGren.id)).toBe(true);
+  });
+
+  it('rotates 5 contract types deterministically and evaluates completion accurately', () => {
+    const c1 = createInitialContract(1);
+    const c2 = createInitialContract(2);
+    const c3 = createInitialContract(3);
+    const c4 = createInitialContract(4);
+    const c5 = createInitialContract(5);
+    const c6 = createInitialContract(6);
+
+    expect(c1.objectiveKind).toBe('recover_item');
+    expect(c1.zoneId).toBe('depot');
+    expect(c2.objectiveKind).toBe('eliminate_boss');
+    expect(c3.objectiveKind).toBe('recover_item');
+    expect(c3.zoneId).toBe('clinic');
+    expect(c3.targetItemDefId).toBe('val_bio_sample');
+    expect(c4.objectiveKind).toBe('eliminate_enemies');
+    expect(c4.targetCount).toBe(5);
+    expect(c5.objectiveKind).toBe('power_extract');
+    expect(c6.objectiveKind).toBe(c1.objectiveKind);
+    expect(c6.zoneId).toBe(c1.zoneId);
+
+    const baseSummary: RaidSummary = {
+      raidId: 'raid_1',
+      seed: 'FLATOV-TEST',
+      zoneId: 'depot',
+      reloadMode: 'pool',
+      turnsElapsed: 6,
+      extractedOperatorCount: 4,
+      kiaOperatorCount: 0,
+      miaOperatorCount: 0,
+      contractItemRecovered: false,
+      contractCompleted: false,
+      extractedLoot: [],
+      extractedLootValueCredits: 0,
+      creditDelta: 0,
+      totalXpEarned: 0,
+      totalXpKept: 0,
+      bossKilled: false,
+      powerActivated: false,
+      operatorOutcomes: [
+        {
+          operatorId: 'op_pointman',
+          name: 'Vanguard',
+          role: 'pointman',
+          status: 'EXTRACTED',
+          kills: 3,
+          xpEarned: 100,
+          xpKept: 100,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [],
+        },
+        {
+          operatorId: 'op_rifleman',
+          name: 'Vector',
+          role: 'rifleman',
+          status: 'EXTRACTED',
+          kills: 2,
+          xpEarned: 100,
+          xpKept: 100,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [],
+        },
+      ],
+    };
+
+    expect(evaluateContractCompletion(c1, baseSummary)).toBe(false);
+    expect(
+      evaluateContractCompletion(c1, {
+        ...baseSummary,
+        extractedLoot: [createItemInstance('val_intel_folder', 1)],
+      })
+    ).toBe(true);
+    expect(evaluateContractCompletion(c2, baseSummary)).toBe(false);
+    expect(evaluateContractCompletion(c2, { ...baseSummary, bossKilled: true })).toBe(true);
+    expect(
+      evaluateContractCompletion(c3, {
+        ...baseSummary,
+        zoneId: 'clinic',
+        extractedLoot: [createItemInstance('val_bio_sample', 2)],
+      })
+    ).toBe(true);
+    expect(evaluateContractCompletion(c4, baseSummary)).toBe(true);
+    expect(
+      evaluateContractCompletion(c4, {
+        ...baseSummary,
+        extractedOperatorCount: 0,
+      })
+    ).toBe(false);
+    expect(evaluateContractCompletion(c5, baseSummary)).toBe(false);
+    expect(evaluateContractCompletion(c5, { ...baseSummary, powerActivated: true })).toBe(true);
+  });
+
+  it('migrates v4 saves to v5 with default zone, throwables arrays, and throwable trader offers', () => {
+    const v4 = JSON.parse(JSON.stringify(createInitialCampaign())) as CampaignState;
+    v4.version = 4;
+    delete v4.selectedZoneId;
+    v4.traderOffers = v4.traderOffers.filter((o) => o.category !== 'throwable');
+    for (const op of v4.roster) {
+      delete (op.loadout as unknown as Record<string, unknown>).throwables;
+    }
+
+    const migrated = sanitizeCampaignState(v4);
+    expect(migrated.version).toBe(5);
+    expect(migrated.selectedZoneId).toBe('depot');
+    for (const op of migrated.roster) {
+      expect(Array.isArray(op.loadout.throwables)).toBe(true);
+    }
+    for (const tDef of THROWABLE_DEFS) {
+      expect(migrated.traderOffers.some((o) => o.defId === tDef.id)).toBe(true);
+    }
   });
 });

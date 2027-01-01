@@ -126,9 +126,38 @@ function canCrossTiedAxes(
 }
 
 /**
- * Exact integer 3D supercover raycast with Z scaled by 1000 (zero floating-point drift).
+ * Builds a deterministic lookup Set of `"x,y,z"` tile keys covered by active smoke clouds.
  */
-export function hasLineOfSight(map: MapGrid, from: Vec3, to: Vec3): boolean {
+export function buildSmokeTileKeySet(
+  smokeClouds?: ReadonlyArray<{ tiles: readonly Vec3[] }>
+): Set<string> {
+  const keys = new Set<string>();
+  if (!smokeClouds || smokeClouds.length === 0) {
+    return keys;
+  }
+  for (let i = 0; i < smokeClouds.length; i++) {
+    const cloud = smokeClouds[i];
+    if (!cloud) continue;
+    for (let j = 0; j < cloud.tiles.length; j++) {
+      const t = cloud.tiles[j];
+      if (!t) continue;
+      keys.add(`${t.x},${t.y},${t.z}`);
+    }
+  }
+  return keys;
+}
+
+/**
+ * Exact integer 3D supercover raycast with Z scaled by 1000 (zero floating-point drift).
+ * When `blockedTileKeys` (e.g. smoke clouds) is provided, smoke blocks LoS except for
+ * same-floor point-blank adjacent tiles (Chebyshev distance <= 1).
+ */
+export function hasLineOfSight(
+  map: MapGrid,
+  from: Vec3,
+  to: Vec3,
+  blockedTileKeys?: ReadonlySet<string>
+): boolean {
   if (!inBounds(map, from.x, from.y, from.z) || !inBounds(map, to.x, to.y, to.z)) {
     return false;
   }
@@ -143,6 +172,19 @@ export function hasLineOfSight(map: MapGrid, from: Vec3, to: Vec3): boolean {
   const adx = Math.abs(dx);
   const ady = Math.abs(dy);
   const adz = Math.abs(dz);
+
+  const checkSmoke =
+    blockedTileKeys !== undefined &&
+    blockedTileKeys.size > 0 &&
+    !(dz === 0 && adx <= 1 && ady <= 1);
+
+  if (
+    checkSmoke &&
+    (blockedTileKeys.has(`${from.x},${from.y},${from.z}`) ||
+      blockedTileKeys.has(`${to.x},${to.y},${to.z}`))
+  ) {
+    return false;
+  }
 
   const sx = dx > 0 ? 1 : dx < 0 ? -1 : 0;
   const sy = dy > 0 ? 1 : dy < 0 ? -1 : 0;
@@ -212,6 +254,12 @@ export function hasLineOfSight(map: MapGrid, from: Vec3, to: Vec3): boolean {
       } else {
         z += sz;
         kz++;
+      }
+    }
+
+    if (checkSmoke && (x !== to.x || y !== to.y || z !== to.z)) {
+      if (blockedTileKeys.has(`${x},${y},${z}`)) {
+        return false;
       }
     }
   }
@@ -389,7 +437,8 @@ export function createEmptyFog(width: number, height: number, floors: number): F
 export function computeFogOfWar(
   map: MapGrid,
   prevFog: FogState[][][],
-  observers: ReadonlyArray<{ pos: Vec3; visionRange: number }>
+  observers: ReadonlyArray<{ pos: Vec3; visionRange: number }>,
+  blockedTileKeys?: ReadonlySet<string>
 ): FogState[][][] {
   const fog = createEmptyFog(map.width, map.height, map.floors);
 
@@ -438,7 +487,7 @@ export function computeFogOfWar(
           if (dstRow[x] === 'VISIBLE') continue;
           const dx = x - obs.pos.x;
           if (dx * dx + dyzSq > rangeSq) continue;
-          if (hasLineOfSight(map, obs.pos, { x, y, z })) {
+          if (hasLineOfSight(map, obs.pos, { x, y, z }, blockedTileKeys)) {
             dstRow[x] = 'VISIBLE';
           }
         }

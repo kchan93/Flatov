@@ -17,6 +17,7 @@ import {
   PERK_DEFS,
   PERK_TIERS,
   RIG_DEFS,
+  THROWABLE_DEFS,
   VALUABLE_DEFS,
   WEAPON_DEFS,
   XP_LEVEL_THRESHOLDS,
@@ -151,7 +152,8 @@ describe('catalog integrity', () => {
     expect(RIG_DEFS).toHaveLength(3);
     expect(BACKPACK_DEFS).toHaveLength(3);
     expect(MED_DEFS).toHaveLength(4);
-    expect(VALUABLE_DEFS).toHaveLength(10);
+    expect(THROWABLE_DEFS).toHaveLength(3);
+    expect(VALUABLE_DEFS).toHaveLength(11);
 
     const ids = ALL_ITEM_DEFS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -161,7 +163,8 @@ describe('catalog integrity', () => {
     expect(listCatalogByCategory('helmet')).toHaveLength(3);
     expect(listCatalogByCategory('rig')).toHaveLength(3);
     expect(listCatalogByCategory('backpack')).toHaveLength(3);
-    expect(listCatalogByCategory('valuable')).toHaveLength(10);
+    expect(listCatalogByCategory('throwable')).toHaveLength(3);
+    expect(listCatalogByCategory('valuable')).toHaveLength(11);
     // 3 weapons per class, 4 muzzle + 4 optic + 3 underbarrel mods.
     for (const cls of ['smg', 'ar', 'dmr', 'shotgun'] as const) {
       expect(WEAPON_DEFS.filter((w) => w.weaponClass === cls)).toHaveLength(3);

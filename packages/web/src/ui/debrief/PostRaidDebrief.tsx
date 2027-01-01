@@ -3,6 +3,7 @@ import {
   XP_LEVEL_THRESHOLDS,
   getItemDef,
   getLevelBonuses,
+  getRaidZoneDef,
   getRoleDef,
   getValuableDef,
 } from '@flatov/sim';
@@ -46,6 +47,7 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
   onReplaySeed,
 }) => {
   const allLost = summary.extractedOperatorCount === 0;
+  const zoneDef = getRaidZoneDef(summary.zoneId);
   const headline = allLost
     ? 'SQUAD LOST'
     : summary.extractedOperatorCount === summary.operatorOutcomes.length
@@ -62,6 +64,11 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
                 className={`tac-pill ${allLost ? 'tac-pill-crimson' : 'tac-pill-emerald'}`}
               >
                 {headline}
+              </span>
+              <span
+                className={`tac-pill ${zoneDef.tier >= 2 ? 'tac-pill-crimson' : 'tac-pill-muted'}`}
+              >
+                {zoneDef.name.toUpperCase()} · T{zoneDef.tier}
               </span>
               <span
                 className={`tac-pill ${
@@ -106,15 +113,15 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
           <div>
             <strong>
               {summary.contractCompleted
-                ? 'CONTRACT COMPLETE: 2F Intel Folder Extracted'
+                ? 'CONTRACT COMPLETE: Objective Achieved'
                 : summary.contractItemRecovered
-                  ? 'CONTRACT INTEL RECOVERED (NOT EXTRACTED)'
-                  : 'CONTRACT INCOMPLETE: 2F Intel Folder Not Recovered'}
+                  ? 'CONTRACT ITEM RECOVERED (NOT EXTRACTED)'
+                  : 'CONTRACT INCOMPLETE: Objective Not Completed'}
             </strong>
             <div className="slot-item-sub" style={{ color: 'inherit', opacity: 0.85 }}>
               {summary.contractCompleted
                 ? 'Claim your reward credits and gear bonus in the Hideout Trader & Contract tab.'
-                : 'You can re-deploy on the same seed or reroll to pursue the Intel Folder.'}
+                : 'Check your active objective in Trader & Contract, then re-deploy on the same seed or reroll.'}
             </div>
           </div>
         </div>

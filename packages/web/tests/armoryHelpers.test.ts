@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createInitialCampaign, createItemInstance } from '@flatov/sim';
 import type { ItemInstance } from '@flatov/sim';
 import {
+  getCategoryTag,
+  getCompactItemSummary,
   getOperatorHealthPct,
   groupStashItems,
   matchesArmoryStashFilter,
@@ -112,5 +114,26 @@ describe('armoryHelpers', () => {
 
     // Operator health percentage helper.
     expect(getOperatorHealthPct(rfl)).toBe(100);
+  });
+
+  it('supports throwables category filter, GREN tag, and compact summary formatting', () => {
+    const campaign = createInitialCampaign('FLATOV-GREN-TEST');
+    const rfl = campaign.roster.find((op) => op.role === 'rifleman')!;
+    const frag = createItemInstance('gren_frag_rgo', 201);
+    const smoke = createItemInstance('gren_smoke_rdg', 202);
+    const flash = createItemInstance('gren_flash_zarya', 203);
+    const med = createItemInstance('med_ifak', 204);
+
+    expect(getCategoryTag('throwable')).toBe('GREN');
+    expect(matchesArmoryStashFilter(frag, rfl, null, 'throwables', '')).toBe(true);
+    expect(matchesArmoryStashFilter(smoke, rfl, null, 'throwables', '')).toBe(true);
+    expect(matchesArmoryStashFilter(flash, rfl, null, 'throwables', '')).toBe(true);
+    expect(matchesArmoryStashFilter(med, rfl, null, 'throwables', '')).toBe(false);
+
+    const rigFilter = { kind: 'rigBucket' as const, label: 'Rig' };
+    expect(matchesArmoryStashFilter(frag, rfl, rigFilter, 'all', '')).toBe(true);
+    expect(getCompactItemSummary(frag)).toMatch(/FRAG/i);
+    expect(getCompactItemSummary(smoke)).toMatch(/SMOKE|SMK/i);
+    expect(getCompactItemSummary(flash)).toMatch(/FLASH/i);
   });
 });

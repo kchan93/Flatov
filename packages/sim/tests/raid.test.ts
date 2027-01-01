@@ -31,12 +31,14 @@ import {
   getRigUsedSlots,
   getShotApCost,
   getSquadWeightSummary,
+  getThrowableAoeTiles,
   getWeaponDef,
   hashRaidState,
   planEnemyTurnCommands,
   previewMove,
   previewOverwatch,
   previewShot,
+  previewThrow,
   sanitizeCampaignState,
   setMirroredEdge,
   stepRaid,
@@ -790,6 +792,7 @@ describe('Tarkov rigs, backpacks, mid-raid equip, transfers, and mag unload/load
     op0.loadout.rigMags = [];
     op0.loadout.meds = [];
     op0.loadout.ammoPool = [];
+    op0.loadout.throwables = [];
     op0.ap = 20;
 
     const intel = createItemInstance('val_intel_folder', 9001); // 2s valuable
@@ -1617,6 +1620,135 @@ describe('enemy directional vision alerts and in-raid perks', () => {
     expect(magVerified.ok).toBe(true);
     expect(magVerified.actualHash).toBe(magHash);
     expect(magVerified.expectedHash).toBe(magHash);
+  });
+});
+
+describe('throwables (frag, smoke, flashbang) and Clinic replay determinism', () => {
+  it('resolves frag AoE damage/armor shred/kill/friendly fire, smoke LoS expiry, and flashbang stagger', () => {
+    const campaign = createInitialCampaign('FLATOV-THROW-TEST');
+    campaign.selectedZoneId = 'clinic';
+    const baseState = createInitialRaidState(campaign);
+    expect(baseState.zoneId).toBe('clinic');
+    expect(baseState.containers.some((c) => c.items.some((i) => i.defId === 'val_bio_sample'))).toBe(true);
+
+    const op0 = baseState.operators[0]!;
+    const op1 = baseState.operators[1]!;
+    const enemy0 = baseState.enemies[0]!;
+
+    // Place operator, teammate, and enemy on open flat ground for deterministic testing.
+    op0.ap = 20;
+    const center: Vec3 = { x: op0.pos.x + 2, y: op0.pos.y, z: op0.pos.z };
+    // Ensure tiles around op0 are walkable and clear of walls for clean AoE test.
+    for (let dx = 0; dx <= 4; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const tx = op0.pos.x + dx;
+        const ty = op0.pos.y + dy;
+        const tile = baseState.map.tiles[op0.pos.z]?.[ty]?.[tx];
+        if (tile) {
+          tile.walkable = true;
+          tile.hasFloor = true;
+          tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+        }
+      }
+    }
+    enemy0.pos = { ...center };
+    enemy0.overwatch = { active: true, facing: { x: -1, y: 0 }, remainingAp: 4 };
+    enemy0.ap = 6;
+    enemy0.maxAp = 6;
+    enemy0.alerted = true;
+    op1.pos = { x: center.x + 1, y: center.y, z: center.z };
+
+    // Equip all 3 grenade types onto op0.
+    const frag = createItemInstance('gren_frag_rgo', 9501);
+    const smoke = createItemInstance('gren_smoke_rdg', 9502);
+    const flash = createItemInstance('gren_flash_zarya', 9503);
+    op0.loadout.throwables = [frag, smoke, flash];
+
+    // Preview throw detects friendly fire for frag
+    const fragPrev = previewThrow(baseState, op0.id, frag.id, center);
+    expect(fragPrev.ok).toBe(true);
+    expect(fragPrev.friendlyFireUnitIds).toContain(op1.id);
+    expect(fragPrev.affectedUnitIds).toContain(enemy0.id);
+    expect(getThrowableAoeTiles(baseState.map, center, 2).length).toBeGreaterThan(1);
+
+    // 1) Flashbang staggers enemy AP and clears overwatch without killing
+    const afterFlash = runCmd(baseState, {
+      type: 'THROW_GRENADE',
+      unitId: op0.id,
+      itemId: flash.id,
+      targetPos: center,
+    });
+    expect(afterFlash.events.some((e) => e.type === 'GRENADE_THROWN')).toBe(true);
+    const flashedEnemy = afterFlash.nextState.enemies[0]!;
+    expect(flashedEnemy.overwatch.active).toBe(false);
+    expect(flashedEnemy.ap).toBeLessThan(6);
+
+    // 2) Smoke deploys a cloud that blocks LoS and expires after 3 WORLD_TICKs
+    const afterSmoke = runCmd(afterFlash.nextState, {
+      type: 'THROW_GRENADE',
+      unitId: op0.id,
+      itemId: smoke.id,
+      targetPos: center,
+    });
+    expect(afterSmoke.nextState.smokeClouds?.length).toBe(1);
+    expect(afterSmoke.nextState.smokeClouds![0]!.turnsRemaining).toBe(3);
+    expect(afterSmoke.events.some((e) => e.type === 'SMOKE_DEPLOYED')).toBe(true);
+
+    // 3) Frag damages enemy (and teammate in AoE)
+    const enemyHpBefore =
+      afterSmoke.nextState.enemies[0]!.limbs.THORAX.hp +
+      afterSmoke.nextState.enemies[0]!.limbs.HEAD.hp;
+    const afterFrag = runCmd(afterSmoke.nextState, {
+      type: 'THROW_GRENADE',
+      unitId: op0.id,
+      itemId: frag.id,
+      targetPos: center,
+    });
+    expect(afterFrag.events.some((e) => e.type === 'GRENADE_HIT_UNIT')).toBe(true);
+    const enemyAfter = afterFrag.nextState.enemies[0]!;
+    const enemyHpAfter = enemyAfter.limbs.THORAX.hp + enemyAfter.limbs.HEAD.hp;
+    expect(enemyHpAfter < enemyHpBefore || enemyAfter.status === 'KIA').toBe(true);
+
+    // 4) Smoke expires after 3 END_TURN ticks (emitting SMOKE_EXPIRED)
+    let tickState = afterFrag.nextState;
+    let expiredEventSeen = false;
+    for (let i = 0; i < 3; i++) {
+      const tickRes = runCmd(tickState, { type: 'END_TURN' });
+      if (tickRes.events.some((e) => e.type === 'SMOKE_EXPIRED')) {
+        expiredEventSeen = true;
+      }
+      tickState = tickRes.nextState;
+    }
+    expect(expiredEventSeen).toBe(true);
+    expect(tickState.smokeClouds?.length ?? 0).toBe(0);
+
+    // Full replay verification on a fresh Clinic raid throwing op0's starter flashbang
+    const cleanCampaign = createInitialCampaign('FLATOV-CLINIC-REPLAY');
+    cleanCampaign.selectedZoneId = 'clinic';
+    const cleanRaid = createInitialRaidState(cleanCampaign);
+    const starterGren = cleanRaid.operators[0]!.loadout.throwables![0]!;
+    const targetTile = {
+      x: cleanRaid.operators[0]!.pos.x,
+      y: cleanRaid.operators[0]!.pos.y,
+      z: cleanRaid.operators[0]!.pos.z,
+    };
+    const cmds: RaidCommand[] = [
+      {
+        type: 'THROW_GRENADE',
+        unitId: cleanRaid.operators[0]!.id,
+        itemId: starterGren.id,
+        targetPos: targetTile,
+      },
+      { type: 'END_TURN' },
+    ];
+    let cur = cleanRaid;
+    for (const cmd of cmds) {
+      cur = runCmd(cur, cmd).nextState;
+    }
+    const log = createReplayLog(cleanRaid, cmds, cur);
+    const verified = verifyReplay(JSON.parse(JSON.stringify(log)));
+    expect(verified.ok).toBe(true);
+    expect(verified.actualHash).toBe(hashRaidState(cur));
   });
 });
 

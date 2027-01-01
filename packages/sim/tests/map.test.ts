@@ -9,8 +9,11 @@ import {
 import {
   ALL_CHUNKS,
   CENTRAL_CHUNKS,
+  CLINIC_CENTRAL_CHUNKS,
+  CLINIC_PERIMETER_CHUNKS,
   OPPOSITE_DIR,
   PERIMETER_CHUNKS,
+  buildSmokeTileKeySet,
   computeFogOfWar,
   createEmptyFog,
   edgeBlocksLos,
@@ -102,7 +105,9 @@ describe('chunk definitions', () => {
   it('defines 3 central 2-story landmarks and 8 rotatable perimeter POIs', () => {
     expect(CENTRAL_CHUNKS.length).toBe(3);
     expect(PERIMETER_CHUNKS.length).toBe(8);
-    expect(ALL_CHUNKS.length).toBe(11);
+    expect(CLINIC_CENTRAL_CHUNKS.length).toBe(2);
+    expect(CLINIC_PERIMETER_CHUNKS.length).toBe(8);
+    expect(ALL_CHUNKS.length).toBe(16);
 
     for (const chunk of CENTRAL_CHUNKS) {
       expect(chunk.width).toBe(CHUNK_SIZE);
@@ -613,5 +618,85 @@ describe('pathfinding and locked AP costs', () => {
     expect(goalReach).toBeDefined();
     expect(goalReach!.apCost).toBe(4);
     expect(goalReach!.path).toEqual(discounted!.path);
+  });
+});
+
+describe('smoke LoS blocking', () => {
+  it('blocks LoS through smoke beyond 1 tile while permitting adjacent point-blank sight', () => {
+    const map = makeEmptyTestMap(8, 8, 1);
+    const smokeKeys = buildSmokeTileKeySet([
+      {
+        id: 'smoke_1',
+        center: { x: 3, y: 2, z: 0 },
+        tiles: [
+          { x: 3, y: 2, z: 0 },
+          { x: 2, y: 2, z: 0 },
+          { x: 4, y: 2, z: 0 },
+          { x: 3, y: 1, z: 0 },
+          { x: 3, y: 3, z: 0 },
+        ],
+        turnsRemaining: 3,
+      },
+    ]);
+
+    // Far sight line through smoke is blocked
+    expect(
+      hasLineOfSight(map, { x: 0, y: 2, z: 0 }, { x: 6, y: 2, z: 0 }, smokeKeys)
+    ).toBe(false);
+    // Clear bypass line outside smoke stays visible
+    expect(
+      hasLineOfSight(map, { x: 0, y: 6, z: 0 }, { x: 6, y: 6, z: 0 }, smokeKeys)
+    ).toBe(true);
+    // Adjacent same-floor sight (Chebyshev <= 1) bypasses smoke
+    expect(
+      hasLineOfSight(map, { x: 2, y: 2, z: 0 }, { x: 3, y: 2, z: 0 }, smokeKeys)
+    ).toBe(true);
+
+    // Fog of war hides tiles behind smoke
+    const fog = computeFogOfWar(
+      map,
+      createEmptyFog(map),
+      [{ pos: { x: 0, y: 2, z: 0 }, visionRange: 10 }],
+      smokeKeys
+    );
+    expect(fog[0]![2]![6]).toBe('UNEXPLORED');
+    expect(fog[0]![2]![1]).toBe('VISIBLE');
+  });
+});
+
+describe('clinic zone map generation', () => {
+  it('deterministically generates playable Clinic maps with valid symmetry, reachability, and elevated bio-sample', () => {
+    for (const seed of ['CLINIC-001', 'CLINIC-042', 'CLINIC-999']) {
+      const a = generateRaidMap(seed, 'clinic');
+      const b = generateRaidMap(seed, 'clinic');
+      expect(a).toEqual(b);
+      expect(a.map.width).toBe(MAP_WIDTH);
+      expect(a.map.height).toBe(MAP_HEIGHT);
+      expect(a.map.floors).toBe(MAP_FLOORS);
+      expect(validateEdgeSymmetry(a.map).ok).toBe(true);
+
+      // Spawns, intel/bio-sample, switch, extracts reachable via independent 3D BFS
+      const reach = runIndependentBfs(a.map, a.spawnTiles[0]!);
+      const intelSpawn = a.containerSpawns.find((c) => c.kind === 'intel_desk');
+      expect(intelSpawn).toBeDefined();
+      expect(intelSpawn!.pos.z).toBe(1);
+      expect(reach.has(posKey(intelSpawn!.pos))).toBe(true);
+      expect(reach.has(posKey(a.powerSwitch.pos))).toBe(true);
+      for (const ext of a.extracts) {
+        expect(ext.tiles.length).toBeGreaterThan(0);
+        for (const tile of ext.tiles) {
+          expect(reach.has(posKey(tile))).toBe(true);
+        }
+      }
+
+      // Enemy composition: 1 boss, 3 raiders, 5-7 scavs
+      const bosses = a.enemySpawns.filter((e) => e.archetype === 'boss');
+      const raiders = a.enemySpawns.filter((e) => e.archetype === 'raider');
+      const scavs = a.enemySpawns.filter((e) => e.archetype === 'scav');
+      expect(bosses.length).toBe(1);
+      expect(raiders.length).toBe(3);
+      expect(scavs.length).toBeGreaterThanOrEqual(5);
+      expect(scavs.length).toBeLessThanOrEqual(7);
+    }
   });
 });

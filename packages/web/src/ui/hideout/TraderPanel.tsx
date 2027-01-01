@@ -9,12 +9,15 @@ import {
   getMagDef,
   getMedDef,
   getModDef,
+  getRaidZoneDef,
   getRigDef,
   getRoleDef,
+  getThrowableDef,
   getWeaponDef,
 } from '@flatov/sim';
 import type {
   CampaignState,
+  ContractObjectiveKind,
   Credits,
   EntityId,
   ItemCategory,
@@ -23,17 +26,31 @@ import type {
   OperatorRosterEntry,
 } from '@flatov/sim';
 
-type TraderBuyFilter = 'all' | 'weapon' | 'armor' | 'gear' | 'ammo' | 'magazine' | 'mod' | 'med';
+type TraderBuyFilter =
+  | 'all'
+  | 'weapon'
+  | 'armor'
+  | 'gear'
+  | 'ammo'
+  | 'magazine'
+  | 'mod'
+  | 'med'
+  | 'throwable';
 
 export interface TraderPanelProps {
   campaign: CampaignState;
   getSellPrice?: (item: ItemInstance) => Credits;
   getOperatorHealCost?: (entry: OperatorRosterEntry) => Credits;
   squadHealCost?: Credits;
+  getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
+  getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
+  squadArmorRepairCost?: Credits;
   onBuyOffer: (offerId: string, quantity?: number) => void;
   onSellItem: (itemId: ItemInstanceId) => void;
   onClinicHealOperator: (operatorId: EntityId) => void;
   onClinicHealAll: () => void;
+  onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
+  onRepairAllArmor?: () => void;
   onClaimContract: () => void;
 }
 
@@ -46,6 +63,7 @@ const BUY_TABS: readonly { id: TraderBuyFilter; label: string }[] = [
   { id: 'magazine', label: 'Mags' },
   { id: 'mod', label: 'Mods' },
   { id: 'med', label: 'Meds' },
+  { id: 'throwable', label: 'Grenades' },
 ];
 
 const DEFAULT_SELL_RATIO_BP = 6000;
@@ -101,6 +119,46 @@ function fallbackHealCost(entry: OperatorRosterEntry): Credits {
   return 150 + missingHp * 4;
 }
 
+function fallbackArmorRepairCost(item: ItemInstance | null | undefined): Credits {
+  if (!item) return 0;
+  const armorDef = getArmorDef(item.defId);
+  if (!armorDef) return 0;
+  const maxDur = Math.max(1, Math.trunc(item.maxDurability ?? armorDef.maxDurability));
+  const dur = Math.max(0, Math.min(maxDur, Math.trunc(item.durability ?? maxDur)));
+  const missing = maxDur - dur;
+  if (missing <= 0) return 0;
+  const rate = armorDef.armorClass >= 4 ? 35 : armorDef.armorClass === 3 ? 22 : 12;
+  return missing * rate;
+}
+
+function formatObjectiveLabel(kind: ContractObjectiveKind | undefined): string {
+  switch (kind) {
+    case 'eliminate_boss':
+      return 'ELIMINATE BOSS';
+    case 'eliminate_enemies':
+      return 'ELIMINATE HOSTILES';
+    case 'power_extract':
+      return 'POWER & EXTRACT';
+    case 'recover_item':
+    default:
+      return 'RECOVER ITEM';
+  }
+}
+
+function formatObjectiveCta(kind: ContractObjectiveKind | undefined): string {
+  switch (kind) {
+    case 'eliminate_boss':
+      return 'Eliminate Target Boss to Complete';
+    case 'eliminate_enemies':
+      return 'Eliminate Hostiles & Extract to Complete';
+    case 'power_extract':
+      return 'Flip Power Switch & Extract to Complete';
+    case 'recover_item':
+    default:
+      return 'Extract Objective Item to Complete';
+  }
+}
+
 function matchesOfferTab(cat: ItemCategory, tab: TraderBuyFilter): boolean {
   if (tab === 'all') return true;
   if (tab === 'armor') return cat === 'armor' || cat === 'helmet';
@@ -113,10 +171,15 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
   getSellPrice = fallbackSellPrice,
   getOperatorHealCost = fallbackHealCost,
   squadHealCost,
+  getArmorItemRepairCost = fallbackArmorRepairCost,
+  getOperatorRepairCost,
+  squadArmorRepairCost,
   onBuyOffer,
   onSellItem,
   onClinicHealOperator,
   onClinicHealAll,
+  onRepairArmor,
+  onRepairAllArmor,
   onClaimContract,
 }) => {
   const [buyFilter, setBuyFilter] = useState<TraderBuyFilter>('all');
@@ -126,12 +189,33 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
     return campaign.traderOffers.filter((offer) => matchesOfferTab(offer.category, buyFilter));
   }, [campaign.traderOffers, buyFilter]);
 
+  const damagedStashArmor = useMemo(() => {
+    return campaign.stash.filter((item) => getArmorItemRepairCost(item) > 0);
+  }, [campaign.stash, getArmorItemRepairCost]);
+
+  const resolveOperatorRepairCost = (entry: OperatorRosterEntry): Credits => {
+    if (getOperatorRepairCost) {
+      return getOperatorRepairCost(entry);
+    }
+    return (
+      getArmorItemRepairCost(entry.loadout.vest) + getArmorItemRepairCost(entry.loadout.helmet)
+    );
+  };
+
   const totalClinicCost =
     squadHealCost ??
     campaign.roster.reduce((sum, entry) => sum + getOperatorHealCost(entry), 0);
 
+  const totalRepairCost =
+    squadArmorRepairCost ??
+    campaign.roster.reduce((sum, entry) => sum + resolveOperatorRepairCost(entry), 0) +
+      damagedStashArmor.reduce((sum, item) => sum + getArmorItemRepairCost(item), 0);
+
   const rewardItemDef = getItemDef(campaign.contract.rewardItemDefId);
   const canClaim = campaign.contract.completed && !campaign.contract.claimed;
+  const contractZoneDef = campaign.contract.zoneId
+    ? getRaidZoneDef(campaign.contract.zoneId)
+    : undefined;
 
   return (
     <div className="trader-layout">
@@ -184,6 +268,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
               const magDef = getMagDef(offer.defId);
               const rigDef = getRigDef(offer.defId);
               const packDef = getBackpackDef(offer.defId);
+              const throwDef = getThrowableDef(offer.defId);
               const canAfford = campaign.credits >= offer.priceCredits;
               const modFitsCount = modDef
                 ? WEAPON_DEFS.filter((w) => w.compatibleMods.includes(modDef.id)).length
@@ -197,7 +282,9 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                           ? wpnDef.weaponClass.toUpperCase()
                           : modDef
                             ? modDef.slot.toUpperCase()
-                            : def.category.toUpperCase()}
+                            : throwDef
+                              ? throwDef.kind.toUpperCase()
+                              : def.category.toUpperCase()}
                       </span>
                       {offer.quantity && offer.quantity > 1 && (
                         <span className="mono text-amber" style={{ fontSize: 11 }}>
@@ -236,6 +323,11 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                           +{packDef.backpackSlots}s · +{(packDef.carryBonusG / 1000).toFixed(0)} kg
                         </span>
                       )}
+                      {throwDef && (
+                        <span className="mono text-amber" style={{ fontSize: 10 }}>
+                          {throwDef.apCost} AP · R{throwDef.rangeTiles}t · AoE {throwDef.radiusTiles}t
+                        </span>
+                      )}
                     </div>
                     <h3 style={{ margin: '6px 0 3px', fontSize: 14 }}>{def.name}</h3>
                     <div className="slot-item-sub">{def.description}</div>
@@ -251,6 +343,15 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                         {magDef.compatibleWeaponDefIds
                           .map((id) => getWeaponDef(id)?.shortName ?? id)
                           .join(', ')}
+                      </div>
+                    )}
+                    {throwDef && (
+                      <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
+                        {throwDef.kind === 'frag'
+                          ? `Dmg ${throwDef.baseDamage} · Pen ${throwDef.penPower}`
+                          : throwDef.kind === 'smoke'
+                            ? `Smoke ${throwDef.smokeDurationTurns}T LoS block`
+                            : `Stagger -${throwDef.staggerAp} AP · Clears OW`}
                       </div>
                     )}
                   </div>
@@ -311,26 +412,36 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
         )}
       </section>
 
-      {/* Right: Contract Card & Clinic */}
+      {/* Right: Contract Card, Clinic & Armor Workshop */}
       <div className="loadout-column">
         <section className="contract-card tac-panel" aria-label="Active contract">
-          <div className="slot-header">
+          <div className="slot-header" style={{ flexWrap: 'wrap', gap: 6 }}>
             <span className="tac-section-title text-amber">Active Contract</span>
-            <span
-              className={`tac-pill ${
-                campaign.contract.claimed
-                  ? 'tac-pill-muted'
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <span className="tac-pill tac-pill-cyan">
+                {formatObjectiveLabel(campaign.contract.objectiveKind)}
+              </span>
+              {contractZoneDef && (
+                <span className="tac-pill tac-pill-muted">
+                  {contractZoneDef.shortName.toUpperCase()} T{contractZoneDef.tier}
+                </span>
+              )}
+              <span
+                className={`tac-pill ${
+                  campaign.contract.claimed
+                    ? 'tac-pill-muted'
+                    : campaign.contract.completed
+                      ? 'tac-pill-emerald'
+                      : 'tac-pill-amber'
+                }`}
+              >
+                {campaign.contract.claimed
+                  ? 'CLAIMED'
                   : campaign.contract.completed
-                    ? 'tac-pill-emerald'
-                    : 'tac-pill-amber'
-              }`}
-            >
-              {campaign.contract.claimed
-                ? 'CLAIMED'
-                : campaign.contract.completed
-                  ? 'READY TO CLAIM'
-                  : 'IN PROGRESS'}
-            </span>
+                    ? 'READY TO CLAIM'
+                    : 'IN PROGRESS'}
+              </span>
+            </div>
           </div>
 
           <h3 style={{ margin: 0, fontSize: 16 }}>{campaign.contract.title}</h3>
@@ -359,7 +470,11 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
             disabled={!canClaim}
             onClick={onClaimContract}
           >
-            {canClaim ? 'Claim Reward' : campaign.contract.claimed ? 'Contract Claimed' : 'Extract Intel to Complete'}
+            {canClaim
+              ? 'Claim Reward'
+              : campaign.contract.claimed
+                ? 'Contract Claimed'
+                : formatObjectiveCta(campaign.contract.objectiveKind)}
           </button>
         </section>
 
@@ -409,6 +524,100 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                 </div>
               );
             })}
+          </div>
+        </section>
+
+        <section className="clinic-card tac-panel" aria-label="Armor repair workshop">
+          <div className="slot-header">
+            <h3 className="tac-section-title">Armor Workshop</h3>
+            <button
+              type="button"
+              className="tac-btn tac-btn-sm tac-btn-cyan"
+              disabled={
+                !onRepairAllArmor || totalRepairCost === 0 || campaign.credits < totalRepairCost
+              }
+              onClick={() => onRepairAllArmor?.()}
+            >
+              Repair All ({totalRepairCost.toLocaleString()} ₽)
+            </button>
+          </div>
+
+          <div className="bucket-list">
+            {campaign.roster.map((entry) => {
+              const vest = entry.loadout.vest;
+              const helmet = entry.loadout.helmet;
+              const vestDef = vest ? getArmorDef(vest.defId) : undefined;
+              const helmetDef = helmet ? getArmorDef(helmet.defId) : undefined;
+              const opCost = resolveOperatorRepairCost(entry);
+              const vestDur =
+                vest && vestDef ? (vest.durability ?? vestDef.maxDurability) : 0;
+              const vestMax =
+                vest && vestDef ? (vest.maxDurability ?? vestDef.maxDurability) : 0;
+              const helmDur =
+                helmet && helmetDef ? (helmet.durability ?? helmetDef.maxDurability) : 0;
+              const helmMax =
+                helmet && helmetDef ? (helmet.maxDurability ?? helmetDef.maxDurability) : 0;
+
+              return (
+                <div key={entry.id} className="clinic-row">
+                  <div className="slot-item-meta">
+                    <span className="slot-item-name">
+                      {entry.name}{' '}
+                      <span className="dim" style={{ fontSize: 11 }}>
+                        ({getRoleDef(entry.role).shortName})
+                      </span>
+                    </span>
+                    <span className={`slot-item-sub mono${opCost > 0 ? ' text-amber' : ' text-emerald'}`}>
+                      {vestDef ? `V ${vestDur}/${vestMax}` : 'V —'} ·{' '}
+                      {helmetDef ? `H ${helmDur}/${helmMax}` : 'H —'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="tac-btn tac-btn-sm"
+                    disabled={!onRepairArmor || opCost === 0 || campaign.credits < opCost}
+                    onClick={() => onRepairArmor?.(undefined, entry.id)}
+                  >
+                    {opCost === 0 ? 'Intact' : `${opCost.toLocaleString()} ₽`}
+                  </button>
+                </div>
+              );
+            })}
+
+            {damagedStashArmor.length > 0 && (
+              <>
+                <span className="stat-kv-label" style={{ marginTop: 4 }}>
+                  Damaged Stash Armor
+                </span>
+                {damagedStashArmor.map((item) => {
+                  const armorDef = getArmorDef(item.defId);
+                  if (!armorDef) return null;
+                  const cost = getArmorItemRepairCost(item);
+                  const dur = item.durability ?? armorDef.maxDurability;
+                  const maxDur = item.maxDurability ?? armorDef.maxDurability;
+                  return (
+                    <div key={item.id} className="clinic-row">
+                      <div className="slot-item-meta">
+                        <span className="slot-item-name" style={{ fontSize: 12 }}>
+                          {armorDef.shortName}
+                        </span>
+                        <span className="slot-item-sub mono text-amber">
+                          C{armorDef.armorClass} · {dur}/{maxDur}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="tac-btn tac-btn-sm"
+                        disabled={!onRepairArmor || campaign.credits < cost}
+                        onClick={() => onRepairArmor?.(item.id, undefined)}
+                      >
+                        Repair {cost.toLocaleString()} ₽
+                      </button>
+                    </div>
+                  );
+                })}
+              </>
+            )}
           </div>
         </section>
       </div>

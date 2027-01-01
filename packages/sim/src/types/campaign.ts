@@ -1,8 +1,10 @@
 import type {
+  ContractObjectiveKind,
   Credits,
   EntityId,
   ItemDefId,
   ItemInstanceId,
+  RaidZoneId,
   ReloadMode,
 } from './common';
 import type { ItemCategory, ItemInstance, ModSlot } from './items';
@@ -13,6 +15,9 @@ export interface ContractState {
   title: string;
   description: string;
   targetItemDefId: ItemDefId;
+  objectiveKind?: ContractObjectiveKind;
+  zoneId?: RaidZoneId;
+  targetCount?: number;
   completed: boolean;
   claimed: boolean;
   rewardCredits: Credits;
@@ -61,6 +66,7 @@ export interface OperatorRaidOutcome {
 export interface RaidSummary {
   raidId: string;
   seed: string;
+  zoneId?: RaidZoneId;
   reloadMode: ReloadMode;
   turnsElapsed: number;
   extractedOperatorCount: number;
@@ -83,6 +89,7 @@ export interface CampaignState {
   credits: Credits;
   reloadMode: ReloadMode;
   raidSeed: string;
+  selectedZoneId?: RaidZoneId;
   stash: ItemInstance[];
   roster: OperatorRosterEntry[];
   contract: ContractState;
@@ -93,7 +100,7 @@ export interface CampaignState {
 }
 
 export type EquipmentSlot = 'weapon' | 'helmet' | 'vest' | 'rig' | 'backpack';
-export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags';
+export type LoadoutBucket = 'meds' | 'ammoPool' | 'rigMags' | 'throwables';
 
 export type CampaignCommand =
   | {
@@ -182,6 +189,16 @@ export type CampaignCommand =
       type: 'SELECT_PERK';
       operatorId: EntityId;
       perkId: PerkId;
+    }
+  | {
+      type: 'SET_RAID_ZONE';
+      zoneId: RaidZoneId;
+    }
+  | {
+      type: 'REPAIR_ARMOR';
+      itemId?: ItemInstanceId;
+      operatorId?: EntityId;
+      fullSquad?: boolean;
     }
   | {
       type: 'EMERGENCY_GRANT';

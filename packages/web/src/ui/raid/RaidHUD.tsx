@@ -11,6 +11,7 @@ import type {
   LootContainer,
   RaidState,
   ShotPreview,
+  ThrowPreview,
   Vec2,
   Vec3,
 } from '@flatov/sim';
@@ -33,6 +34,8 @@ export interface RaidHUDProps {
   sprintMode: boolean;
   selectedFireMode: FireMode;
   overwatchArmed: boolean;
+  armedThrowItemId?: ItemInstanceId | null;
+  throwPreview?: ThrowPreview | null;
   shotPreview: ShotPreview | null;
   lootDrawerOpen: boolean;
   activeContainerId: EntityId | null;
@@ -45,6 +48,9 @@ export interface RaidHUDProps {
   onSelectFireMode: (mode: FireMode) => void;
   onToggleOverwatchArmed: () => void;
   onSetOverwatch: (facing: Vec2) => void;
+  onArmThrowItem?: (itemId: ItemInstanceId | null) => void;
+  onConfirmThrow?: () => void;
+  onCancelThrow?: () => void;
   onReloadPool: (ammoDefId: ItemDefId) => void;
   onReloadTactical: (magItemId?: ItemInstanceId) => void;
   onReloadFastDrop: (magItemId?: ItemInstanceId) => void;
@@ -85,6 +91,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   sprintMode,
   selectedFireMode,
   overwatchArmed,
+  armedThrowItemId = null,
+  throwPreview = null,
   shotPreview,
   lootDrawerOpen,
   activeContainerId,
@@ -97,6 +105,9 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   onSelectFireMode,
   onToggleOverwatchArmed,
   onSetOverwatch,
+  onArmThrowItem,
+  onConfirmThrow,
+  onCancelThrow,
   onReloadPool,
   onReloadTactical,
   onReloadFastDrop,
@@ -172,6 +183,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       sprintMode={sprintMode}
       selectedFireMode={selectedFireMode}
       overwatchArmed={overwatchArmed}
+      armedThrowItemId={armedThrowItemId}
+      throwPreview={throwPreview}
       selectedMedLimb={selectedMedLimb}
       lootDrawerOpen={lootDrawerOpen}
       disabled={dockBusy}
@@ -179,6 +192,9 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
       onSelectFireMode={onSelectFireMode}
       onToggleOverwatchArmed={onToggleOverwatchArmed}
       onSetOverwatch={onSetOverwatch}
+      onArmThrowItem={onArmThrowItem}
+      onConfirmThrow={onConfirmThrow}
+      onCancelThrow={onCancelThrow}
       onReloadPool={onReloadPool}
       onReloadTactical={onReloadTactical}
       onReloadFastDrop={onReloadFastDrop}
@@ -201,6 +217,7 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           turn={raidState.turn}
           maxTurns={raidState.rulesConfig.maxTurns}
           seed={raidState.seed}
+          zoneId={raidState.zoneId}
           reloadMode={raidState.rulesConfig.reloadMode}
           floorMode={floorMode}
           cameraRot={cameraRot}

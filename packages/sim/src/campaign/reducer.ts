@@ -90,6 +90,43 @@ export function getSquadClinicHealCost(campaign: CampaignState): Credits {
   return total;
 }
 
+export function getArmorRepairRatePerPoint(armorClass: 2 | 3 | 4): Credits {
+  if (armorClass === 4) return 35;
+  if (armorClass === 3) return 22;
+  return 12;
+}
+
+export function getArmorRepairCost(item: ItemInstance | null | undefined): Credits {
+  if (!item) {
+    return 0;
+  }
+  const armorDef = getArmorDef(item.defId);
+  if (!armorDef) {
+    return 0;
+  }
+  const maxDur = Math.max(1, Math.trunc(item.maxDurability ?? armorDef.maxDurability));
+  const curDur = Math.max(0, Math.min(maxDur, Math.trunc(item.durability ?? maxDur)));
+  const missing = maxDur - curDur;
+  if (missing <= 0) {
+    return 0;
+  }
+  return missing * getArmorRepairRatePerPoint(armorDef.armorClass);
+}
+
+export function getOperatorArmorRepairCost(entry: OperatorRosterEntry): Credits {
+  return (
+    getArmorRepairCost(entry.loadout.vest) + getArmorRepairCost(entry.loadout.helmet)
+  );
+}
+
+export function getSquadArmorRepairCost(campaign: CampaignState): Credits {
+  let total = 0;
+  for (const entry of campaign.roster) {
+    total += getOperatorArmorRepairCost(entry);
+  }
+  return total;
+}
+
 /**
  * Computes integer trader sell value:
  * - Valuables: 100% of catalog value * quantity
@@ -429,6 +466,13 @@ function spillRigOverflowToStash(next: CampaignState, op: OperatorRosterEntry): 
           Math.max(0, Math.trunc(removed.quantity ?? 0)),
           next.nextItemSeq
         );
+      }
+      continue;
+    }
+    if (op.loadout.throwables && op.loadout.throwables.length > 0) {
+      const removed = op.loadout.throwables.pop();
+      if (removed) {
+        next.stash.push(removed);
       }
       continue;
     }
@@ -806,7 +850,13 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       }
 
       const expectedCategory =
-        cmd.bucket === 'meds' ? 'med' : cmd.bucket === 'ammoPool' ? 'ammo' : 'magazine';
+        cmd.bucket === 'meds'
+          ? 'med'
+          : cmd.bucket === 'ammoPool'
+            ? 'ammo'
+            : cmd.bucket === 'throwables'
+              ? 'throwable'
+              : 'magazine';
       if (def.category !== expectedCategory) {
         return fail(state, `Cannot move ${def.category} item into ${cmd.bucket}`);
       }
@@ -849,7 +899,12 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       }
 
       next.stash.splice(stashIdx, 1);
-      op.loadout[cmd.bucket].push(item);
+      if (cmd.bucket === 'throwables') {
+        op.loadout.throwables = op.loadout.throwables ?? [];
+        op.loadout.throwables.push(item);
+      } else {
+        op.loadout[cmd.bucket].push(item);
+      }
       if (cmd.bucket === 'rigMags' && next.reloadMode === 'magazines') {
         refreshOperatorActiveMag(op);
       }
@@ -862,7 +917,10 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (!op) {
         return fail(state, `Operator not found: ${cmd.operatorId}`);
       }
-      const bucketArr = op.loadout[cmd.bucket];
+      const bucketArr =
+        cmd.bucket === 'throwables'
+          ? (op.loadout.throwables = op.loadout.throwables ?? [])
+          : op.loadout[cmd.bucket];
       const idx = bucketArr.findIndex((item) => item.id === cmd.itemId);
       if (idx === -1) {
         return fail(state, `Item not found in operator ${cmd.bucket}: ${cmd.itemId}`);
@@ -1264,6 +1322,101 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       }
 
       return succeed(next);
+    }
+
+    case 'SET_RAID_ZONE': {
+      if (cmd.zoneId !== 'depot' && cmd.zoneId !== 'clinic') {
+        return fail(state, `Unknown raid zone: ${String(cmd.zoneId)}`);
+      }
+      const next = cloneCampaignState(state);
+      next.selectedZoneId = cmd.zoneId;
+      return succeed(next);
+    }
+
+    case 'REPAIR_ARMOR': {
+      const next = cloneCampaignState(state);
+      const restoreItem = (item: ItemInstance | null | undefined): void => {
+        if (!item) return;
+        const armorDef = getArmorDef(item.defId);
+        if (!armorDef) return;
+        const maxDur = Math.max(1, Math.trunc(item.maxDurability ?? armorDef.maxDurability));
+        item.maxDurability = maxDur;
+        item.durability = maxDur;
+      };
+
+      if (cmd.fullSquad) {
+        const totalCost = getSquadArmorRepairCost(next);
+        if (totalCost <= 0) {
+          return fail(state, 'All equipped armor is at full durability.');
+        }
+        if (next.credits < totalCost) {
+          return fail(state, 'Insufficient credits for armor repair.');
+        }
+        next.credits -= totalCost;
+        for (const op of next.roster) {
+          restoreItem(op.loadout.vest);
+          restoreItem(op.loadout.helmet);
+        }
+        return succeed(next);
+      }
+
+      if (cmd.itemId) {
+        let targetItem: ItemInstance | undefined;
+        const stashHit = next.stash.find((item) => item.id === cmd.itemId);
+        if (stashHit) {
+          targetItem = stashHit;
+        } else {
+          const opsToCheck = cmd.operatorId
+            ? next.roster.filter((op) => op.id === cmd.operatorId)
+            : next.roster;
+          for (const op of opsToCheck) {
+            if (op.loadout.vest?.id === cmd.itemId) {
+              targetItem = op.loadout.vest;
+              break;
+            }
+            if (op.loadout.helmet?.id === cmd.itemId) {
+              targetItem = op.loadout.helmet;
+              break;
+            }
+          }
+        }
+        if (!targetItem) {
+          return fail(state, `Armor item not found: ${cmd.itemId}`);
+        }
+        if (!getArmorDef(targetItem.defId)) {
+          return fail(state, `Item ${cmd.itemId} is not repairable armor.`);
+        }
+        const cost = getArmorRepairCost(targetItem);
+        if (cost <= 0) {
+          return fail(state, 'Armor is already at full durability.');
+        }
+        if (next.credits < cost) {
+          return fail(state, 'Insufficient credits for armor repair.');
+        }
+        next.credits -= cost;
+        restoreItem(targetItem);
+        return succeed(next);
+      }
+
+      if (cmd.operatorId) {
+        const op = findOperator(next, cmd.operatorId);
+        if (!op) {
+          return fail(state, `Operator not found: ${cmd.operatorId}`);
+        }
+        const cost = getOperatorArmorRepairCost(op);
+        if (cost <= 0) {
+          return fail(state, `${op.name}'s equipped armor is already at full durability.`);
+        }
+        if (next.credits < cost) {
+          return fail(state, 'Insufficient credits for armor repair.');
+        }
+        next.credits -= cost;
+        restoreItem(op.loadout.vest);
+        restoreItem(op.loadout.helmet);
+        return succeed(next);
+      }
+
+      return fail(state, 'Specify an armor item, operator, or fullSquad to repair.');
     }
 
     case 'EMERGENCY_GRANT': {

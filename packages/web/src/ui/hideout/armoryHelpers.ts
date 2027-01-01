@@ -9,6 +9,7 @@ import {
   getMedDef,
   getModDef,
   getRigDef,
+  getThrowableDef,
   getValuableDef,
   getWeaponDef,
   getWeaponMagCapacity,
@@ -45,6 +46,7 @@ export type ArmoryStashFilter =
   | 'gear'
   | 'ammo'
   | 'meds'
+  | 'throwables'
   | 'valuables';
 
 export interface StashItemGroup {
@@ -64,6 +66,7 @@ export const ARMORY_FILTER_OPTIONS: readonly { id: ArmoryStashFilter; label: str
   { id: 'gear', label: 'Rigs/Packs' },
   { id: 'ammo', label: 'Ammo' },
   { id: 'meds', label: 'Meds' },
+  { id: 'throwables', label: 'Grenades' },
   { id: 'valuables', label: 'Valuables' },
 ];
 
@@ -124,6 +127,7 @@ export function isItemUsefulForOperator(item: ItemInstance, op: OperatorRosterEn
     case 'rig':
     case 'backpack':
     case 'med':
+    case 'throwable':
       return true;
     case 'mod':
       return op.loadout.weapon !== null && isModCompatibleWithWeapon(item.defId, op.loadout.weapon.defId);
@@ -171,7 +175,12 @@ export function matchesArmoryStashFilter(
       case 'backpack':
         return def.category === 'backpack';
       case 'rigBucket':
-        return def.category === 'magazine' || def.category === 'ammo' || def.category === 'med';
+        return (
+          def.category === 'magazine' ||
+          def.category === 'ammo' ||
+          def.category === 'med' ||
+          def.category === 'throwable'
+        );
       case 'modSlot': {
         const weapon = op.loadout.weapon;
         if (!weapon) {
@@ -209,6 +218,8 @@ export function matchesArmoryStashFilter(
       return def.category === 'ammo';
     case 'meds':
       return def.category === 'med';
+    case 'throwables':
+      return def.category === 'throwable';
     case 'valuables':
       return def.category === 'valuable';
   }
@@ -280,6 +291,8 @@ export function getCategoryTag(category: ItemCategory): string {
       return 'PACK';
     case 'med':
       return 'MED';
+    case 'throwable':
+      return 'GREN';
     case 'valuable':
       return 'VAL';
   }
@@ -360,6 +373,17 @@ export function getCompactItemSummary(item: ItemInstance): string {
   if (med) {
     const chg = item.charges ?? med.charges;
     return `${chg}/${med.charges} chg · ${med.apCost} AP · ${slotTag}`;
+  }
+
+  const thr = getThrowableDef(item.defId);
+  if (thr) {
+    const kindLabel =
+      thr.throwableKind === 'frag'
+        ? `${thr.damage ?? 0} dmg`
+        : thr.throwableKind === 'smoke'
+          ? `${thr.smokeDurationTurns ?? 3}t smoke`
+          : `-${thr.staggerApPenalty ?? 4} AP`;
+    return `${thr.throwableKind.toUpperCase()} · ${kindLabel} · ${thr.apCost} AP · ${slotTag}`;
   }
 
   const val = getValuableDef(item.defId);

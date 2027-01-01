@@ -26,6 +26,16 @@ export type ItemDefId = string;
 
 export type ReloadMode = 'pool' | 'magazines';
 
+export type RaidZoneId = 'depot' | 'clinic';
+
+export const DEFAULT_RAID_ZONE_ID: RaidZoneId = 'depot';
+
+export type ContractObjectiveKind =
+  | 'recover_item'
+  | 'eliminate_boss'
+  | 'eliminate_enemies'
+  | 'power_extract';
+
 export type FloorIndex = 0 | 1;
 
 export type CameraRot = 0 | 1 | 2 | 3;

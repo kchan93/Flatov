@@ -52,6 +52,7 @@ export interface Loadout {
   meds: ItemInstance[];
   ammoPool: ItemInstance[];
   rigMags: ItemInstance[];
+  throwables?: ItemInstance[];
 }
 
 export interface BaseUnitState {

@@ -1,8 +1,9 @@
 import { listEnemyTemplatesByArchetype } from '../data/enemies';
+import { getRaidZoneDef } from '../data/zones';
 import { createRng, nextRange } from '../rng';
 import type { RngState } from '../rng';
 import { EDGE_DELTAS, EDGE_DIRS, OPPOSITE_EDGE } from '../types/common';
-import type { CameraRot, EdgeDir, ItemDefId, Vec3 } from '../types/common';
+import type { CameraRot, EdgeDir, ItemDefId, RaidZoneId, Vec3 } from '../types/common';
 import { CHUNK_SIZE, MAP_FLOORS, MAP_HEIGHT, MAP_WIDTH } from '../types/map';
 import type {
   ChunkDef,
@@ -14,7 +15,12 @@ import type {
   Tile,
 } from '../types/map';
 import type { EnemyArchetype } from '../types/unit';
-import { CENTRAL_CHUNKS, PERIMETER_CHUNKS } from './chunks';
+import {
+  CENTRAL_CHUNKS,
+  CLINIC_CENTRAL_CHUNKS,
+  CLINIC_PERIMETER_CHUNKS,
+  PERIMETER_CHUNKS,
+} from './chunks';
 import { posKey } from './pathfinding';
 
 export const OPPOSITE_DIR: Readonly<Record<EdgeDir, EdgeDir>> = OPPOSITE_EDGE;
@@ -459,15 +465,22 @@ interface PlacedChunk {
   rot: CameraRot;
 }
 
-function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | null {
+function tryGenerateAttempt(
+  seedStr: string,
+  nonce: number,
+  zoneId: RaidZoneId
+): GeneratedRaidMap | null {
   const attemptSeed = nonce === 0 ? seedStr : `${seedStr}#${nonce}`;
   let rng = createRng(attemptSeed);
+  const zoneDef = getRaidZoneDef(zoneId);
+  const centralPool = zoneId === 'clinic' ? CLINIC_CENTRAL_CHUNKS : CENTRAL_CHUNKS;
+  const perimeterPool = zoneId === 'clinic' ? CLINIC_PERIMETER_CHUNKS : PERIMETER_CHUNKS;
 
-  const centralPick = nextRange(rng, 0, CENTRAL_CHUNKS.length - 1);
+  const centralPick = nextRange(rng, 0, centralPool.length - 1);
   rng = centralPick.next;
-  const centralChunk = CENTRAL_CHUNKS[centralPick.value]!;
+  const centralChunk = centralPool[centralPick.value]!;
 
-  const shuffledPerimeter = shuffleWithRng(PERIMETER_CHUNKS, rng);
+  const shuffledPerimeter = shuffleWithRng(perimeterPool, rng);
   rng = shuffledPerimeter.next;
   const perimeterChunks = shuffledPerimeter.list;
 
@@ -620,14 +633,14 @@ function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | 
   const extracts: ExtractZone[] = [
     {
       id: 'ext_always',
-      name: 'Perimeter Gate',
+      name: zoneDef.alwaysExtractName,
       tiles: alwaysTiles,
       status: 'OPEN',
       kind: 'always',
     },
     {
       id: 'ext_conditional',
-      name: 'Powered Freight Lift',
+      name: zoneDef.conditionalExtractName,
       tiles: condTiles,
       status: 'LOCKED',
       kind: 'conditional',
@@ -695,7 +708,7 @@ function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | 
     id: 'pwr_switch_1',
     pos: switchPos,
     activated: false,
-    label: 'Substation Power Switch',
+    label: zoneDef.powerSwitchLabel,
   };
   const switchKey = posKey(switchPos);
 
@@ -773,7 +786,7 @@ function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | 
     }
   }
 
-  const scavCountPick = nextRange(rng, 6, 8);
+  const scavCountPick = nextRange(rng, zoneDef.scavMin, zoneDef.scavMax);
   rng = scavCountPick.next;
   const targetScavCount = scavCountPick.value;
 
@@ -805,7 +818,12 @@ function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | 
   // Validate counts and 3D reachability from spawnTiles[0].
   const bossCount = enemySpawns.filter((e) => e.archetype === 'boss').length;
   const raiderCount = enemySpawns.filter((e) => e.archetype === 'raider').length;
-  if (bossCount !== 1 || raiderCount !== 2 || scavsPlaced < 6 || scavsPlaced > 8) {
+  if (
+    bossCount !== 1 ||
+    raiderCount !== zoneDef.raiderCount ||
+    scavsPlaced < zoneDef.scavMin ||
+    scavsPlaced > zoneDef.scavMax
+  ) {
     return null;
   }
 
@@ -848,14 +866,14 @@ function tryGenerateAttempt(seedStr: string, nonce: number): GeneratedRaidMap | 
  * Generates a deterministic 24x24x2 raid map by stitching 1 central 2-story Landmark chunk
  * with 8 rotated perimeter POI chunks, validating edge symmetry and 3D BFS reachability.
  */
-export function generateRaidMap(seedStr: string): GeneratedRaidMap {
+export function generateRaidMap(seedStr: string, zoneId: RaidZoneId = 'depot'): GeneratedRaidMap {
   for (let nonce = 0; nonce < MAX_GENERATION_ATTEMPTS; nonce++) {
-    const attempt = tryGenerateAttempt(seedStr, nonce);
+    const attempt = tryGenerateAttempt(seedStr, nonce, zoneId);
     if (attempt) {
       return attempt;
     }
   }
   throw new Error(
-    `Failed to generate valid raid map for seed "${seedStr}" within ${MAX_GENERATION_ATTEMPTS} attempts`
+    `Failed to generate valid ${zoneId} raid map for seed "${seedStr}" within ${MAX_GENERATION_ATTEMPTS} attempts`
   );
 }

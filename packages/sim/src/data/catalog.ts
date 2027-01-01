@@ -11,6 +11,7 @@ import type {
   MedDef,
   ModDef,
   RigDef,
+  ThrowableDef,
   ValuableDef,
   WeaponDef,
 } from '../types/items';
@@ -1176,6 +1177,68 @@ export const MED_DEFS: readonly MedDef[] = [
   },
 ];
 
+export const THROWABLE_DEFS: readonly ThrowableDef[] = [
+  {
+    id: 'gren_frag_rgo',
+    name: 'RGO Frag Grenade',
+    shortName: 'RGO Frag',
+    category: 'throwable',
+    throwableKind: 'frag',
+    apCost: 4,
+    maxRangeTiles: 7,
+    aoeRadiusTiles: 2,
+    aoeShape: 'circle',
+    noiseRadius: 14,
+    damage: 55,
+    outerDamagePctBp: 6500,
+    armorDamage: 20,
+    bleedChanceBp: 4500,
+    fractureChanceBp: 2500,
+    weightG: 530,
+    valueCredits: 950,
+    slotSize: 1,
+    description:
+      'Impact fragmentation grenade dealing 55 AoE blast damage (65% outer ring) with bleed and armor shred.',
+  },
+  {
+    id: 'gren_smoke_rdg',
+    name: 'RDG-2 Smoke Grenade',
+    shortName: 'RDG Smoke',
+    category: 'throwable',
+    throwableKind: 'smoke',
+    apCost: 3,
+    maxRangeTiles: 7,
+    aoeRadiusTiles: 1,
+    aoeShape: 'square',
+    noiseRadius: 5,
+    smokeDurationTurns: 3,
+    weightG: 500,
+    valueCredits: 650,
+    slotSize: 1,
+    description:
+      'Deploys a 3x3 smoke screen blocking line of sight for 3 turns. Ideal for crossing lanes and revives.',
+  },
+  {
+    id: 'gren_flash_zarya',
+    name: 'Zarya-2 Flashbang',
+    shortName: 'Zarya Flash',
+    category: 'throwable',
+    throwableKind: 'flash',
+    apCost: 3,
+    maxRangeTiles: 7,
+    aoeRadiusTiles: 2,
+    aoeShape: 'circle',
+    noiseRadius: 12,
+    staggerApPenalty: 4,
+    clearsOverwatch: true,
+    weightG: 200,
+    valueCredits: 700,
+    slotSize: 1,
+    description:
+      'Concussive stun grenade applying -4 AP stagger and clearing enemy overwatch in a 2-tile radius.',
+  },
+];
+
 export const VALUABLE_DEFS: readonly ValuableDef[] = [
   {
     id: 'val_bolts',
@@ -1297,6 +1360,18 @@ export const VALUABLE_DEFS: readonly ValuableDef[] = [
     slotSize: 2,
     description: 'Contract objective dossier containing Flatov sector transit codes.',
   },
+  {
+    id: 'val_bio_sample',
+    name: 'Classified Bio-Sample',
+    shortName: 'Bio-Sample',
+    category: 'valuable',
+    tier: 4,
+    isContractItem: true,
+    weightG: 900,
+    valueCredits: 3200,
+    slotSize: 1,
+    description: 'Sealed containment canister recovered from the Field Clinic Bio-Lab.',
+  },
 ];
 
 export const ALL_ITEM_DEFS: readonly ItemDef[] = [
@@ -1308,6 +1383,7 @@ export const ALL_ITEM_DEFS: readonly ItemDef[] = [
   ...RIG_DEFS,
   ...BACKPACK_DEFS,
   ...MED_DEFS,
+  ...THROWABLE_DEFS,
   ...VALUABLE_DEFS,
 ];
 
@@ -1360,6 +1436,11 @@ export function getBackpackDef(defId: ItemDefId): BackpackDef | undefined {
 export function getMedDef(defId: ItemDefId): MedDef | undefined {
   const def = CATALOG[defId];
   return def && def.category === 'med' ? def : undefined;
+}
+
+export function getThrowableDef(defId: ItemDefId): ThrowableDef | undefined {
+  const def = CATALOG[defId];
+  return def && def.category === 'throwable' ? def : undefined;
 }
 
 export function getValuableDef(defId: ItemDefId): ValuableDef | undefined {

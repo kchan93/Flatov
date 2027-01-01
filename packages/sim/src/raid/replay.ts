@@ -51,6 +51,7 @@ function inferInitialItemSeq(initialState: RaidState): number {
     for (const m of enemy.loadout.meds) generatedCount += countItemTree(m);
     for (const a of enemy.loadout.ammoPool) generatedCount += countItemTree(a);
     for (const mag of enemy.loadout.rigMags) generatedCount += countItemTree(mag);
+    for (const thr of enemy.loadout.throwables ?? []) generatedCount += countItemTree(thr);
   }
   for (const container of initialState.containers) {
     for (const item of container.items) {
@@ -80,6 +81,12 @@ function cloneCommand(cmd: RaidCommand): RaidCommand {
     return {
       ...cmd,
       pos: { x: cmd.pos.x, y: cmd.pos.y, z: cmd.pos.z },
+    };
+  }
+  if (cmd.type === 'THROW_GRENADE') {
+    return {
+      ...cmd,
+      targetPos: { x: cmd.targetPos.x, y: cmd.targetPos.y, z: cmd.targetPos.z },
     };
   }
   if (cmd.type === 'SET_OVERWATCH') {
@@ -145,6 +152,7 @@ function scanMaxRosterSeq(roster: readonly OperatorRosterEntry[]): number {
     for (const m of op.loadout.meds) track(m);
     for (const a of op.loadout.ammoPool) track(a);
     for (const mag of op.loadout.rigMags) track(mag);
+    for (const thr of op.loadout.throwables ?? []) track(thr);
   }
   return nextSeq;
 }
@@ -154,10 +162,16 @@ export function createReplayLog(
   commands: readonly RaidCommand[],
   finalState: RaidState
 ): SerializedRaidReplayLog {
+  const rulesCopy = {
+    ...initialState.rulesConfig,
+    ...(initialState.rulesConfig.contractObjective
+      ? { contractObjective: { ...initialState.rulesConfig.contractObjective } }
+      : {}),
+  };
   return {
     version: REPLAY_LOG_VERSION,
     seed: initialState.seed,
-    rulesConfig: { ...initialState.rulesConfig },
+    rulesConfig: rulesCopy,
     initialStateHash: hashRaidState(initialState),
     initialSquadSnapshot: snapshotSquadFromRaid(initialState),
     commands: commands.map(cloneCommand),
@@ -201,6 +215,7 @@ export function verifyReplay(log: RaidReplayLog): ReplayVerificationResult {
     credits: 0,
     reloadMode: log.rulesConfig.reloadMode,
     raidSeed: log.seed,
+    selectedZoneId: log.rulesConfig.zoneId ?? 'depot',
     stash: [],
     roster,
     contract: createInitialContract(1),

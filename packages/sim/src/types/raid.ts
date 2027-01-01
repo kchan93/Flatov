@@ -2,15 +2,17 @@ import type { RngState } from '../rng';
 import type { EquipmentSlot, RaidSummary } from './campaign';
 import type {
   BasisPoints,
+  ContractObjectiveKind,
   EdgeDir,
   EntityId,
   ItemDefId,
   ItemInstanceId,
+  RaidZoneId,
   ReloadMode,
   Vec2,
   Vec3,
 } from './common';
-import type { ItemInstance } from './items';
+import type { ItemInstance, ThrowableKind } from './items';
 import type {
   CoverLevel,
   ExtractZone,
@@ -21,10 +23,19 @@ import type {
 } from './map';
 import type { AiState, EnemyState, FireMode, LimbZone, OperatorState } from './unit';
 
+export interface RaidContractObjective {
+  kind: ContractObjectiveKind;
+  targetItemDefId?: ItemDefId;
+  targetCount?: number;
+  zoneId?: RaidZoneId;
+}
+
 export interface RaidRulesConfig {
   reloadMode: ReloadMode;
   maxTurns: number;
   holdExtractTurns: number;
+  zoneId?: RaidZoneId;
+  contractObjective?: RaidContractObjective;
 }
 
 export type TurnPhase = 'PLAYER_TURN' | 'ENEMY_TURN' | 'WORLD_TICK' | 'RAID_OVER';
@@ -36,7 +47,10 @@ export type NoiseKind =
   | 'door'
   | 'sprint'
   | 'power_switch'
-  | 'reload_drop';
+  | 'reload_drop'
+  | 'explosion'
+  | 'flashbang'
+  | 'smoke';
 
 export interface NoiseEventRecord {
   id: string;
@@ -47,9 +61,17 @@ export interface NoiseEventRecord {
   kind: NoiseKind;
 }
 
+export interface SmokeCloud {
+  id: string;
+  center: Vec3;
+  tiles: Vec3[];
+  turnsRemaining: number;
+}
+
 export interface RaidState {
   raidId: string;
   seed: string;
+  zoneId?: RaidZoneId;
   rulesConfig: RaidRulesConfig;
   turn: number;
   phase: TurnPhase;
@@ -65,6 +87,8 @@ export interface RaidState {
   /** Unified squad loot pool; every item tracks its live `carrierOperatorId`. */
   squadLoot: ItemInstance[];
   recentNoise: NoiseEventRecord[];
+  smokeClouds?: SmokeCloud[];
+  nextSmokeSeq?: number;
   activeOperatorId: EntityId | null;
   commandCount: number;
   nextItemSeq: number;
@@ -80,6 +104,7 @@ export type RaidCommand =
   | { type: 'TOGGLE_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
   | { type: 'BREACH_DOOR'; unitId: EntityId; pos: Vec3; dir: EdgeDir }
   | { type: 'SHOOT'; unitId: EntityId; targetId: EntityId; mode: FireMode }
+  | { type: 'THROW_GRENADE'; unitId: EntityId; itemId: ItemInstanceId; targetPos: Vec3 }
   | { type: 'SET_OVERWATCH'; unitId: EntityId; facing: Vec2 }
   | { type: 'RELOAD_POOL'; unitId: EntityId; ammoDefId: ItemDefId }
   | { type: 'RELOAD_TACTICAL'; unitId: EntityId; magItemId?: ItemInstanceId }
@@ -320,11 +345,43 @@ export type RaidEvent =
     }
   | { type: 'OPERATOR_EXTRACTED'; unitId: EntityId; extractId: EntityId }
   | { type: 'OPERATOR_MIA'; unitId: EntityId }
+  | { type: 'UNIT_KIA'; unitId: EntityId; killerId?: EntityId; corpseContainerId?: EntityId }
   | {
-      type: 'UNIT_KIA';
+      type: 'GRENADE_THROWN';
       unitId: EntityId;
-      killerId?: EntityId;
-      corpseContainerId?: EntityId;
+      itemId: ItemInstanceId;
+      defId: ItemDefId;
+      throwableKind: ThrowableKind;
+      from: Vec3;
+      targetPos: Vec3;
+      affectedTiles: Vec3[];
+      apCost: number;
+    }
+  | {
+      type: 'GRENADE_HIT_UNIT';
+      throwerId: EntityId;
+      targetId: EntityId;
+      throwableKind: ThrowableKind;
+      damage: number;
+      armorDamage: number;
+      bleedApplied: boolean;
+      fractureApplied: boolean;
+      staggerApPenalty: number;
+      overwatchCleared: boolean;
+      targetKilled: boolean;
+      targetHpAfter?: number;
+    }
+  | {
+      type: 'SMOKE_DEPLOYED';
+      smokeId: string;
+      center: Vec3;
+      tiles: Vec3[];
+      turnsRemaining: number;
+    }
+  | {
+      type: 'SMOKE_EXPIRED';
+      smokeId: string;
+      center: Vec3;
     }
   | { type: 'TURN_PHASE_CHANGED'; turn: number; phase: TurnPhase }
   | { type: 'ENEMY_SPOTTED'; observerId: EntityId; enemyId: EntityId; pos: Vec3 }
@@ -382,4 +439,22 @@ export interface ShotPreview {
   noiseRadius: number;
   limbOdds: LimbOdds[];
   modifiers: ShotModifier[];
+}
+
+export interface ThrowPreview {
+  ok: boolean;
+  error?: string;
+  throwerId: EntityId;
+  itemId: ItemInstanceId;
+  defId: ItemDefId;
+  throwableKind: ThrowableKind;
+  apCost: number;
+  distanceTiles: number;
+  maxRangeTiles: number;
+  hasLos: boolean;
+  targetPos: Vec3;
+  affectedTiles: Vec3[];
+  affectedUnitIds: EntityId[];
+  friendlyFireUnitIds: EntityId[];
+  noiseRadius: number;
 }

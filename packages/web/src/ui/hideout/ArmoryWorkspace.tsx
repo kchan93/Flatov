@@ -29,6 +29,7 @@ import {
   getPerkModifiers,
   getRigDef,
   getRoleDef,
+  getThrowableDef,
   getUnspentPerkTiers,
   getValuableDef,
   getWeaponDef,
@@ -38,6 +39,7 @@ import {
 } from '@flatov/sim';
 import type {
   CampaignState,
+  Credits,
   EntityId,
   EquipmentSlot,
   ItemDefId,
@@ -68,6 +70,8 @@ import { ModDrawer } from './ModDrawer';
 export interface ArmoryWorkspaceProps {
   campaign: CampaignState;
   selectedOperatorId: EntityId;
+  getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
+  getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
   onSelectOperator: (operatorId: EntityId) => void;
   onSetReloadMode: (mode: ReloadMode) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
@@ -91,6 +95,7 @@ export interface ArmoryWorkspaceProps {
   onDetachMod: (operatorId: EntityId, slot: ModSlot, weaponItemId: ItemInstanceId) => void;
   onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onQuickUseMed?: (itemId: ItemInstanceId, operatorId: EntityId) => void;
+  onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
 }
 
 type DragPayload =
@@ -149,6 +154,8 @@ function slotMatchesFilter(
 export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   campaign,
   selectedOperatorId,
+  getArmorItemRepairCost,
+  getOperatorRepairCost: _getOperatorRepairCost,
   onSelectOperator,
   onSetReloadMode,
   onAutoPackMags,
@@ -162,6 +169,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   onDetachMod,
   onSelectPerk,
   onQuickUseMed,
+  onRepairArmor,
 }) => {
   const [opSubTab, setOpSubTab] = useState<'gear' | 'perks'>('gear');
   const [slotFilter, setSlotFilter] = useState<ArmorySlotFilter | null>(null);
@@ -325,6 +333,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
       onMoveItemToOperator(selectedOp.id, payload.itemId, 'ammoPool');
     } else if (def.category === 'med') {
       onMoveItemToOperator(selectedOp.id, payload.itemId, 'meds');
+    } else if (def.category === 'throwable') {
+      onMoveItemToOperator(selectedOp.id, payload.itemId, 'throwables');
     }
   };
 
@@ -379,6 +389,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
       onMoveItemToOperator(selectedOp.id, item.id, 'ammoPool');
     } else if (def.category === 'med') {
       onMoveItemToOperator(selectedOp.id, item.id, 'meds');
+    } else if (def.category === 'throwable') {
+      onMoveItemToOperator(selectedOp.id, item.id, 'throwables');
     }
   };
 
@@ -395,7 +407,10 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
     const magDefItem = getMagDef(item.defId);
     const modDefItem = getModDef(item.defId);
     const medDefItem = getMedDef(item.defId);
+    const throwDefItem = getThrowableDef(item.defId);
     const valDefItem = getValuableDef(item.defId);
+    const stashArmorRepairCost =
+      armorDefItem && getArmorItemRepairCost ? getArmorItemRepairCost(item) : 0;
 
     const compatAmmoDefs = magDefItem
       ? AMMO_DEFS.filter(
@@ -532,6 +547,23 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
             </div>
           )}
 
+          {throwDefItem && (
+            <>
+              <div className="stat-kv">
+                <span className="stat-kv-label">Kind / AP</span>
+                <span className="stat-kv-val text-amber">
+                  {throwDefItem.kind.toUpperCase()} · {throwDefItem.apCost} AP
+                </span>
+              </div>
+              <div className="stat-kv">
+                <span className="stat-kv-label">Range / AoE</span>
+                <span className="stat-kv-val">
+                  {throwDefItem.rangeTiles}t · r{throwDefItem.radiusTiles}t
+                </span>
+              </div>
+            </>
+          )}
+
           {valDefItem && (
             <div className="stat-kv">
               <span className="stat-kv-label">Sell Value</span>
@@ -541,6 +573,17 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
             </div>
           )}
         </div>
+
+        {stashArmorRepairCost > 0 && onRepairArmor && (
+          <button
+            type="button"
+            className="tac-btn tac-btn-sm tac-btn-cyan"
+            disabled={campaign.credits < stashArmorRepairCost}
+            onClick={() => onRepairArmor(item.id, undefined)}
+          >
+            Repair Armor ({stashArmorRepairCost.toLocaleString()} ₽)
+          </button>
+        )}
 
         {magDefItem && (
           <div className="mag-controls-row">
@@ -626,6 +669,10 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
     const dropProps = makeDropHandlers(`slot:${slot}`, (payload) =>
       handleDropOnGearSlot(slot, payload)
     );
+    const repairCost =
+      (slot === 'helmet' || slot === 'vest') && item && getArmorItemRepairCost
+        ? getArmorItemRepairCost(item)
+        : 0;
 
     return (
       <div
@@ -651,16 +698,25 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
         <div className="slot-header">
           <span className="tac-section-title">{title}</span>
           {item ? (
-            <button
-              type="button"
-              className="tac-btn tac-btn-sm"
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnequipItem(selectedOp.id, slot);
-              }}
-            >
-              Remove
-            </button>
+            <div className="slot-actions" onClick={(e) => e.stopPropagation()}>
+              {repairCost > 0 && onRepairArmor && (
+                <button
+                  type="button"
+                  className="tac-btn tac-btn-sm tac-btn-cyan"
+                  disabled={campaign.credits < repairCost}
+                  onClick={() => onRepairArmor(item.id, selectedOp.id)}
+                >
+                  Repair ({repairCost.toLocaleString()} ₽)
+                </button>
+              )}
+              <button
+                type="button"
+                className="tac-btn tac-btn-sm"
+                onClick={() => onUnequipItem(selectedOp.id, slot)}
+              >
+                Remove
+              </button>
+            </div>
           ) : (
             <span className="text-amber" style={{ fontSize: 10, fontWeight: 700 }}>
               Filter →
@@ -1462,6 +1518,54 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                     })}
                   </div>
                 )}
+
+                {/* Throwables */}
+                {(selectedOp.loadout.throwables?.length ?? 0) > 0 && (
+                  <div className="bucket-list">
+                    <span className="stat-kv-label">Throwables</span>
+                    {(selectedOp.loadout.throwables ?? []).map((gren) => {
+                      const tDef = getThrowableDef(gren.defId);
+                      return (
+                        <div
+                          key={gren.id}
+                          className="slot-item-row"
+                          draggable
+                          onDragStart={(e) =>
+                            writeDragPayload(e, {
+                              source: 'rig',
+                              bucket: 'throwables',
+                              itemId: gren.id,
+                            })
+                          }
+                          onDragEnd={() => setActiveDropTarget(null)}
+                        >
+                          <div className="slot-item-meta">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span className="slot-item-name" style={{ fontSize: 12 }}>
+                                {tDef?.shortName ?? gren.defId}
+                              </span>
+                              <span className="slot-badge mono">{getItemSlotSize(gren)}s</span>
+                            </div>
+                            <span className="slot-item-sub mono">
+                              {tDef
+                                ? `${tDef.kind.toUpperCase()} · ${tDef.apCost} AP · R${tDef.rangeTiles}t`
+                                : 'GREN'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="tac-btn tac-btn-sm"
+                            onClick={() =>
+                              onMoveItemToStash(selectedOp.id, gren.id, 'throwables')
+                            }
+                          >
+                            Stash
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1563,7 +1667,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                 const isRigEligible =
                   def.category === 'magazine' ||
                   def.category === 'ammo' ||
-                  def.category === 'med';
+                  def.category === 'med' ||
+                  def.category === 'throwable';
                 const canFitRig =
                   isRigEligible && canFitItemInRig(selectedOp.loadout, rep, undefined, selectedOp.perks);
 

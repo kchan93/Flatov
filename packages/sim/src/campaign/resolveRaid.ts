@@ -1,6 +1,6 @@
 import { sanitizePerks } from '../data/perks';
 import { getLevelFromXp, getOperatorLimbMaxHp } from '../data/roles';
-import type { CampaignState, RaidSummary } from '../types/campaign';
+import type { CampaignState, ContractState, RaidSummary } from '../types/campaign';
 import type { EntityId, ItemDefId, ItemInstanceId } from '../types/common';
 import type { ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
@@ -12,6 +12,35 @@ export const INJURED_RETURN_HEAD_HP = 10;
 export const INJURED_RETURN_THORAX_HP = 25;
 export const INJURED_RETURN_ARMS_HP = 20;
 export const INJURED_RETURN_LEGS_HP = 20;
+
+export function evaluateContractCompletion(
+  contract: Pick<ContractState, 'objectiveKind' | 'targetItemDefId' | 'targetCount' | 'zoneId'>,
+  summary: RaidSummary
+): boolean {
+  if (summary.extractedOperatorCount <= 0) {
+    return false;
+  }
+  if (contract.zoneId && summary.zoneId && contract.zoneId !== summary.zoneId) {
+    return false;
+  }
+  const kind = contract.objectiveKind ?? 'recover_item';
+  switch (kind) {
+    case 'recover_item':
+      return summary.extractedLoot.some((item) => item.defId === contract.targetItemDefId);
+    case 'eliminate_boss':
+      return summary.bossKilled;
+    case 'eliminate_enemies': {
+      const target = Math.max(1, Math.trunc(contract.targetCount ?? 5));
+      const totalKills = summary.operatorOutcomes.reduce(
+        (sum, outcome) => sum + Math.max(0, Math.trunc(outcome.kills)),
+        0
+      );
+      return totalKills >= target;
+    }
+    case 'power_extract':
+      return summary.powerActivated;
+  }
+}
 
 export interface ReturnedOperatorSnapshot {
   id: EntityId;
@@ -85,6 +114,9 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
       track(item);
     }
     for (const item of op.loadout.rigMags) {
+      track(item);
+    }
+    for (const item of op.loadout.throwables ?? []) {
       track(item);
     }
   }
@@ -240,6 +272,7 @@ export function applyRaidResult(
         meds: [],
         ammoPool: [],
         rigMags: [],
+        throwables: [],
       };
       delete op.activeAmmoDefId;
       delete op.activeMagItemId;
@@ -267,12 +300,12 @@ export function applyRaidResult(
   next.nextItemSeq = nextItemSeq;
   next.credits = Math.max(0, Math.trunc(next.credits) + Math.trunc(summary.creditDelta));
 
-  const extractedTargetItem =
+  const objectiveMet =
     next.contract.active &&
     !next.contract.claimed &&
-    summary.extractedLoot.some((item) => item.defId === next.contract.targetItemDefId);
+    evaluateContractCompletion(next.contract, summary);
 
-  if (summary.contractCompleted || extractedTargetItem) {
+  if (summary.contractCompleted || objectiveMet) {
     next.contract.completed = true;
   }
 

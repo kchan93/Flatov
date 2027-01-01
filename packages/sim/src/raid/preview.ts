@@ -1,5 +1,5 @@
-import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getMoveStepNoise, getOverwatchFireMode, isInOverwatchCone, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
-import { getAmmoDef, getWeaponDef } from '../data/catalog';
+import { computeShotBreakdown, getGunshotNoiseRadius, getLoadedAmmoState, getMoveStepNoise, getOverwatchFireMode, integerDistanceTiles, isInOverwatchCone, MIN_OVERWATCH_AP, shouldTriggerOverwatch } from '../combat';
+import { getAmmoDef, getThrowableDef, getWeaponDef } from '../data/catalog';
 import {
   getItemInstanceWeightG,
   getOperatorBackpackSpace,
@@ -7,12 +7,12 @@ import {
 } from '../data/inventory';
 import { getPerkModifiers } from '../data/perks';
 import { getOperatorMaxCarryCapacityG } from '../data/roles';
-import { findPath, hasLineOfSight, posKey, resolveEffectiveCover } from '../map';
+import { buildSmokeTileKeySet, findPath, hasLineOfSight, posKey, resolveEffectiveCover } from '../map';
 import type { MoveCostOptions } from '../map';
-import type { BasisPoints, EntityId, Grams, Vec2, Vec3 } from '../types/common';
+import type { BasisPoints, EntityId, Grams, ItemInstanceId, Vec2, Vec3 } from '../types/common';
 import type { ItemInstance } from '../types/items';
-import type { CoverLevel, ExtractStatus } from '../types/map';
-import type { MovePreview, RaidState, ShotPreview } from '../types/raid';
+import type { CoverLevel, ExtractStatus, MapGrid } from '../types/map';
+import type { MovePreview, RaidState, ShotPreview, ThrowPreview } from '../types/raid';
 import type { FireMode, OperatorState, UnitState } from '../types/unit';
 
 export type EncumbranceTier = 'NORMAL' | 'HEAVY' | 'OVERWEIGHT';
@@ -112,6 +112,9 @@ export function getOperatorEncumbrance(
   }
   for (const mag of operator.loadout.rigMags) {
     carriedWeightG += getItemInstanceWeightG(mag);
+  }
+  for (const thr of operator.loadout.throwables ?? []) {
+    carriedWeightG += getItemInstanceWeightG(thr);
   }
 
   const poolLoaded = Math.max(0, Math.trunc(operator.poolLoadedCount ?? 0));
@@ -393,6 +396,7 @@ export function previewMove(
     ? state.enemies.filter((enemy) => enemy.status === 'ACTIVE')
     : state.operators.filter((op) => op.status === 'ACTIVE');
 
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   let usesStairs = false;
   let maxNoise = 0;
   const triggerSet = new Set<EntityId>();
@@ -422,7 +426,7 @@ export function previewMove(
       if (loaded.count <= 0) {
         continue;
       }
-      const hasLos = hasLineOfSight(state.map, watcher.pos, curr);
+      const hasLos = hasLineOfSight(state.map, watcher.pos, curr, smokeKeys);
       if (shouldTriggerOverwatch(watcher.overwatch, watcher.pos, curr, hasLos)) {
         triggerSet.add(watcher.id);
       }
@@ -442,7 +446,7 @@ export function previewMove(
         continue;
       }
     } else {
-      if (!hasLineOfSight(state.map, unit.pos, watcher.pos)) {
+      if (!hasLineOfSight(state.map, unit.pos, watcher.pos, smokeKeys)) {
         continue;
       }
     }
@@ -540,7 +544,8 @@ export function previewShot(
 
   const loaded = getLoadedAmmoState(attacker, state.rulesConfig.reloadMode);
   const ammoDef = loaded.ammoDefId ? getAmmoDef(loaded.ammoDefId) : undefined;
-  const hasLos = hasLineOfSight(state.map, attacker.pos, target.pos);
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
+  const hasLos = hasLineOfSight(state.map, attacker.pos, target.pos, smokeKeys);
   const coverLevel = resolveEffectiveCover(state.map, attacker.pos, target.pos);
 
   if (!ammoDef || loaded.count <= 0) {
@@ -654,6 +659,7 @@ export function previewOverwatch(
   const minY = Math.max(0, unit.pos.y - range);
   const maxY = Math.min(state.map.height - 1, unit.pos.y + range);
 
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   for (let z = 0; z < state.map.floors; z++) {
     if (Math.abs(z - unit.pos.z) > 1) {
       continue;
@@ -677,7 +683,7 @@ export function previewOverwatch(
         if (!tile || !tile.hasFloor) {
           continue;
         }
-        if (hasLineOfSight(state.map, unit.pos, tilePos)) {
+        if (hasLineOfSight(state.map, unit.pos, tilePos, smokeKeys)) {
           coveredTiles.push(tilePos);
         }
       }
@@ -690,4 +696,155 @@ export function previewOverwatch(
     fireMode: getOverwatchFireMode(unit.ap),
     coveredTiles,
   };
+}
+
+export function getThrowableAoeTiles(
+  map: MapGrid,
+  center: Vec3,
+  radiusTiles: number,
+  shape: 'circle' | 'square'
+): Vec3[] {
+  const tiles: Vec3[] = [];
+  const r = Math.max(0, Math.trunc(radiusTiles));
+  const rSq = r * r;
+  const z = center.z;
+  if (z < 0 || z >= map.floors) {
+    return tiles;
+  }
+  const minX = Math.max(0, center.x - r);
+  const maxX = Math.min(map.width - 1, center.x + r);
+  const minY = Math.max(0, center.y - r);
+  const maxY = Math.min(map.height - 1, center.y + r);
+
+  for (let y = minY; y <= maxY; y++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dx = x - center.x;
+      const dy = y - center.y;
+      if (shape === 'circle' && dx * dx + dy * dy > rSq) {
+        continue;
+      }
+      const tile = map.tiles[z]?.[y]?.[x];
+      if (!tile || !tile.hasFloor) {
+        continue;
+      }
+      const tilePos: Vec3 = { x, y, z };
+      // No smoke blocking here: walls block blasts/smoke/flashes, not smoke itself.
+      if (hasLineOfSight(map, center, tilePos)) {
+        tiles.push(tilePos);
+      }
+    }
+  }
+  return tiles;
+}
+
+export function previewThrow(
+  state: RaidState,
+  unitId: EntityId,
+  itemId: ItemInstanceId,
+  targetPos: Vec3
+): ThrowPreview {
+  const found = findUnitWithTeam(state, unitId);
+  const emptyPreview = (
+    error: string,
+    defId = '',
+    throwableKind: ThrowPreview['throwableKind'] = 'frag'
+  ): ThrowPreview => ({
+    ok: false,
+    error,
+    throwerId: unitId,
+    itemId,
+    defId,
+    throwableKind,
+    apCost: 0,
+    distanceTiles: 0,
+    maxRangeTiles: 0,
+    hasLos: false,
+    targetPos: { x: targetPos.x, y: targetPos.y, z: targetPos.z },
+    affectedTiles: [],
+    affectedUnitIds: [],
+    friendlyFireUnitIds: [],
+    noiseRadius: 0,
+  });
+
+  if (!found || found.unit.status !== 'ACTIVE' || !found.isOperator) {
+    return emptyPreview('Operator not found or inactive.');
+  }
+  const op = found.unit as OperatorState;
+  const item =
+    (op.loadout.throwables ?? []).find((t) => t.id === itemId) ??
+    state.squadLoot.find((t) => t.id === itemId && t.carrierOperatorId === op.id);
+  if (!item) {
+    return emptyPreview('Throwable not carried by operator.');
+  }
+  const def = getThrowableDef(item.defId);
+  if (!def) {
+    return emptyPreview(`Unknown throwable definition: ${item.defId}`, item.defId);
+  }
+
+  const dx = Math.trunc(targetPos.x) - op.pos.x;
+  const dy = Math.trunc(targetPos.y) - op.pos.y;
+  const dz = Math.trunc(targetPos.z) - op.pos.z;
+  const distSq = dx * dx + dy * dy;
+  const distanceTiles = integerDistanceTiles(op.pos, targetPos);
+  const targetTile = state.map.tiles[targetPos.z]?.[targetPos.y]?.[targetPos.x];
+  const hasLos =
+    Boolean(targetTile && targetTile.hasFloor) &&
+    hasLineOfSight(state.map, op.pos, targetPos);
+  const affectedTiles =
+    targetTile && targetTile.hasFloor
+      ? getThrowableAoeTiles(state.map, targetPos, def.aoeRadiusTiles, def.aoeShape)
+      : [];
+  const aoeKeySet = new Set(affectedTiles.map(posKey));
+
+  const affectedUnitIds: EntityId[] = [];
+  const friendlyFireUnitIds: EntityId[] = [];
+
+  for (const unit of state.operators) {
+    if (unit.status !== 'ACTIVE') continue;
+    if (aoeKeySet.has(posKey(unit.pos))) {
+      affectedUnitIds.push(unit.id);
+      friendlyFireUnitIds.push(unit.id);
+    }
+  }
+  for (const enemy of state.enemies) {
+    if (enemy.status !== 'ACTIVE') continue;
+    const fogState = state.fog[enemy.pos.z]?.[enemy.pos.y]?.[enemy.pos.x];
+    if (fogState === 'VISIBLE' && aoeKeySet.has(posKey(enemy.pos))) {
+      affectedUnitIds.push(enemy.id);
+    }
+  }
+
+  let error: string | undefined;
+  if (!targetTile || !targetTile.hasFloor) {
+    error = 'Target tile has no floor.';
+  } else if (Math.abs(dz) > 1) {
+    error = 'Cannot throw across more than 1 floor.';
+  } else if (distSq > def.maxRangeTiles * def.maxRangeTiles) {
+    error = `Target out of range (max ${def.maxRangeTiles} tiles).`;
+  } else if (!hasLos) {
+    error = 'No line of sight to target tile.';
+  } else if (op.ap < def.apCost) {
+    error = `Insufficient AP (need ${def.apCost}, have ${op.ap}).`;
+  }
+
+  const preview: ThrowPreview = {
+    ok: error === undefined,
+    throwerId: op.id,
+    itemId: item.id,
+    defId: def.id,
+    throwableKind: def.throwableKind,
+    apCost: def.apCost,
+    distanceTiles,
+    maxRangeTiles: def.maxRangeTiles,
+    hasLos,
+    targetPos: { x: targetPos.x, y: targetPos.y, z: targetPos.z },
+    affectedTiles,
+    affectedUnitIds,
+    friendlyFireUnitIds,
+    noiseRadius: def.noiseRadius,
+  };
+  if (error !== undefined) {
+    preview.error = error;
+  }
+  return preview;
 }

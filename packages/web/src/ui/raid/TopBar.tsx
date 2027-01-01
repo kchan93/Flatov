@@ -1,5 +1,6 @@
 import React from 'react';
-import type { CameraRot, ReloadMode } from '@flatov/sim';
+import { getRaidZoneDef } from '@flatov/sim';
+import type { CameraRot, RaidZoneId, ReloadMode } from '@flatov/sim';
 
 export type FloorViewMode = 'F1' | 'F2' | 'AUTO';
 
@@ -7,6 +8,7 @@ export interface TopBarProps {
   turn: number;
   maxTurns: number;
   seed: string;
+  zoneId?: RaidZoneId;
   reloadMode: ReloadMode;
   floorMode: FloorViewMode;
   cameraRot: CameraRot;
@@ -23,6 +25,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   turn,
   maxTurns,
   seed,
+  zoneId = 'depot',
   reloadMode,
   floorMode,
   cameraRot,
@@ -36,6 +39,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const turnsLeft = Math.max(0, maxTurns - turn);
   const isUrgent = turnsLeft <= 4;
+  const zoneDef = getRaidZoneDef(zoneId);
 
   return (
     <header className="topbar" aria-label="Raid status and viewport controls">
@@ -46,6 +50,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         >
           <span>T {turn}/{maxTurns}</span>
         </div>
+
+        <span
+          className={`tac-pill ${zoneDef.tier >= 2 ? 'tac-pill-crimson' : 'tac-pill-muted'}`}
+          title={zoneDef.subtitle}
+        >
+          {zoneDef.shortName.toUpperCase()} T{zoneDef.tier}
+        </span>
 
         <span className="seed-badge" title="Deterministic raid seed">
           {seed}

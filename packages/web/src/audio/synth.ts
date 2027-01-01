@@ -213,6 +213,20 @@ export class AudioSynth {
     this.playTone(1046, 880, 0.11, 'triangle', 0.09, 0.08);
   }
 
+  public explosion(): void {
+    this.playNoiseBurst(0.55, 650, 'lowpass', 0.45, 0.6, 55);
+    this.playTone(95, 28, 0.36, 'sawtooth', 0.34);
+  }
+
+  public flashbang(): void {
+    this.playNoiseBurst(0.28, 3200, 'bandpass', 0.38, 0.8, 900);
+    this.playTone(2200, 1480, 0.35, 'sine', 0.12, 0.02);
+  }
+
+  public smokeHiss(): void {
+    this.playNoiseBurst(0.45, 1900, 'bandpass', 0.16, 0.7, 650);
+  }
+
   public uiClick(): void {
     this.playTone(900, 620, 0.025, 'triangle', 0.05);
   }
@@ -247,6 +261,16 @@ export class AudioSynth {
           } else {
             this.fleshHit();
           }
+        }
+        break;
+      }
+      case 'GRENADE_THROWN': {
+        if (event.throwableKind === 'frag') {
+          this.explosion();
+        } else if (event.throwableKind === 'flash') {
+          this.flashbang();
+        } else {
+          this.smokeHiss();
         }
         break;
       }

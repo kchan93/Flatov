@@ -6,6 +6,7 @@ import {
   MED_DEFS,
   MOD_DEFS,
   RIG_DEFS,
+  THROWABLE_DEFS,
   WEAPON_DEFS,
   getAmmoDef,
   getArmorDef,
@@ -22,15 +23,17 @@ import type {
   OperatorRosterEntry,
   TraderOffer,
 } from '../types/campaign';
-import type { Credits, EntityId, ItemDefId } from '../types/common';
+import { DEFAULT_RAID_ZONE_ID } from '../types/common';
+import type { Credits, EntityId, ItemDefId, RaidZoneId } from '../types/common';
 import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 4;
+export const CAMPAIGN_VERSION = 5;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
+export const CONTRACT_BIO_SAMPLE_DEF_ID: ItemDefId = 'val_bio_sample';
 export const DEFAULT_CONTRACT_REWARD_CREDITS: Credits = 4500;
 export const DEFAULT_STARTER_MAGS_PER_OPERATOR = 3;
 
@@ -110,6 +113,7 @@ export function cloneLoadout(loadout: Loadout): Loadout {
     meds: safe.meds.map(cloneItemInstance),
     ammoPool: safe.ammoPool.map(cloneItemInstance),
     rigMags: safe.rigMags.map(cloneItemInstance),
+    throwables: (safe.throwables ?? []).map(cloneItemInstance),
   };
 }
 
@@ -141,11 +145,14 @@ export function cloneOperatorRosterEntry(entry: OperatorRosterEntry): OperatorRo
 }
 
 export function cloneCampaignState(state: CampaignState): CampaignState {
+  const selectedZoneId: RaidZoneId =
+    state.selectedZoneId === 'clinic' ? 'clinic' : DEFAULT_RAID_ZONE_ID;
   return {
     version: state.version,
     credits: state.credits,
     reloadMode: state.reloadMode,
     raidSeed: state.raidSeed,
+    selectedZoneId,
     stash: state.stash.map(cloneItemInstance),
     roster: state.roster.map(cloneOperatorRosterEntry),
     contract: { ...state.contract },
@@ -317,25 +324,96 @@ export function createInitialTraderOffers(): TraderOffer[] {
       category: med.category,
     });
   }
+  for (const throwable of THROWABLE_DEFS) {
+    offers.push({
+      id: `offer_${throwable.id}`,
+      defId: throwable.id,
+      priceCredits: Math.trunc(throwable.valueCredits),
+      category: throwable.category,
+    });
+  }
 
   return offers;
 }
 
 export function createInitialContract(index = 1): ContractState {
   const safeIndex = Math.max(1, Math.trunc(index));
-  const rewardItemDefId: ItemDefId = safeIndex % 2 === 1 ? 'arm_c4_heavy' : 'mod_suppressor';
-  return {
-    id: `contract_${safeIndex}`,
-    title: safeIndex === 1 ? 'Recover 2F Intel Folder' : `Recover 2F Intel Folder #${safeIndex}`,
-    description:
-      'Locate the Classified Intel Folder on the depot second floor and extract with it alive.',
-    targetItemDefId: CONTRACT_INTEL_DEF_ID,
-    completed: false,
-    claimed: false,
-    rewardCredits: DEFAULT_CONTRACT_REWARD_CREDITS,
-    rewardItemDefId,
-    active: true,
-  };
+  const slot = ((safeIndex - 1) % 5) + 1;
+  switch (slot) {
+    case 1:
+      return {
+        id: `contract_${safeIndex}`,
+        title: safeIndex === 1 ? 'Recover 2F Intel Folder' : `Recover 2F Intel Folder #${safeIndex}`,
+        description:
+          'Locate the Classified Intel Folder on the depot second floor and extract with it alive.',
+        targetItemDefId: CONTRACT_INTEL_DEF_ID,
+        objectiveKind: 'recover_item',
+        zoneId: 'depot',
+        completed: false,
+        claimed: false,
+        rewardCredits: DEFAULT_CONTRACT_REWARD_CREDITS,
+        rewardItemDefId: 'arm_c4_heavy',
+        active: true,
+      };
+    case 2:
+      return {
+        id: `contract_${safeIndex}`,
+        title: `Eliminate Sector Boss #${safeIndex}`,
+        description:
+          'Neutralize the heavily armored Sector Boss in any raid zone and extract at least one operator alive.',
+        targetItemDefId: CONTRACT_INTEL_DEF_ID,
+        objectiveKind: 'eliminate_boss',
+        completed: false,
+        claimed: false,
+        rewardCredits: 5200,
+        rewardItemDefId: 'mod_suppressor',
+        active: true,
+      };
+    case 3:
+      return {
+        id: `contract_${safeIndex}`,
+        title: `Extract Bio-Lab Specimen #${safeIndex}`,
+        description:
+          'Deploy to the Field Clinic, recover the Classified Bio-Sample from the 2F Bio-Lab, and extract alive.',
+        targetItemDefId: CONTRACT_BIO_SAMPLE_DEF_ID,
+        objectiveKind: 'recover_item',
+        zoneId: 'clinic',
+        completed: false,
+        claimed: false,
+        rewardCredits: 6500,
+        rewardItemDefId: 'hlm_c4_altyn',
+        active: true,
+      };
+    case 4:
+      return {
+        id: `contract_${safeIndex}`,
+        title: `Sweep 5 Hostiles #${safeIndex}`,
+        description:
+          'Eliminate at least 5 hostile Scavs, Raiders, or Bosses in a single raid and extract alive.',
+        targetItemDefId: CONTRACT_INTEL_DEF_ID,
+        objectiveKind: 'eliminate_enemies',
+        targetCount: 5,
+        completed: false,
+        claimed: false,
+        rewardCredits: 4800,
+        rewardItemDefId: 'wpn_an94',
+        active: true,
+      };
+    default:
+      return {
+        id: `contract_${safeIndex}`,
+        title: `Restore Sector Power #${safeIndex}`,
+        description:
+          'Activate the Power Switch in any raid zone to unlock the conditional extract and exfil alive.',
+        targetItemDefId: CONTRACT_INTEL_DEF_ID,
+        objectiveKind: 'power_extract',
+        completed: false,
+        claimed: false,
+        rewardCredits: 5000,
+        rewardItemDefId: 'rig_assault',
+        active: true,
+      };
+  }
 }
 
 export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): CampaignState {
@@ -365,6 +443,14 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
       alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack }),
       alloc(roleDef.defaultAmmoDefId, { quantity: defaultStack }),
     ];
+    const throwables: ItemInstance[] = [];
+    if (role === 'pointman') {
+      throwables.push(alloc('gren_flash_zarya'));
+    } else if (role === 'rifleman') {
+      throwables.push(alloc('gren_frag_rgo'));
+    } else if (role === 'medic') {
+      throwables.push(alloc('gren_smoke_rdg'));
+    }
 
     // Pre-pack compatible rig magazines so switching to 'magazines' works immediately.
     const rigMags: ItemInstance[] = [];
@@ -395,6 +481,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
         meds,
         ammoPool,
         rigMags,
+        throwables,
       },
       activeAmmoDefId: roleDef.defaultAmmoDefId,
       poolLoadedAmmoDefId: roleDef.defaultAmmoDefId,
@@ -441,6 +528,13 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('med_painkiller'),
     alloc('med_painkiller'),
     alloc('med_painkiller'),
+    // Starter throwables
+    alloc('gren_frag_rgo'),
+    alloc('gren_frag_rgo'),
+    alloc('gren_smoke_rdg'),
+    alloc('gren_smoke_rdg'),
+    alloc('gren_flash_zarya'),
+    alloc('gren_flash_zarya'),
     // Spare FMJ/Buckshot (2x) & AP/Slug (1x) ammo stacks across all four calibers
     alloc('ammo_9x19_fmj'),
     alloc('ammo_9x19_fmj'),
@@ -475,6 +569,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     credits: DEFAULT_INITIAL_CREDITS,
     reloadMode: 'pool',
     raidSeed: sanitizedSeed,
+    selectedZoneId: DEFAULT_RAID_ZONE_ID,
     stash,
     roster,
     contract: createInitialContract(1),
@@ -532,6 +627,14 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     for (const m of op.loadout.meds) trackSeq(m);
     for (const a of op.loadout.ammoPool) trackSeq(a);
     for (const mag of op.loadout.rigMags) trackSeq(mag);
+    for (const thr of op.loadout.throwables ?? []) trackSeq(thr);
+  }
+
+  if (next.selectedZoneId !== 'clinic') {
+    next.selectedZoneId = DEFAULT_RAID_ZONE_ID;
+  }
+  if (!next.contract.objectiveKind) {
+    next.contract.objectiveKind = 'recover_item';
   }
 
   if (rawVersion < CAMPAIGN_VERSION) {

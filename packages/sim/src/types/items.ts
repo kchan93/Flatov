@@ -20,9 +20,12 @@ export type ItemCategory =
   | 'rig'
   | 'backpack'
   | 'med'
+  | 'throwable'
   | 'valuable';
 
 export type MedKind = 'bandage' | 'splint' | 'ifak' | 'painkiller';
+
+export type ThrowableKind = 'frag' | 'smoke' | 'flash';
 
 export interface ItemDefBase {
   id: ItemDefId;
@@ -145,6 +148,24 @@ export interface MedDef extends ItemDefBase {
   analgesiaTurns: number;
 }
 
+export interface ThrowableDef extends ItemDefBase {
+  category: 'throwable';
+  throwableKind: ThrowableKind;
+  apCost: number;
+  maxRangeTiles: number;
+  aoeRadiusTiles: number;
+  aoeShape: 'circle' | 'square';
+  noiseRadius: number;
+  damage?: number;
+  outerDamagePctBp?: BasisPoints;
+  armorDamage?: number;
+  bleedChanceBp?: BasisPoints;
+  fractureChanceBp?: BasisPoints;
+  smokeDurationTurns?: number;
+  staggerApPenalty?: number;
+  clearsOverwatch?: boolean;
+}
+
 export interface ValuableDef extends ItemDefBase {
   category: 'valuable';
   tier: 1 | 2 | 3 | 4;
@@ -160,6 +181,7 @@ export type ItemDef =
   | RigDef
   | BackpackDef
   | MedDef
+  | ThrowableDef
   | ValuableDef;
 
 export interface AttachedMods {

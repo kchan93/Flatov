@@ -4,16 +4,20 @@ import {
   applyRaidResult,
   createInitialCampaign,
   createInitialRaidState,
+  getArmorRepairCost,
   getClinicHealCost,
   getItemSellPrice,
+  getOperatorArmorRepairCost,
   getOperatorEncumbrance,
   getPerkModifiers,
   getReachableTiles,
+  getSquadArmorRepairCost,
   getSquadClinicHealCost,
   isEmergencyGrantEligible,
   previewMove,
   previewOverwatch,
   previewShot,
+  previewThrow,
   sanitizeRaidSeed,
   stepCampaign,
   stepRaid,
@@ -39,7 +43,9 @@ import type {
   PerkId,
   RaidCommand,
   RaidState,
+  RaidZoneId,
   ShotPreview,
+  ThrowPreview,
   Vec2,
   Vec3,
 } from '@flatov/sim';
@@ -73,8 +79,11 @@ export interface GameController {
   notice: ToastNotice | null;
   emergencyGrantEligible: boolean;
   squadHealCost: Credits;
+  squadArmorRepairCost: Credits;
   getSellPrice: (item: ItemInstance) => Credits;
   getOperatorHealCost: (entry: OperatorRosterEntry) => Credits;
+  getArmorItemRepairCost: (item: ItemInstance | null | undefined) => Credits;
+  getOperatorRepairCost: (entry: OperatorRosterEntry) => Credits;
 
   // Map container callback ref for FlatovRenderer
   setMapContainerRef: (el: HTMLDivElement | null) => void;
@@ -85,6 +94,8 @@ export interface GameController {
   overwatchArmed: boolean;
   shotPreview: ShotPreview | null;
   movePreview: MovePreview | null;
+  armedThrowItemId: ItemInstanceId | null;
+  throwPreview: ThrowPreview | null;
   lootDrawerOpen: boolean;
   activeContainerId: EntityId | null;
   debriefLimbsById: Record<EntityId, Record<LimbZone, LimbState>>;
@@ -93,6 +104,7 @@ export interface GameController {
   // Hideout actions
   deployRaid: () => void;
   setRaidSeed: (seed: string) => void;
+  setRaidZone: (zoneId: RaidZoneId) => void;
   rerollRaidSeed: () => void;
   setReloadMode: (mode: 'pool' | 'magazines') => void;
   autoPackMags: (operatorId?: EntityId) => void;
@@ -118,6 +130,8 @@ export interface GameController {
   sellItem: (itemId: ItemInstanceId) => void;
   clinicHealOperator: (operatorId: EntityId) => void;
   clinicHealAll: () => void;
+  repairArmor: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
+  repairAllArmor: () => void;
   claimContract: () => void;
   selectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   claimEmergencyGrant: () => void;
@@ -133,6 +147,9 @@ export interface GameController {
   selectFireMode: (mode: FireMode) => void;
   toggleOverwatchArmed: () => void;
   setOverwatch: (facing: Vec2) => void;
+  armThrowItem: (itemId: ItemInstanceId | null) => void;
+  confirmThrow: () => void;
+  cancelThrow: () => void;
   reloadPool: (ammoDefId: ItemDefId) => void;
   reloadTactical: (magItemId?: ItemInstanceId) => void;
   reloadFastDrop: (magItemId?: ItemInstanceId) => void;
@@ -224,6 +241,8 @@ export function useGameController(): GameController {
   const [sprintMode, setSprintMode] = useState(false);
   const [selectedFireMode, setSelectedFireMode] = useState<FireMode>('SNAP');
   const [overwatchArmed, setOverwatchArmed] = useState(false);
+  const [armedThrowItemId, setArmedThrowItemId] = useState<ItemInstanceId | null>(null);
+  const [throwTargetTile, setThrowTargetTile] = useState<Vec3 | null>(null);
   const [hoveredTile, setHoveredTile] = useState<Vec3 | null>(null);
   const [previewTargetTile, setPreviewTargetTile] = useState<Vec3 | null>(null);
   const [targetEnemyId, setTargetEnemyId] = useState<EntityId | null>(null);
@@ -247,6 +266,8 @@ export function useGameController(): GameController {
   const sprintModeRef = useRef<boolean>(sprintMode);
   const selectedFireModeRef = useRef<FireMode>(selectedFireMode);
   const overwatchArmedRef = useRef<boolean>(overwatchArmed);
+  const armedThrowItemIdRef = useRef<ItemInstanceId | null>(armedThrowItemId);
+  const throwTargetTileRef = useRef<Vec3 | null>(throwTargetTile);
   const previewTargetTileRef = useRef<Vec3 | null>(previewTargetTile);
   const targetEnemyIdRef = useRef<EntityId | null>(targetEnemyId);
   const lootDrawerOpenRef = useRef<boolean>(lootDrawerOpen);
@@ -259,6 +280,8 @@ export function useGameController(): GameController {
   sprintModeRef.current = sprintMode;
   selectedFireModeRef.current = selectedFireMode;
   overwatchArmedRef.current = overwatchArmed;
+  armedThrowItemIdRef.current = armedThrowItemId;
+  throwTargetTileRef.current = throwTargetTile;
   previewTargetTileRef.current = previewTargetTile;
   targetEnemyIdRef.current = targetEnemyId;
   lootDrawerOpenRef.current = lootDrawerOpen;
@@ -306,6 +329,8 @@ export function useGameController(): GameController {
     setPreviewTargetTile(null);
     setTargetEnemyId(null);
     setOverwatchArmed(false);
+    setArmedThrowItemId(null);
+    setThrowTargetTile(null);
     spaceEndTurnArmedRef.current = false;
   }, []);
 
@@ -556,7 +581,8 @@ export function useGameController(): GameController {
       !activeOperator ||
       activeOperator.status !== 'ACTIVE' ||
       targetEnemyId !== null ||
-      overwatchArmed
+      overwatchArmed ||
+      armedThrowItemId !== null
     ) {
       return null;
     }
@@ -565,7 +591,32 @@ export function useGameController(): GameController {
       return null;
     }
     return previewMove(raidState, activeOperator.id, dest, sprintMode);
-  }, [activeOperator, hoveredTile, overwatchArmed, previewTargetTile, raidState, sprintMode, targetEnemyId]);
+  }, [
+    activeOperator,
+    armedThrowItemId,
+    hoveredTile,
+    overwatchArmed,
+    previewTargetTile,
+    raidState,
+    sprintMode,
+    targetEnemyId,
+  ]);
+
+  const throwPreview = useMemo<ThrowPreview | null>(() => {
+    if (
+      !raidState ||
+      !activeOperator ||
+      activeOperator.status !== 'ACTIVE' ||
+      !armedThrowItemId
+    ) {
+      return null;
+    }
+    const target = throwTargetTile ?? hoveredTile;
+    if (!target) {
+      return null;
+    }
+    return previewThrow(raidState, activeOperator.id, armedThrowItemId, target);
+  }, [activeOperator, armedThrowItemId, hoveredTile, raidState, throwTargetTile]);
 
   const shotPreview = useMemo<ShotPreview | null>(() => {
     if (
@@ -657,6 +708,32 @@ export function useGameController(): GameController {
         (op) => op.id === current.activeOperatorId && op.status === 'ACTIVE'
       );
       if (!activeOp) {
+        return;
+      }
+
+      // If throw mode is armed, tap once to lock target AoE, tap again to throw
+      if (armedThrowItemIdRef.current) {
+        const itemId = armedThrowItemIdRef.current;
+        const preview = previewThrow(current, activeOp.id, itemId, pos);
+        if (!preview.ok) {
+          showNotice(preview.error ?? 'Cannot throw grenade there.', 'amber');
+          return;
+        }
+        if (sameVec3(throwTargetTileRef.current, pos)) {
+          const ok = dispatchRaid({
+            type: 'THROW_GRENADE',
+            unitId: activeOp.id,
+            itemId,
+            targetPos: pos,
+          });
+          if (ok) {
+            setArmedThrowItemId(null);
+            setThrowTargetTile(null);
+          }
+          return;
+        }
+        setThrowTargetTile(pos);
+        getAudio().uiClick();
         return;
       }
 
@@ -786,6 +863,7 @@ export function useGameController(): GameController {
           targetEnemyId: null,
           overwatchPreview: null,
           reachableTiles: [],
+          throwPreview: null,
         };
         renderer.renderState(currentRaid, view);
         const focusOp =
@@ -829,6 +907,7 @@ export function useGameController(): GameController {
       targetEnemyId,
       overwatchPreview,
       reachableTiles,
+      throwPreview,
     };
     renderer.renderState(raidState, view);
     animatorRef.current?.setAnchors(renderer.getAnimatorAnchors());
@@ -844,14 +923,26 @@ export function useGameController(): GameController {
     settings.floorMode,
     shotPreview,
     targetEnemyId,
+    throwPreview,
   ]);
 
   // Action wrappers
   const deployRaid = useCallback(() => {
     unlockAudioGesture();
     const currentCampaign = campaignRef.current;
+    const activeContract =
+      currentCampaign.contract.active && !currentCampaign.contract.claimed
+        ? {
+            kind: currentCampaign.contract.objectiveKind ?? ('recover_item' as const),
+            targetItemDefId: currentCampaign.contract.targetItemDefId,
+            targetCount: currentCampaign.contract.targetCount,
+            zoneId: currentCampaign.contract.zoneId,
+          }
+        : undefined;
     const nextRaid = createInitialRaidState(currentCampaign, currentCampaign.raidSeed, {
       reloadMode: currentCampaign.reloadMode,
+      zoneId: currentCampaign.selectedZoneId ?? 'depot',
+      ...(activeContract ? { contractObjective: activeContract } : {}),
     });
     pendingDebriefRef.current = false;
     clearPreviews();
@@ -876,6 +967,13 @@ export function useGameController(): GameController {
   const setRaidSeed = useCallback(
     (seed: string) => {
       dispatchCampaign({ type: 'SET_RAID_SEED', seed: sanitizeRaidSeed(seed) || seed.toUpperCase() });
+    },
+    [dispatchCampaign]
+  );
+
+  const setRaidZone = useCallback(
+    (zoneId: RaidZoneId) => {
+      dispatchCampaign({ type: 'SET_RAID_ZONE', zoneId });
     },
     [dispatchCampaign]
   );
@@ -979,6 +1077,21 @@ export function useGameController(): GameController {
     dispatchCampaign({ type: 'CLINIC_HEAL', fullSquad: true });
   }, [dispatchCampaign]);
 
+  const repairArmor = useCallback(
+    (itemId?: ItemInstanceId, operatorId?: EntityId) => {
+      if (dispatchCampaign({ type: 'REPAIR_ARMOR', itemId, operatorId })) {
+        showNotice('Armor repaired to full durability.', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
+
+  const repairAllArmor = useCallback(() => {
+    if (dispatchCampaign({ type: 'REPAIR_ARMOR', fullSquad: true })) {
+      showNotice('All equipped squad armor repaired.', 'emerald');
+    }
+  }, [dispatchCampaign, showNotice]);
+
   const claimContract = useCallback(() => {
     dispatchCampaign({ type: 'CLAIM_CONTRACT' });
   }, [dispatchCampaign]);
@@ -1043,6 +1156,50 @@ export function useGameController(): GameController {
 
   const cancelShot = useCallback(() => {
     setTargetEnemyId(null);
+  }, []);
+
+  const armThrowItem = useCallback(
+    (itemId: ItemInstanceId | null) => {
+      setArmedThrowItemId(itemId);
+      setThrowTargetTile(null);
+      if (itemId !== null) {
+        setOverwatchArmed(false);
+        setTargetEnemyId(null);
+        setPreviewTargetTile(null);
+      }
+      getAudio().uiClick();
+    },
+    [getAudio]
+  );
+
+  const confirmThrow = useCallback(() => {
+    const current = raidStateRef.current;
+    const itemId = armedThrowItemIdRef.current;
+    const targetPos = throwTargetTileRef.current;
+    if (!current || !itemId || !targetPos) {
+      return;
+    }
+    const op = current.operators.find(
+      (o) => o.id === current.activeOperatorId && o.status === 'ACTIVE'
+    );
+    if (!op) {
+      return;
+    }
+    const ok = dispatchRaid({
+      type: 'THROW_GRENADE',
+      unitId: op.id,
+      itemId,
+      targetPos,
+    });
+    if (ok) {
+      setArmedThrowItemId(null);
+      setThrowTargetTile(null);
+    }
+  }, [dispatchRaid]);
+
+  const cancelThrow = useCallback(() => {
+    setArmedThrowItemId(null);
+    setThrowTargetTile(null);
   }, []);
 
   const setOverwatch = useCallback(
@@ -1295,8 +1452,19 @@ export function useGameController(): GameController {
       setCampaign(readyCampaign);
       void getPersistence().saveCampaign(readyCampaign);
 
+      const activeContract =
+        readyCampaign.contract.active && !readyCampaign.contract.claimed
+          ? {
+              kind: readyCampaign.contract.objectiveKind ?? ('recover_item' as const),
+              targetItemDefId: readyCampaign.contract.targetItemDefId,
+              targetCount: readyCampaign.contract.targetCount,
+              zoneId: readyCampaign.contract.zoneId,
+            }
+          : undefined;
       const nextRaid = createInitialRaidState(readyCampaign, normalizedSeed, {
         reloadMode: readyCampaign.reloadMode,
+        zoneId: readyCampaign.selectedZoneId ?? 'depot',
+        ...(activeContract ? { contractObjective: activeContract } : {}),
       });
       pendingDebriefRef.current = false;
       clearPreviews();
@@ -1451,6 +1619,7 @@ export function useGameController(): GameController {
     [campaign]
   );
   const squadHealCost = useMemo(() => getSquadClinicHealCost(campaign), [campaign]);
+  const squadArmorRepairCost = useMemo(() => getSquadArmorRepairCost(campaign), [campaign]);
 
   return {
     screen,
@@ -1461,20 +1630,26 @@ export function useGameController(): GameController {
     notice,
     emergencyGrantEligible,
     squadHealCost,
+    squadArmorRepairCost,
     getSellPrice: getItemSellPrice,
     getOperatorHealCost: getClinicHealCost,
+    getArmorItemRepairCost: getArmorRepairCost,
+    getOperatorRepairCost: getOperatorArmorRepairCost,
     setMapContainerRef,
     sprintMode,
     selectedFireMode,
     overwatchArmed,
     shotPreview,
     movePreview,
+    armedThrowItemId,
+    throwPreview,
     lootDrawerOpen,
     activeContainerId,
     debriefLimbsById,
     debriefXpAfterById,
     deployRaid,
     setRaidSeed,
+    setRaidZone,
     rerollRaidSeed,
     setReloadMode,
     autoPackMags,
@@ -1490,6 +1665,8 @@ export function useGameController(): GameController {
     sellItem,
     clinicHealOperator,
     clinicHealAll,
+    repairArmor,
+    repairAllArmor,
     claimContract,
     selectPerk,
     claimEmergencyGrant,
@@ -1509,11 +1686,16 @@ export function useGameController(): GameController {
     },
     toggleOverwatchArmed: () => {
       setOverwatchArmed((prev) => !prev);
+      setArmedThrowItemId(null);
+      setThrowTargetTile(null);
       setTargetEnemyId(null);
       setPreviewTargetTile(null);
       getAudio().uiClick();
     },
     setOverwatch,
+    armThrowItem,
+    confirmThrow,
+    cancelThrow,
     reloadPool,
     reloadTactical,
     reloadFastDrop,

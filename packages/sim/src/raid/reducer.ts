@@ -13,7 +13,7 @@ import {
 } from '../campaign/factory';
 import { getItemSellPrice } from '../campaign/reducer';
 import { addAmmoToStacks } from '../campaign/reloadSync';
-import { KIA_COMBAT_XP_KEEP_BP } from '../campaign/resolveRaid';
+import { KIA_COMBAT_XP_KEEP_BP, evaluateContractCompletion } from '../campaign/resolveRaid';
 import {
   MIN_OVERWATCH_AP,
   NOISE_DOOR_BREACH,
@@ -24,6 +24,7 @@ import {
   NOISE_RELOAD_DROP,
   NOISE_SEARCH,
   NOISE_UNLOAD_MAG,
+  applyLimbDamage,
   applyMedItem,
   clearOverwatchState,
   computeShotBreakdown,
@@ -49,9 +50,11 @@ import {
 } from '../combat';
 import {
   getAmmoDef,
+  getArmorDef,
   getItemDef,
   getMagDef,
   getMedDef,
+  getThrowableDef,
   getWeaponDef,
   isAmmoCompatibleWithWeapon,
   isMagCompatibleWithWeapon,
@@ -71,6 +74,7 @@ import { getPerkModifiers } from '../data/perks';
 import { ENEMY_TEMPLATE_LIST } from '../data/enemies';
 import { getLevelFromXp, getOperatorMaxCarryCapacityG, getRoleDef } from '../data/roles';
 import {
+  buildSmokeTileKeySet,
   computeFogOfWar,
   edgeBlocksMovement,
   edgeStep,
@@ -81,6 +85,7 @@ import {
   setMirroredEdge,
 } from '../map';
 import type { MoveCostOptions } from '../map';
+import { nextRange } from '../rng';
 import { OPPOSITE_EDGE } from '../types/common';
 import type { EdgeDir, EntityId, ItemInstanceId, Vec3 } from '../types/common';
 import type { OperatorRaidOutcome, RaidSummary } from '../types/campaign';
@@ -91,10 +96,11 @@ import type {
   RaidCommand,
   RaidEvent,
   RaidState,
+  SmokeCloud,
   StepResult,
 } from '../types/raid';
 import type { EnemyState, FireMode, OperatorState, UnitState } from '../types/unit';
-import { getOperatorEncumbrance } from './preview';
+import { getOperatorEncumbrance, previewThrow } from './preview';
 
 export const HIT_XP_BONUS = 15;
 export const KILL_XP_SCAV = 60;
@@ -191,7 +197,12 @@ function cloneContainer(c: LootContainer): LootContainer {
 function cloneRaidStateForStep(state: RaidState): RaidState {
   return {
     ...state,
-    rulesConfig: { ...state.rulesConfig },
+    rulesConfig: {
+      ...state.rulesConfig,
+      ...(state.rulesConfig.contractObjective
+        ? { contractObjective: { ...state.rulesConfig.contractObjective } }
+        : {}),
+    },
     rng: [state.rng[0], state.rng[1], state.rng[2], state.rng[3]],
     map: state.map,
     operators: state.operators.map(cloneOperator),
@@ -202,6 +213,12 @@ function cloneRaidStateForStep(state: RaidState): RaidState {
     fog: state.fog,
     squadLoot: state.squadLoot.map(cloneItemInstance),
     recentNoise: state.recentNoise.map((n) => ({ ...n, pos: { ...n.pos } })),
+    smokeClouds: (state.smokeClouds ?? []).map((cloud) => ({
+      ...cloud,
+      center: { ...cloud.center },
+      tiles: cloud.tiles.map((t) => ({ ...t })),
+    })),
+    nextSmokeSeq: state.nextSmokeSeq ?? 1,
   };
 }
 
@@ -256,16 +273,23 @@ function ensureActiveOperatorId(state: RaidState): void {
   state.activeOperatorId = nextActive ? nextActive.id : null;
 }
 
+function isContractItemDef(defId: string): boolean {
+  const def = getItemDef(defId);
+  return Boolean(def && def.category === 'valuable' && def.isContractItem);
+}
+
 function recomputeContractRecovered(state: RaidState): void {
-  state.contractItemRecovered = state.squadLoot.some(
-    (item) => item.defId === CONTRACT_INTEL_DEF_ID
+  const targetDefId = state.rulesConfig.contractObjective?.targetItemDefId;
+  state.contractItemRecovered = state.squadLoot.some((item) =>
+    targetDefId ? item.defId === targetDefId : isContractItemDef(item.defId)
   );
 }
 
 function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): number {
   const activeOps = state.operators.filter((op) => op.status === 'ACTIVE');
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   const prevFog = state.fog;
-  const nextFog = computeFogOfWar(state.map, prevFog, activeOps);
+  const nextFog = computeFogOfWar(state.map, prevFog, activeOps, smokeKeys);
   state.fog = nextFog;
 
   let newlySpotted = 0;
@@ -283,7 +307,7 @@ function updateFogAndSpotEnemies(state: RaidState, events: RaidEvent[]): number 
         const dz = enemy.pos.z - op.pos.z;
         return (
           dx * dx + dy * dy + dz * dz <= op.visionRange * op.visionRange &&
-          hasLineOfSight(state.map, op.pos, enemy.pos)
+          hasLineOfSight(state.map, op.pos, enemy.pos, smokeKeys)
         );
       });
       events.push({
@@ -304,6 +328,7 @@ function updateEnemySightAlerts(state: RaidState, events: RaidEvent[]): void {
   if (activeOps.length === 0) {
     return;
   }
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
 
   for (const enemy of state.enemies) {
     if (enemy.status !== 'ACTIVE') {
@@ -312,7 +337,7 @@ function updateEnemySightAlerts(state: RaidState, events: RaidEvent[]): void {
     let bestOp: OperatorState | null = null;
     let bestDistSq = Number.MAX_SAFE_INTEGER;
     for (const op of activeOps) {
-      if (!canEnemySeePos(state.map, enemy, op.pos)) {
+      if (!canEnemySeePos(state.map, enemy, op.pos, smokeKeys)) {
         continue;
       }
       const dx = op.pos.x - enemy.pos.x;
@@ -433,6 +458,9 @@ function collectLoadoutItems(unit: UnitState): ItemInstance[] {
   for (const mag of unit.loadout.rigMags) {
     items.push(cloneItemInstance(mag));
   }
+  for (const thr of unit.loadout.throwables ?? []) {
+    items.push(cloneItemInstance(thr));
+  }
   return items;
 }
 
@@ -551,6 +579,7 @@ function getAllOperatorGearIds(op: OperatorState): ItemInstanceId[] {
   for (const m of op.loadout.meds) ids.push(m.id);
   for (const a of op.loadout.ammoPool) ids.push(a.id);
   for (const mag of op.loadout.rigMags) ids.push(mag.id);
+  for (const thr of op.loadout.throwables ?? []) ids.push(thr.id);
   return ids;
 }
 
@@ -627,19 +656,19 @@ function buildRaidSummary(state: RaidState): RaidSummary {
     }
   }
 
-  const contractCompleted = extractedLoot.some((item) => item.defId === CONTRACT_INTEL_DEF_ID);
   const bossKilled = state.enemies.some((e) => e.isBoss && e.status === 'KIA');
-
-  return {
+  const zoneId = state.zoneId ?? state.rulesConfig.zoneId ?? 'depot';
+  const summary: RaidSummary = {
     raidId: state.raidId,
     seed: state.seed,
+    zoneId,
     reloadMode: state.rulesConfig.reloadMode,
     turnsElapsed: Math.min(state.turn, state.rulesConfig.maxTurns),
     extractedOperatorCount,
     kiaOperatorCount,
     miaOperatorCount,
     contractItemRecovered: state.contractItemRecovered,
-    contractCompleted,
+    contractCompleted: false,
     extractedLoot,
     extractedLootValueCredits,
     creditDelta: 0,
@@ -649,6 +678,19 @@ function buildRaidSummary(state: RaidState): RaidSummary {
     powerActivated: state.powerSwitch.activated,
     operatorOutcomes,
   };
+  const obj = state.rulesConfig.contractObjective;
+  summary.contractCompleted = obj
+    ? evaluateContractCompletion(
+        {
+          objectiveKind: obj.kind,
+          targetItemDefId: obj.targetItemDefId ?? CONTRACT_INTEL_DEF_ID,
+          targetCount: obj.targetCount,
+          zoneId: obj.zoneId,
+        },
+        summary
+      )
+    : extractedLoot.some((item) => isContractItemDef(item.defId));
+  return summary;
 }
 
 function finalizeRaidIfNoActiveOperators(state: RaidState, events: RaidEvent[]): boolean {
@@ -709,7 +751,8 @@ function executeShotBetweenUnits(
     return { ok: false, error: 'No ammunition loaded.' };
   }
 
-  const hasLos = hasLineOfSight(state.map, attacker.pos, target.pos);
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
+  const hasLos = hasLineOfSight(state.map, attacker.pos, target.pos, smokeKeys);
   const coverLevel = resolveEffectiveCover(state.map, attacker.pos, target.pos);
   const breakdown = computeShotBreakdown({
     attacker,
@@ -1074,6 +1117,7 @@ function executeCommandInternal(
           const wasVisible = state.fog[from.z]?.[from.y]?.[from.x] === 'VISIBLE';
           const nowVisible = state.fog[to.z]?.[to.y]?.[to.x] === 'VISIBLE';
           if (!wasVisible && nowVisible) {
+            const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
             const activeOps = state.operators.filter((op) => op.status === 'ACTIVE');
             const spotter = activeOps.find((op) => {
               const dx = to.x - op.pos.x;
@@ -1081,7 +1125,7 @@ function executeCommandInternal(
               const dz = to.z - op.pos.z;
               return (
                 dx * dx + dy * dy + dz * dz <= op.visionRange * op.visionRange &&
-                hasLineOfSight(state.map, op.pos, to)
+                hasLineOfSight(state.map, op.pos, to, smokeKeys)
               );
             });
             events.push({
@@ -1108,6 +1152,7 @@ function executeCommandInternal(
         const watchers: UnitState[] = opposingUnits
           .filter((u) => u.status === 'ACTIVE' && u.overwatch.active)
           .sort((a, b) => compareIds(a.id, b.id));
+        const smokeKeysForOw = buildSmokeTileKeySet(state.smokeClouds);
 
         let interrupted = false;
         for (const watcher of watchers) {
@@ -1120,7 +1165,7 @@ function executeCommandInternal(
           if (!watcher.loadout.weapon || loaded.count <= 0) {
             continue;
           }
-          const hasLos = hasLineOfSight(state.map, watcher.pos, liveMoving.unit.pos);
+          const hasLos = hasLineOfSight(state.map, watcher.pos, liveMoving.unit.pos, smokeKeysForOw);
           if (!shouldTriggerOverwatch(watcher.overwatch, watcher.pos, liveMoving.unit.pos, hasLos)) {
             continue;
           }
@@ -1156,8 +1201,9 @@ function executeCommandInternal(
             enemy.investigateTarget &&
             samePos(enemy.pos, enemy.investigateTarget)
           ) {
+            const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
             const seesOp = state.operators.some(
-              (op) => op.status === 'ACTIVE' && hasLineOfSight(state.map, enemy.pos, op.pos)
+              (op) => op.status === 'ACTIVE' && hasLineOfSight(state.map, enemy.pos, op.pos, smokeKeys)
             );
             if (!seesOp) {
               delete enemy.investigateTarget;
@@ -1277,6 +1323,233 @@ function executeCommandInternal(
 
     case 'SHOOT': {
       return executeShotBetweenUnits(state, events, cmd.unitId, cmd.targetId, cmd.mode, false);
+    }
+
+    case 'THROW_GRENADE': {
+      const preview = previewThrow(state, cmd.unitId, cmd.itemId, cmd.targetPos);
+      if (!preview.ok) {
+        return { ok: false, error: preview.error ?? 'Cannot throw grenade there.' };
+      }
+      const found = findUnit(state, cmd.unitId);
+      if (!found || !found.isOperator || found.unit.status !== 'ACTIVE') {
+        return { ok: false, error: 'Active operator required to throw grenade.' };
+      }
+      const op = found.unit;
+      const def = getThrowableDef(preview.defId);
+      if (!def) {
+        return { ok: false, error: `Unknown throwable definition: ${preview.defId}` };
+      }
+
+      // Consume throwable from rig pockets first, else operator-owned squadLoot.
+      op.loadout.throwables = op.loadout.throwables ?? [];
+      const rigIdx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
+      if (rigIdx >= 0) {
+        op.loadout.throwables.splice(rigIdx, 1);
+      } else {
+        const lootIdx = state.squadLoot.findIndex(
+          (t) => t.id === cmd.itemId && t.carrierOperatorId === op.id
+        );
+        if (lootIdx < 0) {
+          return { ok: false, error: 'Throwable not carried by operator.' };
+        }
+        state.squadLoot.splice(lootIdx, 1);
+      }
+
+      op.ap -= def.apCost;
+      const fdx = cmd.targetPos.x - op.pos.x;
+      const fdy = cmd.targetPos.y - op.pos.y;
+      if (fdx !== 0 || fdy !== 0) {
+        op.facing = { x: sign(fdx), y: sign(fdy) };
+      }
+
+      const targetPos: Vec3 = {
+        x: Math.trunc(cmd.targetPos.x),
+        y: Math.trunc(cmd.targetPos.y),
+        z: Math.trunc(cmd.targetPos.z),
+      };
+      const affectedTiles = preview.affectedTiles.map((t) => ({ x: t.x, y: t.y, z: t.z }));
+      const aoeKeys = new Set(affectedTiles.map(posKey));
+
+      events.push({
+        type: 'GRENADE_THROWN',
+        unitId: op.id,
+        itemId: cmd.itemId,
+        defId: def.id,
+        throwableKind: def.throwableKind,
+        from: { ...op.pos },
+        targetPos,
+        affectedTiles,
+        apCost: def.apCost,
+      });
+
+      const noiseKind: NoiseKind =
+        def.throwableKind === 'frag'
+          ? 'explosion'
+          : def.throwableKind === 'flash'
+            ? 'flashbang'
+            : 'smoke';
+      emitNoiseAndAlertEnemies(state, events, targetPos, def.noiseRadius, noiseKind, op.id);
+
+      if (def.throwableKind === 'smoke') {
+        const seq = Math.max(1, Math.trunc(state.nextSmokeSeq ?? 1));
+        state.nextSmokeSeq = seq + 1;
+        const cloud: SmokeCloud = {
+          id: `smoke_${seq}`,
+          center: { ...targetPos },
+          tiles: affectedTiles,
+          turnsRemaining: Math.max(1, Math.trunc(def.smokeDurationTurns ?? 3)),
+        };
+        state.smokeClouds = state.smokeClouds ?? [];
+        state.smokeClouds.push(cloud);
+        events.push({
+          type: 'SMOKE_DEPLOYED',
+          smokeId: cloud.id,
+          center: { ...cloud.center },
+          tiles: cloud.tiles.map((t) => ({ ...t })),
+          turnsRemaining: cloud.turnsRemaining,
+        });
+        updateFogAndSpotEnemies(state, events);
+        return { ok: true };
+      }
+
+      // Affect all active units (enemies & operators) inside AoE, deterministically sorted by id.
+      const targets: Array<{ unit: UnitState; isOperator: boolean }> = [];
+      for (const candidateOp of state.operators) {
+        if (candidateOp.status === 'ACTIVE' && aoeKeys.has(posKey(candidateOp.pos))) {
+          targets.push({ unit: candidateOp, isOperator: true });
+        }
+      }
+      for (const candidateEnemy of state.enemies) {
+        if (candidateEnemy.status === 'ACTIVE' && aoeKeys.has(posKey(candidateEnemy.pos))) {
+          targets.push({ unit: candidateEnemy, isOperator: false });
+        }
+      }
+      targets.sort((a, b) => compareIds(a.unit.id, b.unit.id));
+
+      if (def.throwableKind === 'flash') {
+        const penalty = Math.max(1, Math.trunc(def.staggerApPenalty ?? 4));
+        for (const entry of targets) {
+          const tUnit = entry.unit;
+          const hadOw = tUnit.overwatch.active;
+          const overwatchCleared = Boolean(def.clearsOverwatch && hadOw);
+          if (overwatchCleared) {
+            tUnit.overwatch = clearOverwatchState();
+          }
+          tUnit.staggeredApPenalty = Math.max(tUnit.staggeredApPenalty, penalty);
+          tUnit.ap = Math.max(0, tUnit.ap - penalty);
+          events.push({
+            type: 'GRENADE_HIT_UNIT',
+            throwerId: op.id,
+            targetId: tUnit.id,
+            throwableKind: 'flash',
+            damage: 0,
+            armorDamage: 0,
+            bleedApplied: false,
+            fractureApplied: false,
+            staggerApPenalty: penalty,
+            overwatchCleared,
+            targetKilled: false,
+            targetHpAfter: tUnit.limbs.THORAX.hp,
+          });
+          events.push({
+            type: 'UNIT_STAGGERED',
+            unitId: tUnit.id,
+            apPenalty: penalty,
+            reason: 'flashbang',
+          });
+        }
+        return { ok: true };
+      }
+
+      // Frag grenade resolution: distance falloff, vest armor mitigation + shred, limb damage, bleed/fracture RNG.
+      const baseDamage = Math.max(0, Math.trunc(def.damage ?? 55));
+      const outerPctBp = Math.max(1000, Math.min(10000, Math.trunc(def.outerDamagePctBp ?? 6500)));
+      const armorDmg = Math.max(0, Math.trunc(def.armorDamage ?? 20));
+      const bleedBp = Math.max(0, Math.min(10000, Math.trunc(def.bleedChanceBp ?? 4500)));
+      const fractureBp = Math.max(0, Math.min(10000, Math.trunc(def.fractureChanceBp ?? 2500)));
+
+      for (const entry of targets) {
+        const tUnit = entry.unit;
+        const dx = tUnit.pos.x - targetPos.x;
+        const dy = tUnit.pos.y - targetPos.y;
+        const dSq = dx * dx + dy * dy;
+        const falloffBp = dSq <= 1 ? 10000 : outerPctBp;
+        let dmg = Math.floor((baseDamage * falloffBp) / 10000);
+        let appliedArmorDmg = 0;
+
+        if (tUnit.loadout.vest) {
+          const vestDef = getArmorDef(tUnit.loadout.vest.defId);
+          const curDur = Math.max(0, Math.trunc(tUnit.loadout.vest.durability ?? vestDef?.maxDurability ?? 0));
+          if (vestDef && curDur > 0) {
+            const mitigationBp = Math.min(4000, vestDef.armorClass * 1000);
+            dmg = Math.max(1, Math.floor((dmg * (10000 - mitigationBp)) / 10000));
+            const nextDur = Math.max(0, curDur - armorDmg);
+            appliedArmorDmg = curDur - nextDur;
+            tUnit.loadout.vest.durability = nextDur;
+          }
+        }
+
+        const limbRes = applyLimbDamage(tUnit.limbs, 'THORAX', dmg);
+        tUnit.limbs = limbRes.limbs;
+        let bleedApplied = false;
+        let fractureApplied = false;
+
+        if (!limbRes.killed) {
+          const bleedRoll = nextRange(state.rng, 1, 10000);
+          state.rng = bleedRoll.next;
+          if (bleedRoll.value <= bleedBp) {
+            tUnit.limbs.THORAX.bleeding = true;
+            bleedApplied = true;
+          }
+          const fracRoll = nextRange(state.rng, 1, 10000);
+          state.rng = fracRoll.next;
+          if (fracRoll.value <= fractureBp) {
+            tUnit.limbs.LEGS.fractured = true;
+            fractureApplied = true;
+          }
+          if (!entry.isOperator) {
+            const en = tUnit as EnemyState;
+            en.aiState = 'COMBAT';
+            en.lastKnownTargetPos = { ...op.pos };
+            op.pendingRaidXp += HIT_XP_BONUS;
+            op.pendingCombatXp += HIT_XP_BONUS;
+          }
+        } else {
+          tUnit.status = 'KIA';
+          tUnit.overwatch = clearOverwatchState();
+          const corpseContainerId = spawnCorpseForUnit(state, tUnit, entry.isOperator);
+          if (!entry.isOperator) {
+            const killXp = getKillXpForEnemy(tUnit as EnemyState);
+            op.pendingRaidXp += killXp;
+            op.pendingCombatXp += killXp;
+            op.kills = Math.max(0, Math.trunc(op.kills ?? 0)) + 1;
+          }
+          events.push({
+            type: 'UNIT_KIA',
+            unitId: tUnit.id,
+            killerId: op.id,
+            corpseContainerId,
+          });
+        }
+
+        events.push({
+          type: 'GRENADE_HIT_UNIT',
+          throwerId: op.id,
+          targetId: tUnit.id,
+          throwableKind: 'frag',
+          damage: limbRes.appliedDamage,
+          armorDamage: appliedArmorDmg,
+          bleedApplied,
+          fractureApplied,
+          staggerApPenalty: 0,
+          overwatchCleared: false,
+          targetKilled: limbRes.killed,
+          targetHpAfter: tUnit.limbs.THORAX.hp,
+        });
+      }
+
+      finalizeRaidIfNoActiveOperators(state, events);
+      return { ok: true };
     }
 
     case 'SET_OVERWATCH': {
@@ -1723,9 +1996,13 @@ function executeCommandInternal(
         if (
           itemDef.category !== 'med' &&
           itemDef.category !== 'ammo' &&
-          itemDef.category !== 'magazine'
+          itemDef.category !== 'magazine' &&
+          itemDef.category !== 'throwable'
         ) {
-          return { ok: false, error: `Only meds, ammo, and magazines fit in rig slots.` };
+          return {
+            ok: false,
+            error: `Only meds, ammo, magazines, and throwables fit in rig slots.`,
+          };
         }
         if (!canFitItemInRig(found.unit.loadout, candidate, undefined, found.unit.perks)) {
           const rigSpace = getOperatorRigSpace(found.unit.loadout, found.unit.perks);
@@ -1777,12 +2054,15 @@ function executeCommandInternal(
           );
         } else if (itemDef.category === 'magazine') {
           found.unit.loadout.rigMags.push(carried);
+        } else if (itemDef.category === 'throwable') {
+          found.unit.loadout.throwables = found.unit.loadout.throwables ?? [];
+          found.unit.loadout.throwables.push(carried);
         }
       } else {
         carried.carrierOperatorId = found.unit.id;
         state.squadLoot.push(carried);
-        if (carried.defId === CONTRACT_INTEL_DEF_ID) {
-          state.contractItemRecovered = true;
+        if (isContractItemDef(carried.defId)) {
+          recomputeContractRecovered(state);
         }
       }
       events.push({
@@ -1862,6 +2142,12 @@ function executeCommandInternal(
               droppedItem = op.loadout.rigMags.splice(magIdx, 1)[0];
               if (op.activeMagItemId === cmd.itemId) {
                 delete op.activeMagItemId;
+              }
+            } else {
+              op.loadout.throwables = op.loadout.throwables ?? [];
+              const thrIdx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
+              if (thrIdx >= 0) {
+                droppedItem = op.loadout.throwables.splice(thrIdx, 1)[0];
               }
             }
           }
@@ -2091,9 +2377,15 @@ function executeCommandInternal(
         const def = getItemDef(candidate.defId);
         if (
           !def ||
-          (def.category !== 'med' && def.category !== 'ammo' && def.category !== 'magazine')
+          (def.category !== 'med' &&
+            def.category !== 'ammo' &&
+            def.category !== 'magazine' &&
+            def.category !== 'throwable')
         ) {
-          return { ok: false, error: 'Only meds, ammo, and magazines can be placed in rig.' };
+          return {
+            ok: false,
+            error: 'Only meds, ammo, magazines, and throwables can be placed in rig.',
+          };
         }
         if (!canFitItemInRig(op.loadout, candidate, undefined, op.perks)) {
           const rigSpace = getOperatorRigSpace(op.loadout, op.perks);
@@ -2117,6 +2409,9 @@ function executeCommandInternal(
             Math.max(0, Math.trunc(clean.quantity ?? 0)),
             state.nextItemSeq
           );
+        } else if (def.category === 'throwable') {
+          op.loadout.throwables = op.loadout.throwables ?? [];
+          op.loadout.throwables.push(clean);
         } else {
           op.loadout.rigMags.push(clean);
         }
@@ -2131,7 +2426,7 @@ function executeCommandInternal(
       }
 
       // to === 'backpack'
-      let sourceBucket: 'meds' | 'ammoPool' | 'rigMags' | null = null;
+      let sourceBucket: 'meds' | 'ammoPool' | 'rigMags' | 'throwables' | null = null;
       let idx = op.loadout.meds.findIndex((m) => m.id === cmd.itemId);
       if (idx >= 0) {
         sourceBucket = 'meds';
@@ -2143,13 +2438,23 @@ function executeCommandInternal(
           idx = op.loadout.rigMags.findIndex((m) => m.id === cmd.itemId);
           if (idx >= 0) {
             sourceBucket = 'rigMags';
+          } else {
+            op.loadout.throwables = op.loadout.throwables ?? [];
+            idx = op.loadout.throwables.findIndex((t) => t.id === cmd.itemId);
+            if (idx >= 0) {
+              sourceBucket = 'throwables';
+            }
           }
         }
       }
       if (!sourceBucket || idx < 0) {
         return { ok: false, error: 'Item not found in operator rig.' };
       }
-      const candidate = op.loadout[sourceBucket][idx]!;
+      const sourceArr =
+        sourceBucket === 'throwables'
+          ? (op.loadout.throwables = op.loadout.throwables ?? [])
+          : op.loadout[sourceBucket];
+      const candidate = sourceArr[idx]!;
       if (!canFitItemInBackpack(op.id, op.loadout, state.squadLoot, candidate, op.perks)) {
         const packSpace = getOperatorBackpackSpace(op.id, op.loadout, state.squadLoot, op.perks);
         return {
@@ -2157,7 +2462,7 @@ function executeCommandInternal(
           error: `Not enough backpack space (${packSpace.usedSlots}/${packSpace.maxSlots} slots).`,
         };
       }
-      const [moved] = op.loadout[sourceBucket].splice(idx, 1);
+      const [moved] = sourceArr.splice(idx, 1);
       if (!moved) {
         return { ok: false, error: 'Item not found in operator rig.' };
       }
@@ -2502,6 +2807,24 @@ function executeCommandInternal(
 
       if (finalizeRaidIfNoActiveOperators(state, events)) {
         return { ok: true };
+      }
+
+      // Tick active smoke clouds and expire any whose duration reaches 0.
+      if (state.smokeClouds && state.smokeClouds.length > 0) {
+        const survivingClouds: SmokeCloud[] = [];
+        for (const cloud of state.smokeClouds) {
+          const nextTurns = Math.trunc(cloud.turnsRemaining) - 1;
+          if (nextTurns <= 0) {
+            events.push({
+              type: 'SMOKE_EXPIRED',
+              smokeId: cloud.id,
+              center: { ...cloud.center },
+            });
+          } else {
+            survivingClouds.push({ ...cloud, turnsRemaining: nextTurns });
+          }
+        }
+        state.smokeClouds = survivingClouds;
       }
 
       // Per-operator hold-to-extract tick on OPEN extract zones.

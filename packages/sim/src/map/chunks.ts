@@ -1041,6 +1041,403 @@ function buildStorageShed(): ChunkDef {
   });
 }
 
+function buildClinicBioLab(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'asphalt');
+  b.fillFloor(1, 1, 6, 6, 0, 'tile', 'Clinic Lobby');
+  b.encloseRect(1, 1, 6, 6, 0, 'wall');
+  b.setEdge(3, 1, 0, 'N', 'door_open');
+  b.setEdge(4, 1, 0, 'N', 'door_closed');
+  b.setEdge(3, 6, 0, 'S', 'door_closed');
+  b.setEdge(4, 6, 0, 'S', 'door_open');
+  b.setEdge(1, 3, 0, 'W', 'door_open');
+  b.setEdge(1, 4, 0, 'W', 'door_closed');
+  b.setEdge(6, 3, 0, 'E', 'door_closed');
+  b.setEdge(6, 4, 0, 'E', 'door_open');
+  b.setEdge(2, 1, 0, 'N', 'window');
+  b.setEdge(5, 1, 0, 'N', 'window');
+  b.setEdge(2, 6, 0, 'S', 'window');
+  b.setEdge(5, 6, 0, 'S', 'window');
+  b.setEdge(1, 2, 0, 'W', 'window');
+  b.setEdge(6, 5, 0, 'E', 'window');
+
+  // Reception & exam room partitions with open doorways
+  b.setEdge(2, 2, 0, 'E', 'low_cover');
+  b.setEdge(5, 2, 0, 'W', 'low_cover');
+  b.setEdge(2, 5, 0, 'E', 'high_cover');
+  b.setEdge(5, 5, 0, 'W', 'high_cover');
+  b.setEdge(3, 3, 0, 'N', 'low_cover');
+  b.setEdge(4, 4, 0, 'S', 'low_cover');
+
+  // 2F Bio-Lab wing
+  b.fillFloor(1, 1, 6, 6, 1, 'tile', 'Bio-Lab 2F');
+  b.setVoid(3, 3, 1);
+  b.setVoid(4, 3, 1);
+  b.setVoid(3, 4, 1);
+  b.setVoid(4, 4, 1);
+  b.setVoid(1, 2, 1);
+  b.setVoid(6, 5, 1);
+
+  b.encloseRect(1, 1, 6, 6, 1, 'wall');
+  b.setEdge(1, 2, 1, 'W', 'open');
+  b.setEdge(1, 2, 1, 'N', 'open');
+  b.setEdge(1, 2, 1, 'S', 'open');
+  b.setEdge(1, 2, 1, 'E', 'low_cover');
+  b.setEdge(6, 5, 1, 'E', 'open');
+  b.setEdge(6, 5, 1, 'S', 'open');
+  b.setEdge(6, 5, 1, 'N', 'open');
+  b.setEdge(6, 5, 1, 'W', 'low_cover');
+
+  // Windows overlooking yard
+  b.setEdge(2, 1, 1, 'N', 'window');
+  b.setEdge(5, 1, 1, 'N', 'window');
+  b.setEdge(2, 6, 1, 'S', 'window');
+  b.setEdge(5, 6, 1, 'S', 'window');
+  b.setEdge(1, 4, 1, 'W', 'window');
+  b.setEdge(6, 3, 1, 'E', 'window');
+
+  // Atrium observation railings
+  b.setEdge(3, 2, 1, 'S', 'low_cover');
+  b.setEdge(4, 2, 1, 'S', 'low_cover');
+  b.setEdge(3, 5, 1, 'N', 'low_cover');
+  b.setEdge(4, 5, 1, 'N', 'low_cover');
+  b.setEdge(2, 3, 1, 'E', 'low_cover');
+  b.setEdge(2, 4, 1, 'E', 'low_cover');
+  b.setEdge(5, 3, 1, 'W', 'low_cover');
+  b.setEdge(5, 4, 1, 'W', 'low_cover');
+
+  // Containment wing partition
+  b.setTile(3, 1, 1, { roomLabel: 'Bio-Lab Containment' });
+  b.setTile(4, 1, 1, { roomLabel: 'Bio-Lab Containment' });
+  b.setTile(5, 1, 1, { roomLabel: 'Bio-Lab Containment' });
+  b.setEdge(3, 1, 1, 'W', 'door_closed');
+  b.setEdge(5, 1, 1, 'E', 'door_closed');
+
+  b.addStairs({ x: 1, y: 2, z: 0 }, { x: 1, y: 1, z: 1 });
+  b.addStairs({ x: 6, y: 5, z: 0 }, { x: 6, y: 6, z: 1 });
+
+  return b.build({
+    id: 'clinic_central_biolab',
+    name: 'Clinic Bio-Lab',
+    kind: 'office',
+    intelAnchor: { x: 4, y: 1, z: 1 },
+    bossAnchor: { x: 3, y: 1, z: 1 },
+    containerAnchors: [
+      {
+        localPos: { x: 4, y: 1, z: 1 },
+        kind: 'intel_desk',
+        label: 'Bio-Containment Locker',
+        lootTier: 4,
+        guaranteedItemDefIds: ['val_bio_sample'],
+      },
+      { localPos: { x: 6, y: 1, z: 1 }, kind: 'safe', label: 'Lab Safe', lootTier: 4 },
+      { localPos: { x: 2, y: 6, z: 1 }, kind: 'medcase', label: 'Cryo Medcase', lootTier: 3 },
+      { localPos: { x: 1, y: 6, z: 0 }, kind: 'medcase', label: 'Lobby Medcase', lootTier: 3 },
+      { localPos: { x: 6, y: 1, z: 0 }, kind: 'crate', label: 'Bio-Hazard Crate', lootTier: 3 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 3, y: 1, z: 1 },
+        archetype: 'boss',
+        isBoss: true,
+        patrolWaypoints: [
+          { x: 3, y: 1, z: 1 },
+          { x: 5, y: 1, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 3, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 2, y: 3, z: 1 },
+          { x: 2, y: 5, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 3, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 5, y: 3, z: 1 },
+          { x: 5, y: 5, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 3, y: 4, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 3, y: 4, z: 0 },
+          { x: 4, y: 3, z: 0 },
+        ],
+      },
+    ],
+    tags: ['landmark', 'central', 'clinic', 'two_story'],
+  });
+}
+
+function buildClinicSurgery(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'asphalt');
+  b.fillFloor(1, 1, 6, 6, 0, 'tile', 'Emergency Ward');
+  b.encloseRect(1, 1, 6, 6, 0, 'wall');
+  b.setEdge(3, 1, 0, 'N', 'door_closed');
+  b.setEdge(4, 1, 0, 'N', 'door_open');
+  b.setEdge(3, 6, 0, 'S', 'door_open');
+  b.setEdge(4, 6, 0, 'S', 'door_closed');
+  b.setEdge(1, 3, 0, 'W', 'door_closed');
+  b.setEdge(1, 4, 0, 'W', 'door_open');
+  b.setEdge(6, 3, 0, 'E', 'door_open');
+  b.setEdge(6, 4, 0, 'E', 'door_closed');
+  b.setEdge(2, 1, 0, 'N', 'window');
+  b.setEdge(5, 6, 0, 'S', 'window');
+  b.setEdge(1, 2, 0, 'W', 'window');
+  b.setEdge(6, 5, 0, 'E', 'window');
+
+  // Tight CQB surgical bay cover
+  b.setEdge(2, 2, 0, 'S', 'high_cover');
+  b.setEdge(5, 2, 0, 'S', 'low_cover');
+  b.setEdge(2, 5, 0, 'N', 'low_cover');
+  b.setEdge(5, 5, 0, 'N', 'high_cover');
+
+  // 2F Surgery & Research Deck
+  b.fillFloor(1, 1, 6, 6, 1, 'tile', 'Surgical Deck');
+  b.setVoid(3, 4, 1);
+  b.setVoid(4, 4, 1);
+  b.setVoid(1, 5, 1);
+  b.setVoid(6, 2, 1);
+
+  b.encloseRect(1, 1, 6, 6, 1, 'wall');
+  b.setEdge(1, 5, 1, 'W', 'open');
+  b.setEdge(1, 5, 1, 'S', 'open');
+  b.setEdge(1, 5, 1, 'E', 'low_cover');
+  b.setEdge(1, 5, 1, 'N', 'open');
+  b.setEdge(6, 2, 1, 'E', 'open');
+  b.setEdge(6, 2, 1, 'N', 'open');
+  b.setEdge(6, 2, 1, 'W', 'low_cover');
+  b.setEdge(6, 2, 1, 'S', 'open');
+
+  b.setEdge(2, 1, 1, 'N', 'window');
+  b.setEdge(5, 1, 1, 'N', 'window');
+  b.setEdge(2, 6, 1, 'S', 'window');
+  b.setEdge(5, 6, 1, 'S', 'window');
+  b.setEdge(1, 3, 1, 'W', 'window');
+  b.setEdge(6, 4, 1, 'E', 'window');
+
+  // North research room
+  b.setTile(3, 1, 1, { roomLabel: 'Quarantine Lab' });
+  b.setTile(4, 1, 1, { roomLabel: 'Quarantine Lab' });
+  b.setTile(5, 1, 1, { roomLabel: 'Quarantine Lab' });
+  b.setEdge(2, 2, 1, 'S', 'door_closed');
+  b.setEdge(5, 2, 1, 'S', 'door_closed');
+  b.setEdge(3, 2, 1, 'S', 'low_cover');
+  b.setEdge(4, 2, 1, 'S', 'low_cover');
+  b.setEdge(3, 5, 1, 'N', 'low_cover');
+  b.setEdge(4, 5, 1, 'N', 'low_cover');
+
+  b.addStairs({ x: 1, y: 5, z: 0 }, { x: 1, y: 4, z: 1 });
+  b.addStairs({ x: 6, y: 2, z: 0 }, { x: 6, y: 3, z: 1 });
+
+  return b.build({
+    id: 'clinic_central_surgery',
+    name: 'Surgical Wing',
+    kind: 'office',
+    intelAnchor: { x: 3, y: 1, z: 1 },
+    bossAnchor: { x: 4, y: 2, z: 1 },
+    containerAnchors: [
+      {
+        localPos: { x: 3, y: 1, z: 1 },
+        kind: 'intel_desk',
+        label: 'Bio-Containment Locker',
+        lootTier: 4,
+        guaranteedItemDefIds: ['val_bio_sample'],
+      },
+      { localPos: { x: 5, y: 1, z: 1 }, kind: 'safe', label: 'Narcotics Safe', lootTier: 4 },
+      { localPos: { x: 5, y: 6, z: 1 }, kind: 'medcase', label: 'Trauma Case', lootTier: 3 },
+      { localPos: { x: 2, y: 1, z: 0 }, kind: 'medcase', label: 'ER Medcase', lootTier: 3 },
+      { localPos: { x: 5, y: 5, z: 0 }, kind: 'crate', label: 'Surgical Crate', lootTier: 3 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 4, y: 2, z: 1 },
+        archetype: 'boss',
+        isBoss: true,
+        patrolWaypoints: [
+          { x: 4, y: 2, z: 1 },
+          { x: 3, y: 2, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 2, y: 4, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 2, y: 4, z: 1 },
+          { x: 2, y: 3, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 4, z: 1 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 5, y: 4, z: 1 },
+          { x: 5, y: 3, z: 1 },
+        ],
+      },
+      {
+        localPos: { x: 4, y: 3, z: 0 },
+        archetype: 'raider',
+        patrolWaypoints: [
+          { x: 4, y: 3, z: 0 },
+          { x: 3, y: 4, z: 0 },
+        ],
+      },
+    ],
+    tags: ['landmark', 'central', 'clinic', 'two_story'],
+  });
+}
+
+function buildClinicTriage(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'asphalt');
+  b.fillFloor(1, 1, 2, 2, 0, 'tile', 'Triage Tent');
+  b.encloseRect(1, 1, 2, 2, 0, 'wall');
+  b.setEdge(2, 2, 0, 'E', 'door_open');
+  b.setEdge(1, 2, 0, 'S', 'window');
+  b.setEdge(5, 5, 0, 'N', 'low_cover');
+  b.setEdge(6, 5, 0, 'N', 'low_cover');
+  b.setEdge(5, 1, 0, 'S', 'high_cover');
+
+  return b.build({
+    id: 'clinic_perim_triage',
+    name: 'Triage Post',
+    kind: 'yard',
+    switchAnchor: { x: 6, y: 6, z: 0 },
+    spawnAnchors: [
+      { x: 5, y: 1, z: 0 },
+      { x: 6, y: 1, z: 0 },
+      { x: 5, y: 2, z: 0 },
+      { x: 6, y: 2, z: 0 },
+    ],
+    containerAnchors: [
+      { localPos: { x: 1, y: 1, z: 0 }, kind: 'medcase', label: 'Triage Medcase', lootTier: 3 },
+      { localPos: { x: 1, y: 6, z: 0 }, kind: 'crate', label: 'Field Crate', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 2, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 5, z: 0 },
+          { x: 2, y: 6, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 6, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 5, y: 6, z: 0 },
+          { x: 6, y: 5, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'clinic', 'medical'],
+  });
+}
+
+function buildClinicMorgue(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'asphalt');
+  b.fillFloor(5, 1, 6, 2, 0, 'concrete', 'Morgue Cold Room');
+  b.encloseRect(5, 1, 6, 2, 0, 'wall');
+  b.setEdge(5, 2, 0, 'W', 'door_closed');
+  b.setEdge(6, 2, 0, 'S', 'window');
+  b.setEdge(1, 5, 0, 'E', 'low_cover');
+  b.setEdge(2, 6, 0, 'N', 'high_cover');
+  b.setEdge(5, 6, 0, 'N', 'low_cover');
+
+  return b.build({
+    id: 'clinic_perim_morgue',
+    name: 'Morgue Annex',
+    kind: 'yard',
+    switchAnchor: { x: 1, y: 6, z: 0 },
+    spawnAnchors: [
+      { x: 1, y: 1, z: 0 },
+      { x: 2, y: 1, z: 0 },
+      { x: 1, y: 2, z: 0 },
+      { x: 2, y: 2, z: 0 },
+    ],
+    containerAnchors: [
+      { localPos: { x: 6, y: 1, z: 0 }, kind: 'safe', label: 'Evidence Safe', lootTier: 3 },
+      { localPos: { x: 1, y: 5, z: 0 }, kind: 'medcase', label: 'Autopsy Kit', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 2, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 5, z: 0 },
+          { x: 1, y: 6, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 6, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 6, y: 5, z: 0 },
+          { x: 5, y: 5, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'clinic', 'power'],
+  });
+}
+
+function buildClinicPharmacy(): ChunkDef {
+  const b = createChunkBuilder();
+  paintCrossroadApron(b, 'asphalt');
+  b.fillFloor(5, 5, 6, 6, 0, 'tile', 'Dispensary');
+  b.encloseRect(5, 5, 6, 6, 0, 'wall');
+  b.setEdge(5, 5, 0, 'W', 'door_closed');
+  b.setEdge(6, 5, 0, 'N', 'window');
+  b.setEdge(1, 2, 0, 'S', 'low_cover');
+  b.setEdge(2, 1, 0, 'E', 'low_cover');
+  b.setEdge(1, 6, 0, 'N', 'high_cover');
+
+  return b.build({
+    id: 'clinic_perim_pharmacy',
+    name: 'Field Pharmacy',
+    kind: 'warehouse',
+    spawnAnchors: [
+      { x: 1, y: 1, z: 0 },
+      { x: 2, y: 1, z: 0 },
+      { x: 1, y: 2, z: 0 },
+      { x: 2, y: 2, z: 0 },
+    ],
+    containerAnchors: [
+      { localPos: { x: 6, y: 6, z: 0 }, kind: 'medcase', label: 'Pharmacy Case', lootTier: 3 },
+      { localPos: { x: 5, y: 5, z: 0 }, kind: 'crate', label: 'Supply Crate', lootTier: 3 },
+      { localPos: { x: 1, y: 5, z: 0 }, kind: 'crate', label: 'Delivery Crate', lootTier: 2 },
+    ],
+    patrolAnchors: [
+      {
+        localPos: { x: 2, y: 5, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 2, y: 5, z: 0 },
+          { x: 2, y: 6, z: 0 },
+        ],
+      },
+      {
+        localPos: { x: 5, y: 2, z: 0 },
+        archetype: 'scav',
+        patrolWaypoints: [
+          { x: 5, y: 2, z: 0 },
+          { x: 6, y: 1, z: 0 },
+        ],
+      },
+    ],
+    tags: ['perimeter', 'clinic', 'medical'],
+  });
+}
+
 export const CENTRAL_CHUNKS: readonly ChunkDef[] = Object.freeze([
   buildWarehouseOffice(),
   buildCheckpointAdmin(),
@@ -1058,7 +1455,27 @@ export const PERIMETER_CHUNKS: readonly ChunkDef[] = Object.freeze([
   buildStorageShed(),
 ]);
 
+export const CLINIC_CENTRAL_CHUNKS: readonly ChunkDef[] = Object.freeze([
+  buildClinicBioLab(),
+  buildClinicSurgery(),
+]);
+
+export const CLINIC_PERIMETER_CHUNKS: readonly ChunkDef[] = Object.freeze([
+  buildClinicTriage(),
+  buildClinicMorgue(),
+  buildClinicPharmacy(),
+  buildGuardhouse(),
+  buildBarracks(),
+  buildSandbagYard(),
+  buildRailCrossing(),
+  buildStorageShed(),
+]);
+
 export const ALL_CHUNKS: readonly ChunkDef[] = Object.freeze([
   ...CENTRAL_CHUNKS,
   ...PERIMETER_CHUNKS,
+  ...CLINIC_CENTRAL_CHUNKS,
+  buildClinicTriage(),
+  buildClinicMorgue(),
+  buildClinicPharmacy(),
 ]);

@@ -13,6 +13,7 @@ import type {
   OperatorState,
   RaidState,
   ShotPreview,
+  ThrowPreview,
   Tile,
   Vec2,
   Vec3,
@@ -66,6 +67,7 @@ export interface RendererViewState {
   targetEnemyId: string | null;
   overwatchPreview: OverwatchPreview | null;
   reachableTiles?: ReachableTileOverlay[];
+  throwPreview?: ThrowPreview | null;
 }
 
 export interface RendererCallbacks {
@@ -1075,12 +1077,84 @@ export class FlatovRenderer {
     const { width: w, height: h } = map;
     const g = new Graphics();
 
+    // Persistent Smoke Clouds (LoS blocking visual + remaining turn pip)
+    if (state.smokeClouds && state.smokeClouds.length > 0) {
+      for (const cloud of state.smokeClouds) {
+        for (const tile of cloud.tiles) {
+          if (toFloorIndex(tile.z) !== z) continue;
+          const pt = worldToScreen(tile, w, h, this.cameraRot);
+          g.poly(getTileDiamondVertices(pt.sx, pt.sy))
+            .fill({ color: 0xcbd5e1, alpha: 0.42 })
+            .stroke({ width: 1, color: 0xe2e8f0, alpha: 0.4 });
+          g.circle(pt.sx - 8, pt.sy - 8, 12).fill({ color: 0xe2e8f0, alpha: 0.34 });
+          g.circle(pt.sx + 7, pt.sy - 5, 11).fill({ color: 0x94a3b8, alpha: 0.32 });
+          g.circle(pt.sx, pt.sy - 14, 10).fill({ color: 0xf1f5f9, alpha: 0.28 });
+        }
+        if (toFloorIndex(cloud.center.z) === z) {
+          const cpt = worldToScreen(cloud.center, w, h, this.cameraRot);
+          const tag = new Text({
+            text: `SMK ${cloud.turnsRemaining}T`,
+            style: {
+              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+              fontSize: 9,
+              fontWeight: '700',
+              fill: 0x0f172a,
+            },
+          });
+          tag.anchor.set(0.5, 0.5);
+          tag.position.set(cpt.sx, cpt.sy - 12);
+          layer.addChild(tag);
+        }
+      }
+    }
+
     // Hover tile reticle
     if (view.hoveredTile && toFloorIndex(view.hoveredTile.z) === z) {
       const pt = worldToScreen(view.hoveredTile, w, h, this.cameraRot);
       g.poly(getTileDiamondVertices(pt.sx, pt.sy))
         .fill({ color: PALETTE.overlay.hover, alpha: 0.08 })
         .stroke({ width: 2, color: PALETTE.overlay.hover, alpha: 0.72 });
+    }
+
+    // Throwable AoE + trajectory preview
+    if (view.throwPreview) {
+      const tp = view.throwPreview;
+      const aoeColor =
+        tp.throwableKind === 'frag'
+          ? 0xef4444
+          : tp.throwableKind === 'smoke'
+            ? 0x94a3b8
+            : 0xfacc15;
+      const ffWarn = tp.friendlyFireUnitIds.length > 0 && tp.throwableKind !== 'smoke';
+      const strokeColor = ffWarn ? 0xf97316 : tp.ok ? aoeColor : 0x64748b;
+
+      for (const tile of tp.affectedTiles) {
+        if (toFloorIndex(tile.z) !== z) continue;
+        const pt = worldToScreen(tile, w, h, this.cameraRot);
+        g.poly(getTileDiamondVertices(pt.sx, pt.sy))
+          .fill({ color: tp.ok ? aoeColor : 0x475569, alpha: tp.ok ? 0.28 : 0.14 })
+          .stroke({ width: ffWarn ? 2 : 1.2, color: strokeColor, alpha: tp.ok ? 0.9 : 0.45 });
+      }
+
+      const throwerPos = this.unitPositions.get(tp.throwerId);
+      if (throwerPos && (toFloorIndex(throwerPos.z) === z || toFloorIndex(tp.targetPos.z) === z)) {
+        const p1 = worldToScreen(throwerPos, w, h, this.cameraRot);
+        const p2 = worldToScreen(tp.targetPos, w, h, this.cameraRot);
+        const midX = (p1.sx + p2.sx) * 0.5;
+        const midY = Math.min(p1.sy, p2.sy) - 42;
+        const segs = 12;
+        for (let i = 0; i < segs; i += 2) {
+          const t0 = i / segs;
+          const t1 = Math.min(1, (i + 1) / segs);
+          const ax = (1 - t0) * (1 - t0) * p1.sx + 2 * (1 - t0) * t0 * midX + t0 * t0 * p2.sx;
+          const ay = (1 - t0) * (1 - t0) * (p1.sy - 14) + 2 * (1 - t0) * t0 * midY + t0 * t0 * p2.sy;
+          const bx = (1 - t1) * (1 - t1) * p1.sx + 2 * (1 - t1) * t1 * midX + t1 * t1 * p2.sx;
+          const by = (1 - t1) * (1 - t1) * (p1.sy - 14) + 2 * (1 - t1) * t1 * midY + t1 * t1 * p2.sy;
+          g.moveTo(ax, ay)
+            .lineTo(bx, by)
+            .stroke({ width: 2.2, color: strokeColor, alpha: tp.ok ? 0.9 : 0.5 });
+        }
+      }
     }
 
     // Move preview path, destination cover shields, and noise ring

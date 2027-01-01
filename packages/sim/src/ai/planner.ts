@@ -10,6 +10,7 @@ import {
 } from '../combat';
 import { getAmmoDef, getMagDef, getMedDef, getWeaponDef, isMagCompatibleWithWeapon } from '../data/catalog';
 import {
+  buildSmokeTileKeySet,
   findPath,
   getReachableTiles,
   hasLineOfSight,
@@ -80,7 +81,8 @@ export function getSortedActiveEnemies(state: RaidState): EnemyState[] {
 export function canEnemySeePos(
   map: MapGrid,
   enemy: Pick<EnemyState, 'pos' | 'facing' | 'visionRange' | 'aiState'>,
-  targetPos: Vec3
+  targetPos: Vec3,
+  smokeKeys?: ReadonlySet<string>
 ): boolean {
   const dx = Math.trunc(targetPos.x) - Math.trunc(enemy.pos.x);
   const dy = Math.trunc(targetPos.y) - Math.trunc(enemy.pos.y);
@@ -89,7 +91,7 @@ export function canEnemySeePos(
   if (dx * dx + dy * dy + dz * dz > rangeSq) {
     return false;
   }
-  if (!hasLineOfSight(map, enemy.pos, targetPos)) {
+  if (!hasLineOfSight(map, enemy.pos, targetPos, smokeKeys)) {
     return false;
   }
   if (enemy.aiState === 'PATROL') {
@@ -102,12 +104,13 @@ export function canEnemySeePos(
 }
 
 function getVisibleOperators(state: RaidState, enemy: EnemyState): OperatorState[] {
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   const visible: OperatorState[] = [];
   for (const op of state.operators) {
     if (op.status !== 'ACTIVE') {
       continue;
     }
-    if (canEnemySeePos(state.map, enemy, op.pos)) {
+    if (canEnemySeePos(state.map, enemy, op.pos, smokeKeys)) {
       visible.push(op);
     }
   }
@@ -232,8 +235,9 @@ function chooseBestShot(
 
   let best: { cmd: RaidCommand; score: number; apCost: number; targetIdx: number; modeRank: number } | null = null;
 
+  const smokeKeys = buildSmokeTileKeySet(state.smokeClouds);
   for (const target of visibleOps) {
-    if (!hasLineOfSight(state.map, fromPos, target.pos)) {
+    if (!hasLineOfSight(state.map, fromPos, target.pos, smokeKeys)) {
       continue;
     }
     const coverLevel = resolveEffectiveCover(state.map, fromPos, target.pos);

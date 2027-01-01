@@ -1,4 +1,10 @@
-export { ALL_CHUNKS, CENTRAL_CHUNKS, PERIMETER_CHUNKS } from './chunks';
+export {
+  ALL_CHUNKS,
+  CENTRAL_CHUNKS,
+  CLINIC_CENTRAL_CHUNKS,
+  CLINIC_PERIMETER_CHUNKS,
+  PERIMETER_CHUNKS,
+} from './chunks';
 export {
   OPPOSITE_DIR,
   edgeStep,
@@ -15,6 +21,7 @@ export type {
   GeneratedRaidMap,
 } from './generator';
 export {
+  buildSmokeTileKeySet,
   computeFogOfWar,
   createEmptyFog,
   edgeBlocksLos,
