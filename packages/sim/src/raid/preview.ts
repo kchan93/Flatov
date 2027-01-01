@@ -13,7 +13,7 @@ import type { BasisPoints, EntityId, Grams, ItemInstanceId, Vec2, Vec3 } from '.
 import type { ItemInstance } from '../types/items';
 import type { CoverLevel, ExtractStatus, MapGrid } from '../types/map';
 import type { MovePreview, RaidState, ShotPreview, ThrowPreview } from '../types/raid';
-import type { FireMode, OperatorState, UnitState } from '../types/unit';
+import type { FireMode, LimbZone, OperatorState, UnitState } from '../types/unit';
 
 export type EncumbranceTier = 'NORMAL' | 'HEAVY' | 'OVERWEIGHT';
 

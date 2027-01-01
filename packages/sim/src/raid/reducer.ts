@@ -98,7 +98,7 @@ import type {
   SmokeCloud,
   StepResult,
 } from '../types/raid';
-import type { EnemyState, FireMode, OperatorState, UnitState } from '../types/unit';
+import type { EnemyState, FireMode, LimbZone, OperatorState, UnitState } from '../types/unit';
 import { getOperatorEncumbrance, previewThrow } from './preview';
 
 export const HIT_XP_BONUS = 15;
