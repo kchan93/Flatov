@@ -1,6 +1,14 @@
 import React from 'react';
 import { LIMB_ZONES, getArmorDef } from '@flatov/sim';
 import type { ItemInstance, LimbState, LimbZone } from '@flatov/sim';
+import { StatusTooltip } from './StatusTooltip';
+import {
+  getArmorZoneTooltip,
+  getLimbBlackedTooltip,
+  getLimbBleedTooltip,
+  getLimbFractureTooltip,
+  getPainkillerTooltip,
+} from './statusEffectInfo';
 
 export interface LimbDollProps {
   limbs: Record<LimbZone, LimbState>;
@@ -173,9 +181,11 @@ export const LimbDoll: React.FC<LimbDollProps> = ({
       <div className="slot-header">
         <span className="tac-section-title">{title}</span>
         {analgesiaTurns > 0 && (
-          <span className="status-chip pk" title="Painkiller active: suppresses fracture and blacked limb penalties">
-            PAINKILLER ({analgesiaTurns}t)
-          </span>
+          <StatusTooltip content={getPainkillerTooltip(analgesiaTurns)} focusable>
+            <span className="status-chip pk">
+              PAINKILLER ({analgesiaTurns}t)
+            </span>
+          </StatusTooltip>
         )}
       </div>
 
@@ -200,7 +210,7 @@ export const LimbDoll: React.FC<LimbDollProps> = ({
               fontSize="8"
               fontWeight="800"
               fontFamily="ui-monospace, monospace"
-              fill={limbs.HEAD.blacked ? '#ff948e' : '#0d1117'}
+              fill={limbs.HEAD.blacked ? '#f29691' : '#0b0d0f'}
             >
               {limbs.HEAD.hp}
             </text>
@@ -227,7 +237,7 @@ export const LimbDoll: React.FC<LimbDollProps> = ({
               fontSize="10"
               fontWeight="800"
               fontFamily="ui-monospace, monospace"
-              fill={limbs.THORAX.blacked ? '#ff948e' : '#0d1117'}
+              fill={limbs.THORAX.blacked ? '#f29691' : '#0b0d0f'}
             >
               {limbs.THORAX.hp}
             </text>
@@ -316,13 +326,29 @@ export const LimbDoll: React.FC<LimbDollProps> = ({
                 {(armor !== null || limb.bleeding || limb.fractured || limb.blacked) && (
                   <div className="limb-chips">
                     {armor && (
-                      <span className="status-chip armor" title={`Armor durability ${armor.dur}/${armor.maxDur}`}>
-                        C{armor.armorClass} {armor.dur}
-                      </span>
+                      <StatusTooltip
+                        content={getArmorZoneTooltip(zone, armor.armorClass, armor.dur, armor.maxDur)}
+                      >
+                        <span className="status-chip armor">
+                          C{armor.armorClass} {armor.dur}
+                        </span>
+                      </StatusTooltip>
                     )}
-                    {limb.blacked && <span className="status-chip blk">BLK</span>}
-                    {limb.bleeding && <span className="status-chip bleed">BLEED</span>}
-                    {limb.fractured && <span className="status-chip frac">FRAC</span>}
+                    {limb.blacked && (
+                      <StatusTooltip content={getLimbBlackedTooltip(zone, analgesiaTurns > 0)}>
+                        <span className="status-chip blk">BLK</span>
+                      </StatusTooltip>
+                    )}
+                    {limb.bleeding && (
+                      <StatusTooltip content={getLimbBleedTooltip(zone)}>
+                        <span className="status-chip bleed">BLEED</span>
+                      </StatusTooltip>
+                    )}
+                    {limb.fractured && (
+                      <StatusTooltip content={getLimbFractureTooltip(zone, analgesiaTurns > 0)}>
+                        <span className="status-chip frac">FRAC</span>
+                      </StatusTooltip>
+                    )}
                   </div>
                 )}
               </button>

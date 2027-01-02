@@ -2,6 +2,8 @@ import React from 'react';
 import { getRoleDef } from '@flatov/sim';
 import type { EntityId, OperatorState } from '@flatov/sim';
 import { MiniLimbSvg } from './LimbDoll';
+import { StatusTooltip } from './StatusTooltip';
+import { getSquadStatusTooltip } from './statusEffectInfo';
 
 export interface SquadStripProps {
   operators: OperatorState[];
@@ -47,6 +49,11 @@ export const SquadStrip: React.FC<SquadStripProps> = ({
         const roleDef = getRoleDef(op.role);
         const isSelected = op.id === activeOperatorId;
         const badge = getOperatorStatusBadge(op, holdExtractTurns);
+        const statusTip = getSquadStatusTooltip(
+          badge.label,
+          op.extractHoldTurns,
+          holdExtractTurns
+        );
         const maxPips = Math.max(op.maxAp, op.ap, 1);
         const reserved = op.overwatch.active ? op.overwatch.reservedAp : 0;
 
@@ -72,7 +79,13 @@ export const SquadStrip: React.FC<SquadStripProps> = ({
               </div>
               <div className="op-name">{op.name}</div>
               <div className="squad-card-status">
-                <span className={`tac-pill ${badge.className}`}>{badge.label}</span>
+                {statusTip ? (
+                  <StatusTooltip content={statusTip}>
+                    <span className={`tac-pill ${badge.className}`}>{badge.label}</span>
+                  </StatusTooltip>
+                ) : (
+                  <span className={`tac-pill ${badge.className}`}>{badge.label}</span>
+                )}
               </div>
               <div className="squad-ap-row">
                 <div className="ap-pips" aria-hidden="true">

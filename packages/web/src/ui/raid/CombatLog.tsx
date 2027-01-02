@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import type { CombatLogEntry } from './combatLogHelpers';
+import { StatusTooltip } from './StatusTooltip';
+import { getCombatLogBadgeTooltip } from './statusEffectInfo';
 
 export interface CombatLogProps {
   entries: readonly CombatLogEntry[];
@@ -63,13 +65,18 @@ export const CombatLog: React.FC<CombatLogProps> = ({ entries }) => {
                   {entry.badges.length > 0 && (
                     <span className="combat-log-badges">
                       {entry.badges.map((badge) => (
-                        <span
+                        <StatusTooltip
                           key={badge}
-                          className={`tac-pill ${getBadgeToneClass(badge)}`}
-                          style={{ fontSize: 9, padding: '1px 4px' }}
+                          content={getCombatLogBadgeTooltip(badge)}
+                          focusable
                         >
-                          {badge}
-                        </span>
+                          <span
+                            className={`tac-pill ${getBadgeToneClass(badge)}`}
+                            style={{ fontSize: 9, padding: '1px 4px' }}
+                          >
+                            {badge}
+                          </span>
+                        </StatusTooltip>
                       ))}
                     </span>
                   )}

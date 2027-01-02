@@ -9,6 +9,14 @@ import type {
   ShotPreview,
   Vec2,
 } from '@flatov/sim';
+import { StatusTooltip } from './StatusTooltip';
+import {
+  getEnemyAlertTooltip,
+  getLimbBlackedTooltip,
+  getSuppressedUnitTooltip,
+  getSuppressedWeaponTooltip,
+  getSuppressionPressureTooltip,
+} from './statusEffectInfo';
 
 export interface ShotPreviewCardProps {
   preview: ShotPreview;
@@ -115,19 +123,22 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 14 }}>{target.name}</strong>
               {target.isBoss && <span className="tac-pill tac-pill-crimson">BOSS</span>}
-              <span className={`tac-pill ${alertBadge.className}`}>{alertBadge.label}</span>
+              <StatusTooltip content={getEnemyAlertTooltip(target.aiState)} focusable>
+                <span className={`tac-pill ${alertBadge.className}`}>{alertBadge.label}</span>
+              </StatusTooltip>
               <span className="tac-pill tac-pill-cyan">{targetArmorLabel}</span>
               {targetSuppressedTurns > 0 ? (
-                <span className="tac-pill tac-pill-amber" title="Under heavy fire: -20% accuracy">
-                  SUPPRESSED -20%
-                </span>
+                <StatusTooltip content={getSuppressedUnitTooltip(targetSuppressedTurns)} focusable>
+                  <span className="tac-pill tac-pill-amber">
+                    SUPPRESSED -20%
+                  </span>
+                </StatusTooltip>
               ) : targetSupPoints > 0 ? (
-                <span
-                  className="tac-pill tac-pill-muted"
-                  title="Incoming fire pressure (3+ rounds suppresses)"
-                >
-                  FIRE {targetSupPoints}/3
-                </span>
+                <StatusTooltip content={getSuppressionPressureTooltip(targetSupPoints)} focusable>
+                  <span className="tac-pill tac-pill-muted">
+                    FIRE {targetSupPoints}/3
+                  </span>
+                </StatusTooltip>
               ) : null}
             </div>
             <div className="slot-item-sub mono">
@@ -200,9 +211,11 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
               {preview.apCost} AP
             </div>
             {isSuppressed && (
-              <span className="tac-pill tac-pill-emerald" style={{ marginTop: 4 }}>
-                SUPPRESSED
-              </span>
+              <StatusTooltip content={getSuppressedWeaponTooltip(preview.noiseRadius)} focusable>
+                <span className="tac-pill tac-pill-emerald" style={{ marginTop: 4 }}>
+                  SUPPRESSED
+                </span>
+              </StatusTooltip>
             )}
           </div>
         </div>
@@ -253,9 +266,11 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
                 </span>
                 <span style={{ textAlign: 'center' }}>
                   {isBlacked ? (
-                    <span className="tac-pill tac-pill-crimson" style={{ fontSize: 9, padding: '1px 4px' }}>
-                      BLK
-                    </span>
+                    <StatusTooltip content={getLimbBlackedTooltip(odd.limb, false)}>
+                      <span className="tac-pill tac-pill-crimson" style={{ fontSize: 9, padding: '1px 4px' }}>
+                        BLK
+                      </span>
+                    </StatusTooltip>
                   ) : (
                     <span className="mono dim" style={{ fontSize: 10 }}>
                       {limbState.hp}/{limbState.maxHp}
