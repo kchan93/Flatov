@@ -59,6 +59,11 @@ export function App() {
         onSelectPerk={ctrl.selectPerk}
         onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
         onResetCampaign={ctrl.resetCampaign}
+        customChunks={ctrl.customChunks}
+        onSaveCustomChunk={ctrl.saveCustomChunk}
+        onDeleteCustomChunk={ctrl.deleteCustomChunk}
+        onImportCustomChunks={ctrl.importCustomChunks}
+        onTestChunkInRaid={ctrl.testChunkInRaid}
       />
     );
   }

@@ -1,4 +1,4 @@
-import type { CampaignState, CameraRot, RaidState } from '@flatov/sim';
+import type { CampaignState, CameraRot, CustomChunkEntry, RaidState } from '@flatov/sim';
 import type { FloorViewMode } from '../engine/projection';
 
 export interface GameSettings {
@@ -25,4 +25,6 @@ export interface PersistenceAdapter {
   clearActiveRaid(): Promise<void>;
   loadSettings(): Promise<GameSettings>;
   saveSettings(settings: GameSettings): Promise<void>;
+  loadCustomChunks(): Promise<CustomChunkEntry[]>;
+  saveCustomChunks(entries: CustomChunkEntry[]): Promise<void>;
 }

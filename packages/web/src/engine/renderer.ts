@@ -1,5 +1,5 @@
 import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
-import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, canEnemySeePos, getRoleDef, getWeaponDef } from '@flatov/sim';
+import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, MAP_HEIGHT, MAP_WIDTH, OPPOSITE_EDGE, canEnemySeePos, getRoleDef, getWeaponDef } from '@flatov/sim';
 import type {
   CameraRot,
   CoverLevel,
@@ -127,7 +127,7 @@ interface ActivePointer {
   clientY: number;
 }
 
-const MIN_ZOOM = 0.55;
+const MIN_ZOOM = 0.38;
 const MAX_ZOOM = 2.25;
 const TAP_MAX_MOVE_PX = 8;
 
@@ -431,8 +431,8 @@ export class FlatovRenderer {
   public getAnimatorAnchors(): AnimatorAnchors {
     return {
       fxLayer: this.fxLayer,
-      mapW: this.lastState?.map.width ?? 24,
-      mapH: this.lastState?.map.height ?? 24,
+      mapW: this.lastState?.map.width ?? MAP_WIDTH,
+      mapH: this.lastState?.map.height ?? MAP_HEIGHT,
       cameraRot: this.cameraRot,
       floorMode: this.lastView.floorMode,
       getUnitScreenPos: (unitId: string) => {
@@ -444,8 +444,8 @@ export class FlatovRenderer {
         return { sx: pt.sx, sy: pt.sy, z: toFloorIndex(pos.z) };
       },
       getTileScreenPos: (pos: Vec3) => {
-        const mapW = this.lastState?.map.width ?? 24;
-        const mapH = this.lastState?.map.height ?? 24;
+        const mapW = this.lastState?.map.width ?? MAP_WIDTH;
+        const mapH = this.lastState?.map.height ?? MAP_HEIGHT;
         return worldToScreen(pos, mapW, mapH, this.cameraRot);
       },
       applyCameraShake: (dx: number, dy: number) => {
@@ -698,6 +698,8 @@ export class FlatovRenderer {
     const decalLayer = new Container();
     const depthLayer = new Container();
     const fogLayer = new Container();
+    const unexploredG = new Graphics();
+    const shroudedG = new Graphics();
     const topOverlayLayer = new Container();
 
     const tileItems: DepthRenderItem[] = [];
@@ -738,17 +740,13 @@ export class FlatovRenderer {
           continue;
         }
 
-        // Fog-of-war shroud diamond (rendered beneath depthLayer so visible units are never occluded)
+        // Batched Fog-of-War shroud diamonds (rendered beneath depthLayer so visible units are never occluded)
         if (fog === 'UNEXPLORED') {
-          const shroudG = new Graphics();
-          shroudG.poly(getTileDiamondVertices(pt.sx, pt.sy)).fill({ color: PALETTE.fogUnexplored, alpha: 0.94 });
-          fogLayer.addChild(shroudG);
+          unexploredG.poly(getTileDiamondVertices(pt.sx, pt.sy)).fill({ color: PALETTE.fogUnexplored, alpha: 0.94 });
           continue;
         }
         if (fog === 'SHROUDED') {
-          const shroudG = new Graphics();
-          shroudG.poly(getTileDiamondVertices(pt.sx, pt.sy)).fill({ color: PALETTE.fogShrouded, alpha: 0.54 });
-          fogLayer.addChild(shroudG);
+          shroudedG.poly(getTileDiamondVertices(pt.sx, pt.sy)).fill({ color: PALETTE.fogShrouded, alpha: 0.54 });
         }
 
         // Stair markers (dimmed when shrouded)
@@ -821,6 +819,7 @@ export class FlatovRenderer {
     }
 
     shadowLayer.addChild(shadowG);
+    fogLayer.addChild(unexploredG, shroudedG);
 
     tileItems.sort((a, b) => a.sortKey - b.sortKey);
     for (const item of tileItems) {

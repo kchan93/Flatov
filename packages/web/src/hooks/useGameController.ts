@@ -21,6 +21,7 @@ import {
   previewOverwatch,
   previewShot,
   previewThrow,
+  sanitizeCustomChunkEntries,
   sanitizeRaidSeed,
   stepCampaign,
   stepRaid,
@@ -30,6 +31,7 @@ import type {
   CampaignState,
   CameraRot,
   Credits,
+  CustomChunkEntry,
   EdgeDir,
   EntityId,
   EquipmentSlot,
@@ -149,6 +151,11 @@ export interface GameController {
   selectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   claimEmergencyGrant: () => void;
   resetCampaign: () => void;
+  customChunks: CustomChunkEntry[];
+  saveCustomChunk: (entry: CustomChunkEntry) => void;
+  deleteCustomChunk: (chunkId: string) => void;
+  importCustomChunks: (entries: CustomChunkEntry[]) => void;
+  testChunkInRaid: (entry: CustomChunkEntry, zoneId: RaidZoneId) => void;
 
   // Raid actions
   setFloorMode: (mode: FloorViewMode) => void;
@@ -251,6 +258,7 @@ export function useGameController(): GameController {
   const [campaign, setCampaign] = useState<CampaignState>(() => createInitialCampaign(DEFAULT_INITIAL_RAID_SEED));
   const [raidState, setRaidState] = useState<RaidState | null>(null);
   const [settings, setSettings] = useState<GameSettings>({ ...DEFAULT_GAME_SETTINGS });
+  const [customChunks, setCustomChunks] = useState<CustomChunkEntry[]>([]);
   const [isAnimating, setIsAnimating] = useState(false);
   const [notice, setNotice] = useState<ToastNotice | null>(null);
   const [mapContainerEl, setMapContainerEl] = useState<HTMLDivElement | null>(null);
@@ -273,7 +281,7 @@ export function useGameController(): GameController {
   const audioRef = useRef<AudioSynth | null>(null);
   const rendererRef = useRef<FlatovRenderer | null>(null);
   const animatorRef = useRef<RaidAnimator | null>(null);
-  const cameraFocusRef = useRef<Vec3>({ x: 12, y: 12, z: 0 });
+  const cameraFocusRef = useRef<Vec3>({ x: 20, y: 20, z: 0 });
   const pendingDebriefRef = useRef(false);
   const spaceEndTurnArmedRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
@@ -282,6 +290,7 @@ export function useGameController(): GameController {
   const campaignRef = useRef<CampaignState>(campaign);
   const raidStateRef = useRef<RaidState | null>(raidState);
   const settingsRef = useRef<GameSettings>(settings);
+  const customChunksRef = useRef<CustomChunkEntry[]>(customChunks);
   const screenRef = useRef<ScreenState>(screen);
   const isAnimatingRef = useRef<boolean>(isAnimating);
   const sprintModeRef = useRef<boolean>(sprintMode);
@@ -297,6 +306,7 @@ export function useGameController(): GameController {
   campaignRef.current = campaign;
   raidStateRef.current = raidState;
   settingsRef.current = settings;
+  customChunksRef.current = customChunks;
   screenRef.current = screen;
   isAnimatingRef.current = isAnimating;
   sprintModeRef.current = sprintMode;
@@ -373,10 +383,11 @@ export function useGameController(): GameController {
     const audio = getAudio();
 
     const boot = async (): Promise<void> => {
-      const [loadedSettings, loadedCampaign, loadedRaid] = await Promise.all([
+      const [loadedSettings, loadedCampaign, loadedRaid, loadedCustomChunks] = await Promise.all([
         persistence.loadSettings(),
         persistence.loadCampaign(),
         persistence.loadActiveRaid(),
+        persistence.loadCustomChunks(),
       ]);
       if (cancelled) {
         return;
@@ -386,6 +397,8 @@ export function useGameController(): GameController {
       audio.setSfxVolume(loadedSettings.sfxVolume);
       audio.setAmbientVolume(loadedSettings.ambientVolume);
       setSettings(loadedSettings);
+      customChunksRef.current = loadedCustomChunks;
+      setCustomChunks(loadedCustomChunks);
 
       const effectiveCampaign = loadedCampaign ?? createInitialCampaign(DEFAULT_INITIAL_RAID_SEED);
       setCampaign(effectiveCampaign);
@@ -1046,11 +1059,16 @@ export function useGameController(): GameController {
           zoneId: chosenContract.zoneId,
         }
       : undefined;
-    const nextRaid = createInitialRaidState(currentCampaign, currentCampaign.raidSeed, {
-      reloadMode: 'magazines',
-      zoneId: targetZone,
-      ...(activeContract ? { contractObjective: activeContract } : {}),
-    });
+    const nextRaid = createInitialRaidState(
+      currentCampaign,
+      currentCampaign.raidSeed,
+      {
+        reloadMode: 'magazines',
+        zoneId: targetZone,
+        ...(activeContract ? { contractObjective: activeContract } : {}),
+      },
+      { customChunks: customChunksRef.current }
+    );
     pendingDebriefRef.current = false;
     clearPreviews();
     setCombatLog([]);
@@ -1072,6 +1090,110 @@ export function useGameController(): GameController {
     getAudio().uiClick();
     setScreen('raid');
   }, [clearPreviews, getAudio, getPersistence, unlockAudioGesture]);
+
+  const saveCustomChunk = useCallback(
+    (entry: CustomChunkEntry) => {
+      const next = sanitizeCustomChunkEntries([
+        entry,
+        ...customChunksRef.current.filter((c) => c.chunk.id !== entry.chunk.id),
+      ]);
+      customChunksRef.current = next;
+      setCustomChunks(next);
+      void getPersistence().saveCustomChunks(next);
+      getAudio().uiClick();
+      showNotice(`Saved chunk "${entry.chunk.name}".`, 'emerald');
+    },
+    [getAudio, getPersistence, showNotice]
+  );
+
+  const deleteCustomChunk = useCallback(
+    (chunkId: string) => {
+      const next = customChunksRef.current.filter((c) => c.chunk.id !== chunkId);
+      customChunksRef.current = next;
+      setCustomChunks(next);
+      void getPersistence().saveCustomChunks(next);
+      getAudio().uiClick();
+      showNotice(`Removed custom chunk "${chunkId}".`, 'amber');
+    },
+    [getAudio, getPersistence, showNotice]
+  );
+
+  const importCustomChunks = useCallback(
+    (entries: CustomChunkEntry[]) => {
+      const sanitizedIncoming = sanitizeCustomChunkEntries(entries);
+      if (sanitizedIncoming.length === 0) {
+        showNotice('No valid chunks found to import.', 'crimson');
+        return;
+      }
+      const incomingIds = new Set(sanitizedIncoming.map((e) => e.chunk.id));
+      const next = [
+        ...sanitizedIncoming,
+        ...customChunksRef.current.filter((c) => !incomingIds.has(c.chunk.id)),
+      ];
+      customChunksRef.current = next;
+      setCustomChunks(next);
+      void getPersistence().saveCustomChunks(next);
+      getAudio().uiClick();
+      showNotice(`Imported ${sanitizedIncoming.length} chunk(s).`, 'emerald');
+    },
+    [getAudio, getPersistence, showNotice]
+  );
+
+  const testChunkInRaid = useCallback(
+    (entry: CustomChunkEntry, zoneId: RaidZoneId) => {
+      unlockAudioGesture();
+      const nextChunks = sanitizeCustomChunkEntries([
+        { ...entry, enabled: true, zones: entry.zones.includes(zoneId) ? entry.zones : [...entry.zones, zoneId] },
+        ...customChunksRef.current.filter((c) => c.chunk.id !== entry.chunk.id),
+      ]);
+      customChunksRef.current = nextChunks;
+      setCustomChunks(nextChunks);
+      void getPersistence().saveCustomChunks(nextChunks);
+
+      let currentCampaign = campaignRef.current;
+      if (currentCampaign.selectedZoneId !== zoneId) {
+        const res = stepCampaign(currentCampaign, { type: 'SET_RAID_ZONE', zoneId });
+        if (res.ok) {
+          currentCampaign = res.nextState;
+          campaignRef.current = currentCampaign;
+          setCampaign(currentCampaign);
+          void getPersistence().saveCampaign(currentCampaign);
+        }
+      }
+
+      try {
+        const nextRaid = createInitialRaidState(
+          currentCampaign,
+          currentCampaign.raidSeed,
+          { reloadMode: 'magazines', zoneId },
+          { customChunks: nextChunks, forceIncludeChunkId: entry.chunk.id }
+        );
+        pendingDebriefRef.current = false;
+        clearPreviews();
+        setCombatLog([]);
+        combatLogSeqRef.current = 1;
+        setLootDrawerOpen(false);
+        setActiveContainerId(null);
+        setSprintMode(false);
+        setSelectedFireMode('SNAP');
+
+        raidStateRef.current = nextRaid;
+        setRaidState(nextRaid);
+        const focusOp =
+          nextRaid.operators.find((op) => op.id === nextRaid.activeOperatorId) ??
+          nextRaid.operators[0];
+        if (focusOp) {
+          cameraFocusRef.current = { ...focusOp.pos };
+        }
+        void getPersistence().saveActiveRaid(nextRaid);
+        getAudio().uiClick();
+        setScreen('raid');
+      } catch (err) {
+        showNotice(err instanceof Error ? err.message : 'Failed to generate test raid with this chunk.', 'crimson');
+      }
+    },
+    [clearPreviews, getAudio, getPersistence, showNotice, unlockAudioGesture]
+  );
 
   const setRaidSeed = useCallback(
     (seed: string) => {
@@ -1647,11 +1769,16 @@ export function useGameController(): GameController {
             zoneId: chosenContract.zoneId,
           }
         : undefined;
-      const nextRaid = createInitialRaidState(readyCampaign, normalizedSeed, {
-        reloadMode: 'magazines',
-        zoneId: targetZone,
-        ...(activeContract ? { contractObjective: activeContract } : {}),
-      });
+      const nextRaid = createInitialRaidState(
+        readyCampaign,
+        normalizedSeed,
+        {
+          reloadMode: 'magazines',
+          zoneId: targetZone,
+          ...(activeContract ? { contractObjective: activeContract } : {}),
+        },
+        { customChunks: customChunksRef.current }
+      );
       pendingDebriefRef.current = false;
       clearPreviews();
       setCombatLog([]);
@@ -1888,6 +2015,11 @@ export function useGameController(): GameController {
     selectPerk,
     claimEmergencyGrant,
     resetCampaign,
+    customChunks,
+    saveCustomChunk,
+    deleteCustomChunk,
+    importCustomChunks,
+    testChunkInRaid,
     setFloorMode,
     rotateCamera,
     centerCameraOnTile,

@@ -8,6 +8,13 @@ export {
   PERIMETER_CHUNKS,
 } from './chunks';
 export {
+  resolveZoneChunkPools,
+  sanitizeCustomChunkEntries,
+  serializeChunkToTypeScript,
+  validateChunkDef,
+} from './customChunks';
+export type { ChunkValidationResult } from './customChunks';
+export {
   OPPOSITE_DIR,
   edgeStep,
   findLockedDoorRecord,

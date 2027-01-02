@@ -1,5 +1,5 @@
-import { sanitizeCampaignState, sanitizeRaidState } from '@flatov/sim';
-import type { CampaignState, CameraRot, RaidState } from '@flatov/sim';
+import { sanitizeCampaignState, sanitizeCustomChunkEntries, sanitizeRaidState } from '@flatov/sim';
+import type { CampaignState, CameraRot, CustomChunkEntry, RaidState } from '@flatov/sim';
 import type { FloorViewMode } from '../engine/projection';
 import { DEFAULT_GAME_SETTINGS } from './adapter';
 import type { GameSettings, PersistenceAdapter } from './adapter';
@@ -13,6 +13,7 @@ const ENVELOPE_SCHEMA_VERSION = 1;
 const KEY_CAMPAIGN = 'campaign';
 const KEY_ACTIVE_RAID = 'active_raid';
 const KEY_SETTINGS = 'settings';
+const KEY_CUSTOM_CHUNKS = 'custom_chunks';
 
 interface StoredEnvelope<T> {
   schemaVersion: number;
@@ -279,6 +280,15 @@ export function createWebPersistenceAdapter(): PersistenceAdapter {
 
     async saveSettings(settings: GameSettings): Promise<void> {
       await writeKey(KEY_SETTINGS, sanitizeSettings(settings));
+    },
+
+    async loadCustomChunks(): Promise<CustomChunkEntry[]> {
+      const loaded = await readKey<unknown>(KEY_CUSTOM_CHUNKS);
+      return sanitizeCustomChunkEntries(loaded);
+    },
+
+    async saveCustomChunks(entries: CustomChunkEntry[]): Promise<void> {
+      await writeKey(KEY_CUSTOM_CHUNKS, sanitizeCustomChunkEntries(entries));
     },
   };
 }

@@ -32,12 +32,12 @@ import type { RngState } from '../rng';
 import type { CampaignState, OperatorRosterEntry } from '../types/campaign';
 import type { ItemDefId, RaidZoneId, Vec2, Vec3 } from '../types/common';
 import type { AttachedMods, ItemInstance } from '../types/items';
-import type { LootContainer } from '../types/map';
+import type { GenerateRaidMapOptions, LootContainer } from '../types/map';
 import type { RaidRulesConfig, RaidState } from '../types/raid';
 import type { EnemyState, LimbState, LimbZone, OperatorState } from '../types/unit';
 import { getOperatorEncumbrance } from './preview';
 
-export const DEFAULT_MAX_RAID_TURNS = 24;
+export const DEFAULT_MAX_RAID_TURNS = 36;
 export const DEFAULT_HOLD_EXTRACT_TURNS = 2;
 
 const LOOT_POOL_CRATE_T1: readonly ItemDefId[] = [
@@ -451,7 +451,8 @@ function populateContainer(
 export function createInitialRaidState(
   campaign: CampaignState,
   seed?: string,
-  rulesConfig?: Partial<RaidRulesConfig>
+  rulesConfig?: Partial<RaidRulesConfig>,
+  mapOptions?: GenerateRaidMapOptions
 ): RaidState {
   const effectiveSeed = sanitizeRaidSeed(seed ?? campaign.raidSeed) || DEFAULT_INITIAL_RAID_SEED;
   const requestedZone = rulesConfig?.zoneId ?? campaign.selectedZoneId;
@@ -470,7 +471,7 @@ export function createInitialRaidState(
       : {}),
   };
 
-  const gen = generateRaidMap(effectiveSeed, zoneId);
+  const gen = generateRaidMap(effectiveSeed, zoneId, mapOptions);
   let rng = gen.rngAfterGen;
   let nextItemSeq = Math.max(
     1,

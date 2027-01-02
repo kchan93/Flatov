@@ -106,12 +106,12 @@ function buildOpenLine(
 }
 
 describe('raid initialization & previews', () => {
-  it('initializes 24x24x2 map, squad, enemies, 2F intel desk, switch, extracts, and FoW', () => {
+  it('initializes 40x40x2 map, squad, enemies, 2F intel desk, switch, extracts, and FoW', () => {
     const campaign = createInitialCampaign('FLATOV-1042');
     const state = createInitialRaidState(campaign);
 
-    expect(state.map.width).toBe(24);
-    expect(state.map.height).toBe(24);
+    expect(state.map.width).toBe(40);
+    expect(state.map.height).toBe(40);
     expect(state.map.floors).toBe(2);
     expect(state.operators.length).toBe(4);
     expect(state.activeOperatorId).toBe(state.operators[0]!.id);
@@ -125,8 +125,8 @@ describe('raid initialization & previews', () => {
     const scavs = state.enemies.filter((e) => e.archetype === 'scav');
     const raiders = state.enemies.filter((e) => e.archetype === 'raider');
     const bosses = state.enemies.filter((e) => e.isBoss);
-    expect(scavs.length).toBeGreaterThanOrEqual(6);
-    expect(scavs.length).toBeLessThanOrEqual(8);
+    expect(scavs.length).toBeGreaterThanOrEqual(8);
+    expect(scavs.length).toBeLessThanOrEqual(10);
     expect(raiders.length).toBe(2);
     expect(bosses.length).toBe(1);
 
@@ -202,7 +202,7 @@ describe('magazines replay determinism', () => {
       for (let dy = -2; dy <= 2 && !dest; dy++) {
         if (dx === 0 && dy === 0) continue;
         const cand = { x: op.pos.x + dx, y: op.pos.y + dy, z: op.pos.z };
-        if (cand.x < 0 || cand.y < 0 || cand.x >= 24 || cand.y >= 24) continue;
+        if (cand.x < 0 || cand.y < 0 || cand.x >= cur.map.width || cand.y >= cur.map.height) continue;
         if (occupied.has(`${cand.x},${cand.y},${cand.z}`)) continue;
         const p = findPath(cur.map, op.pos, cand, { occupiedKeys: occupied });
         if (p && p.totalAp <= 4) dest = cand;
@@ -1507,8 +1507,15 @@ describe('enemy directional vision alerts and in-raid perks', () => {
     const shotState = JSON.parse(JSON.stringify(initial)) as RaidState;
     const enemy = shotState.enemies[0]!;
     enemy.status = 'ACTIVE';
-    enemy.pos = { x: raidMedic.pos.x + 3, y: raidMedic.pos.y, z: raidMedic.pos.z };
-    clearCorridorRow(shotState, raidMedic.pos.x, raidMedic.pos.x + 3, raidMedic.pos.y, raidMedic.pos.z);
+    const dirX = raidMedic.pos.x + 3 < shotState.map.width ? 1 : -1;
+    enemy.pos = { x: raidMedic.pos.x + 3 * dirX, y: raidMedic.pos.y, z: raidMedic.pos.z };
+    clearCorridorRow(
+      shotState,
+      Math.min(raidMedic.pos.x, enemy.pos.x),
+      Math.max(raidMedic.pos.x, enemy.pos.x),
+      raidMedic.pos.y,
+      raidMedic.pos.z
+    );
 
     const snapPrev = previewShot(shotState, raidMedic.id, enemy.id, 'SNAP');
     expect(snapPrev.ok).toBe(true);
@@ -1851,11 +1858,11 @@ describe('targeted body-part aiming end-to-end', () => {
     expect(hashRaidState(resA.nextState)).toBe(hashRaidState(resB.nextState));
 
     // Also verify replay JSON round-trip preserves targetLimb in RaidCommand cleanly.
-    const cleanInitial = createInitialRaidState(createInitialCampaign('FLATOV-AIM-REPLAY'));
+    const replayInitial = cloneForSetup(initial);
     const replayLog = createReplayLog(
-      cleanInitial,
+      replayInitial,
       [shotCmd],
-      runCmd(cleanInitial, shotCmd).nextState
+      runCmd(replayInitial, shotCmd).nextState
     );
     const parsedLog = JSON.parse(JSON.stringify(replayLog));
     expect(parsedLog.commands[0].targetLimb).toBe('HEAD');

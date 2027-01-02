@@ -4,32 +4,28 @@ import { createRng, nextRange } from '../rng';
 import type { RngState } from '../rng';
 import { EDGE_DELTAS, EDGE_DIRS, OPPOSITE_EDGE } from '../types/common';
 import type { CameraRot, EdgeDir, ItemDefId, RaidZoneId, Vec3 } from '../types/common';
-import { CHUNK_SIZE, MAP_FLOORS, MAP_HEIGHT, MAP_WIDTH } from '../types/map';
+import { CHUNK_SIZE, MACRO_GRID_SIZE, MAP_FLOORS, MAP_HEIGHT, MAP_WIDTH } from '../types/map';
 import type {
   ChunkDef,
   ContainerKind,
   EdgeFeature,
   ExtractZone,
+  GenerateRaidMapOptions,
   LockedDoorRecord,
   MapGrid,
   PowerSwitch,
   Tile,
 } from '../types/map';
 import type { EnemyArchetype } from '../types/unit';
-import {
-  BUNKER_CENTRAL_CHUNKS,
-  BUNKER_PERIMETER_CHUNKS,
-  CENTRAL_CHUNKS,
-  CLINIC_CENTRAL_CHUNKS,
-  CLINIC_PERIMETER_CHUNKS,
-  PERIMETER_CHUNKS,
-} from './chunks';
+import { resolveZoneChunkPools } from './customChunks';
 import { posKey } from './pathfinding';
 
 export const OPPOSITE_DIR: Readonly<Record<EdgeDir, EdgeDir>> = OPPOSITE_EDGE;
 
 const DIR_ORDER_CW: readonly EdgeDir[] = ['N', 'E', 'S', 'W'];
-const MIN_SWITCH_TO_EXTRACT_DIST_SQ = 64; // Euclidean >= 8 (guarantees Manhattan >= 8 too)
+const MIN_SWITCH_TO_EXTRACT_DIST_SQ = 64; // Euclidean >= 8 hard minimum
+const PREFERRED_SWITCH_TO_EXTRACT_DIST_SQ = 144; // Euclidean >= 12 preferred on 40x40
+const MIN_SCAV_DIST_FROM_SPAWN_SQ = 100; // Euclidean >= 10 tiles from squad spawn
 const MAX_GENERATION_ATTEMPTS = 64;
 
 export interface GeneratedContainerSpawn {
@@ -521,84 +517,127 @@ interface PlacedChunk {
 function tryGenerateAttempt(
   seedStr: string,
   nonce: number,
-  zoneId: RaidZoneId
+  zoneId: RaidZoneId,
+  options?: GenerateRaidMapOptions
 ): GeneratedRaidMap | null {
   const attemptSeed = nonce === 0 ? seedStr : `${seedStr}#${nonce}`;
   let rng = createRng(attemptSeed);
   const zoneDef = getRaidZoneDef(zoneId);
-  const centralPool =
-    zoneId === 'bunker'
-      ? BUNKER_CENTRAL_CHUNKS
-      : zoneId === 'clinic'
-        ? CLINIC_CENTRAL_CHUNKS
-        : CENTRAL_CHUNKS;
-  const perimeterPool =
-    zoneId === 'bunker'
-      ? BUNKER_PERIMETER_CHUNKS
-      : zoneId === 'clinic'
-        ? CLINIC_PERIMETER_CHUNKS
-        : PERIMETER_CHUNKS;
+  const { centralPool, perimeterPool } = resolveZoneChunkPools(zoneId, options?.customChunks);
+  if (centralPool.length === 0 || perimeterPool.length === 0) {
+    return null;
+  }
 
-  const centralPick = nextRange(rng, 0, centralPool.length - 1);
-  rng = centralPick.next;
-  const centralChunk = centralPool[centralPick.value]!;
+  const centerMacro = Math.floor(MACRO_GRID_SIZE / 2); // 2
+  const lastMacro = MACRO_GRID_SIZE - 1; // 4
 
-  const shuffledPerimeter = shuffleWithRng(perimeterPool, rng);
-  rng = shuffledPerimeter.next;
-  const perimeterChunks = shuffledPerimeter.list;
+  const forcedId = options?.forceIncludeChunkId;
+  const forcedCentral = forcedId ? centralPool.find((c) => c.id === forcedId) : undefined;
+  let centralChunk: ChunkDef;
+  if (forcedCentral) {
+    centralChunk = forcedCentral;
+  } else {
+    const centralPick = nextRange(rng, 0, centralPool.length - 1);
+    rng = centralPick.next;
+    centralChunk = centralPool[centralPick.value]!;
+  }
 
   const corners: readonly { x: number; y: number }[] = [
     { x: 0, y: 0 },
-    { x: 2, y: 0 },
-    { x: 0, y: 2 },
-    { x: 2, y: 2 },
+    { x: lastMacro, y: 0 },
+    { x: 0, y: lastMacro },
+    { x: lastMacro, y: lastMacro },
   ];
   const spawnCornerPick = nextRange(rng, 0, corners.length - 1);
   rng = spawnCornerPick.next;
   const spawnCorner = corners[spawnCornerPick.value]!;
-  const alwaysCorner = { x: 2 - spawnCorner.x, y: 2 - spawnCorner.y };
+  const alwaysCorner = { x: lastMacro - spawnCorner.x, y: lastMacro - spawnCorner.y };
 
-  // Conditional extract placed in one of the other corners or edge chunks adjacent to Always-Open Extract.
+  // Conditional extract placed in one of the other corners or outer edge midpoints adjacent to Always-Open Extract.
   const condCandidates: readonly { x: number; y: number }[] = [
-    { x: 2 - spawnCorner.x, y: spawnCorner.y },
-    { x: spawnCorner.x, y: 2 - spawnCorner.y },
-    { x: alwaysCorner.x, y: 1 },
-    { x: 1, y: alwaysCorner.y },
+    { x: lastMacro - spawnCorner.x, y: spawnCorner.y },
+    { x: spawnCorner.x, y: lastMacro - spawnCorner.y },
+    { x: alwaysCorner.x, y: centerMacro },
+    { x: centerMacro, y: alwaysCorner.y },
   ];
   const condPick = nextRange(rng, 0, condCandidates.length - 1);
   rng = condPick.next;
   const condSlot = condCandidates[condPick.value]!;
 
-  const outerSlots: readonly { x: number; y: number }[] = [
-    { x: 0, y: 0 },
-    { x: 1, y: 0 },
-    { x: 2, y: 0 },
-    { x: 0, y: 1 },
-    { x: 2, y: 1 },
-    { x: 0, y: 2 },
-    { x: 1, y: 2 },
-    { x: 2, y: 2 },
-  ];
+  const outerSlots: Array<{ x: number; y: number }> = [];
+  for (let my = 0; my < MACRO_GRID_SIZE; my++) {
+    for (let mx = 0; mx < MACRO_GRID_SIZE; mx++) {
+      if (mx === centerMacro && my === centerMacro) continue;
+      outerSlots.push({ x: mx, y: my });
+    }
+  }
+
+  // Assign perimeter chunks across all 24 outer slots, minimizing adjacent duplicates
+  const assignedChunkIds = new Map<string, ChunkDef>();
+  let deck: ChunkDef[] = [];
+  const nextChunkFromDeck = (mx: number, my: number): ChunkDef => {
+    if (deck.length === 0) {
+      const sh = shuffleWithRng(perimeterPool, rng);
+      rng = sh.next;
+      deck = sh.list;
+    }
+    const neighborIds = new Set<string>();
+    const dirs: Array<[number, number]> = [
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ];
+    for (const [dx, dy] of dirs) {
+      const n = assignedChunkIds.get(`${mx + dx},${my + dy}`);
+      if (n) neighborIds.add(n.id);
+    }
+    let pickIdx = deck.findIndex((c) => !neighborIds.has(c.id));
+    if (pickIdx < 0) pickIdx = 0;
+    const chosen = deck.splice(pickIdx, 1)[0]!;
+    return chosen;
+  };
+
+  // If testing a specific perimeter chunk, place it near the player's inner approach slot
+  const forcedPerim = forcedId ? perimeterPool.find((c) => c.id === forcedId) : undefined;
+  let forcedSlotKey: string | null = null;
+  if (forcedPerim) {
+    const approachDx = spawnCorner.x < centerMacro ? 1 : -1;
+    const approachDy = spawnCorner.y < centerMacro ? 1 : -1;
+    const fx = spawnCorner.x + approachDx;
+    const fy = spawnCorner.y + approachDy;
+    forcedSlotKey = `${fx},${fy}`;
+    assignedChunkIds.set(forcedSlotKey, forcedPerim);
+  }
 
   const placedChunks: PlacedChunk[] = [];
   const slotMap = new Map<string, PlacedChunk>();
 
-  const centralPlaced: PlacedChunk = { macroX: 1, macroY: 1, chunk: centralChunk, rot: 0 };
+  const centralPlaced: PlacedChunk = {
+    macroX: centerMacro,
+    macroY: centerMacro,
+    chunk: centralChunk,
+    rot: 0,
+  };
   placedChunks.push(centralPlaced);
-  slotMap.set('1,1', centralPlaced);
+  slotMap.set(`${centerMacro},${centerMacro}`, centralPlaced);
 
   for (let i = 0; i < outerSlots.length; i++) {
     const slot = outerSlots[i]!;
+    const key = `${slot.x},${slot.y}`;
     const rotPick = nextRange(rng, 0, 3);
     rng = rotPick.next;
+    const chosenChunk =
+      forcedSlotKey === key && forcedPerim ? forcedPerim : nextChunkFromDeck(slot.x, slot.y);
+    assignedChunkIds.set(key, chosenChunk);
     const placed: PlacedChunk = {
       macroX: slot.x,
       macroY: slot.y,
-      chunk: perimeterChunks[i]!,
+      chunk: chosenChunk,
       rot: rotPick.value as CameraRot,
     };
     placedChunks.push(placed);
-    slotMap.set(`${slot.x},${slot.y}`, placed);
+    slotMap.set(key, placed);
   }
 
   const map = createBaseMap();
@@ -701,8 +740,8 @@ function tryGenerateAttempt(
   );
   if (!alwaysTiles) return null;
 
-  const condOuterX = condSlot.x === 0 ? 1 : condSlot.x === 2 ? MAP_WIDTH - 2 : MAP_WIDTH / 2;
-  const condOuterY = condSlot.y === 0 ? 1 : condSlot.y === 2 ? MAP_HEIGHT - 2 : MAP_HEIGHT / 2;
+  const condOuterX = condSlot.x === 0 ? 1 : condSlot.x === lastMacro ? MAP_WIDTH - 2 : MAP_WIDTH / 2;
+  const condOuterY = condSlot.y === 0 ? 1 : condSlot.y === lastMacro ? MAP_HEIGHT - 2 : MAP_HEIGHT / 2;
   const occupiedForCond = new Set([
     ...containerKeys,
     ...spawnKeys,
@@ -740,11 +779,12 @@ function tryGenerateAttempt(
     ...condTiles.map(posKey),
   ]);
 
-  // Select Power Switch >= 8 Euclidean (and therefore >= 8 Manhattan) tiles from Conditional Extract.
-  const switchAnchorCandidates: Vec3[] = [];
+  // Select Power Switch: prefer >= 12 Euclidean from Conditional Extract on 40x40, fallback >= 8.
+  const preferredSwitchCandidates: Vec3[] = [];
+  const minSwitchCandidates: Vec3[] = [];
   for (let i = 0; i < placedChunks.length; i++) {
     const p = placedChunks[i]!;
-    if (p.macroX === 1 && p.macroY === 1) continue;
+    if (p.macroX === centerMacro && p.macroY === centerMacro) continue;
     if (p.macroX === spawnCorner.x && p.macroY === spawnCorner.y) continue;
     if (p.macroX === condSlot.x && p.macroY === condSlot.y) continue;
     if (!p.chunk.switchAnchor) continue;
@@ -753,21 +793,26 @@ function tryGenerateAttempt(
     if (containerKeys.has(k) || spawnKeys.has(k) || extractKeys.has(k)) continue;
     const tile = map.tiles[wp.z]?.[wp.y]?.[wp.x];
     if (!tile || !tile.walkable || !tile.hasFloor || tile.stairTo) continue;
-    if (minDistSqToTiles(wp, condTiles) >= MIN_SWITCH_TO_EXTRACT_DIST_SQ) {
-      switchAnchorCandidates.push(wp);
+    const distSq = minDistSqToTiles(wp, condTiles);
+    if (distSq >= PREFERRED_SWITCH_TO_EXTRACT_DIST_SQ) {
+      preferredSwitchCandidates.push(wp);
+    } else if (distSq >= MIN_SWITCH_TO_EXTRACT_DIST_SQ) {
+      minSwitchCandidates.push(wp);
     }
   }
 
   let switchPos: Vec3 | null = null;
-  if (switchAnchorCandidates.length > 0) {
-    const shuffledSw = shuffleWithRng(switchAnchorCandidates, rng);
+  const chosenSwitchPool =
+    preferredSwitchCandidates.length > 0 ? preferredSwitchCandidates : minSwitchCandidates;
+  if (chosenSwitchPool.length > 0) {
+    const shuffledSw = shuffleWithRng(chosenSwitchPool, rng);
     rng = shuffledSw.next;
     switchPos = shuffledSw.list[0]!;
   } else {
     const fallbackSw: Vec3[] = [];
     for (let i = 0; i < placedChunks.length; i++) {
       const p = placedChunks[i]!;
-      if (p.macroX === 1 && p.macroY === 1) continue;
+      if (p.macroX === centerMacro && p.macroY === centerMacro) continue;
       if (p.macroX === spawnCorner.x && p.macroY === spawnCorner.y) continue;
       if (p.macroX === condSlot.x && p.macroY === condSlot.y) continue;
       if (p.macroX === alwaysCorner.x && p.macroY === alwaysCorner.y) continue;
@@ -800,7 +845,7 @@ function tryGenerateAttempt(
   };
   const switchKey = posKey(switchPos);
 
-  // Enemy spawns: 1 Boss + 2 Raiders on central 2F landmark, plus 6-8 Scavs across non-spawn perimeter chunks.
+  // Enemy spawns: 1 Boss + zoneDef.raiderCount Raiders on central 2F landmark (2,2), plus scavs spread across perimeter chunks.
   const allBossTemplates = listEnemyTemplatesByArchetype('boss');
   const zoneBossTemplates =
     zoneId === 'bunker'
@@ -816,7 +861,7 @@ function tryGenerateAttempt(
   if (centralChunk.patrolAnchors) {
     for (let i = 0; i < centralChunk.patrolAnchors.length; i++) {
       const anchor = centralChunk.patrolAnchors[i]!;
-      const wp = localToWorld(anchor.localPos, 0, 1, 1);
+      const wp = localToWorld(anchor.localPos, 0, centerMacro, centerMacro);
       const k = posKey(wp);
       if (usedEnemyKeys.has(k)) continue;
       const tile = map.tiles[wp.z]?.[wp.y]?.[wp.x];
@@ -829,7 +874,7 @@ function tryGenerateAttempt(
       const tpl = pool[tplPick.value]!;
 
       const waypoints = (anchor.patrolWaypoints ?? [anchor.localPos])
-        .map((pt) => localToWorld(pt, 0, 1, 1))
+        .map((pt) => localToWorld(pt, 0, centerMacro, centerMacro))
         .filter((pt) => {
           const wt = map.tiles[pt.z]?.[pt.y]?.[pt.x];
           return Boolean(wt && wt.walkable && wt.hasFloor);
@@ -847,18 +892,24 @@ function tryGenerateAttempt(
     }
   }
 
-  const scavCandidates: Array<{ pos: Vec3; waypoints: Vec3[]; chunkId: string }> = [];
+  // Group scav candidates by macro-slot so we place at most 1 scav per sector before allowing duplicates
+  const scavBySlot = new Map<string, Array<{ pos: Vec3; waypoints: Vec3[]; chunkId: string }>>();
   for (let i = 0; i < placedChunks.length; i++) {
     const p = placedChunks[i]!;
-    if (p.macroX === 1 && p.macroY === 1) continue;
+    if (p.macroX === centerMacro && p.macroY === centerMacro) continue;
     if (p.macroX === spawnCorner.x && p.macroY === spawnCorner.y) continue;
     if (!p.chunk.patrolAnchors) continue;
 
+    const slotKey = `${p.macroX},${p.macroY}`;
+    const bucket: Array<{ pos: Vec3; waypoints: Vec3[]; chunkId: string }> = [];
     for (let j = 0; j < p.chunk.patrolAnchors.length; j++) {
       const anchor = p.chunk.patrolAnchors[j]!;
       const wp = localToWorld(anchor.localPos, p.rot, p.macroX, p.macroY);
       const k = posKey(wp);
       if (spawnKeys.has(k) || extractKeys.has(k) || k === switchKey || containerKeys.has(k)) {
+        continue;
+      }
+      if (minDistSqToTiles(wp, spawnTiles) < MIN_SCAV_DIST_FROM_SPAWN_SQ) {
         continue;
       }
       const tile = map.tiles[wp.z]?.[wp.y]?.[wp.x];
@@ -871,11 +922,14 @@ function tryGenerateAttempt(
           return Boolean(wt && wt.walkable && wt.hasFloor);
         });
 
-      scavCandidates.push({
+      bucket.push({
         pos: wp,
         waypoints: waypoints.length > 0 ? waypoints : [wp],
         chunkId: p.chunk.id,
       });
+    }
+    if (bucket.length > 0) {
+      scavBySlot.set(slotKey, bucket);
     }
   }
 
@@ -883,12 +937,24 @@ function tryGenerateAttempt(
   rng = scavCountPick.next;
   const targetScavCount = scavCountPick.value;
 
-  const shuffledScavs = shuffleWithRng(scavCandidates, rng);
-  rng = shuffledScavs.next;
+  const slotKeysShuffled = shuffleWithRng(Array.from(scavBySlot.keys()), rng);
+  rng = slotKeysShuffled.next;
 
+  const firstPassCandidates: Array<{ pos: Vec3; waypoints: Vec3[]; chunkId: string }> = [];
+  const overflowCandidates: Array<{ pos: Vec3; waypoints: Vec3[]; chunkId: string }> = [];
+  for (const sKey of slotKeysShuffled.list) {
+    const shBucket = shuffleWithRng(scavBySlot.get(sKey)!, rng);
+    rng = shBucket.next;
+    firstPassCandidates.push(shBucket.list[0]!);
+    for (let j = 1; j < shBucket.list.length; j++) {
+      overflowCandidates.push(shBucket.list[j]!);
+    }
+  }
+
+  const orderedScavPool = [...firstPassCandidates, ...overflowCandidates];
   let scavsPlaced = 0;
-  for (let i = 0; i < shuffledScavs.list.length && scavsPlaced < targetScavCount; i++) {
-    const cand = shuffledScavs.list[i]!;
+  for (let i = 0; i < orderedScavPool.length && scavsPlaced < targetScavCount; i++) {
+    const cand = orderedScavPool[i]!;
     const k = posKey(cand.pos);
     if (usedEnemyKeys.has(k)) continue;
 
@@ -973,12 +1039,16 @@ function tryGenerateAttempt(
 }
 
 /**
- * Generates a deterministic 24x24x2 raid map by stitching 1 central 2-story Landmark chunk
- * with 8 rotated perimeter POI chunks, validating edge symmetry and 3D BFS reachability.
+ * Generates a deterministic 40x40x2 raid map by stitching 1 central 2-story Landmark chunk
+ * with 24 rotated perimeter POI chunks across a 5x5 macro-grid, validating edge symmetry and 3D BFS reachability.
  */
-export function generateRaidMap(seedStr: string, zoneId: RaidZoneId = 'depot'): GeneratedRaidMap {
+export function generateRaidMap(
+  seedStr: string,
+  zoneId: RaidZoneId = 'depot',
+  options?: GenerateRaidMapOptions
+): GeneratedRaidMap {
   for (let nonce = 0; nonce < MAX_GENERATION_ATTEMPTS; nonce++) {
-    const attempt = tryGenerateAttempt(seedStr, nonce, zoneId);
+    const attempt = tryGenerateAttempt(seedStr, nonce, zoneId, options);
     if (attempt) {
       return attempt;
     }

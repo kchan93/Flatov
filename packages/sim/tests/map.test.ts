@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   CHUNK_SIZE,
   EDGE_DIRS,
+  MACRO_GRID_SIZE,
   MAP_FLOORS,
   MAP_HEIGHT,
   MAP_WIDTH,
+  isWithinNoiseRadius,
 } from '../src/index';
 import {
   ALL_CHUNKS,
@@ -33,9 +35,10 @@ import {
   rotateChunkLocalPos,
   rotateEdgeDir,
   setMirroredEdge,
+  validateChunkDef,
   validateEdgeSymmetry,
 } from '../src/map/index';
-import type { EdgeFeature, MapGrid, Tile, Vec3 } from '../src/index';
+import type { ChunkDef, CustomChunkEntry, EdgeFeature, MapGrid, Tile, Vec3 } from '../src/index';
 
 function makeEmptyTestMap(width = 8, height = 8, floors = 2): MapGrid {
   const tiles: Tile[][][] = [];
@@ -256,8 +259,8 @@ describe('procedural map generation (1000 seeds)', () => {
       const spawnChunkY = Math.floor(spawnTiles[0]!.y / CHUNK_SIZE);
       const alwaysChunkX = Math.floor(alwaysExt!.tiles[0]!.x / CHUNK_SIZE);
       const alwaysChunkY = Math.floor(alwaysExt!.tiles[0]!.y / CHUNK_SIZE);
-      expect(alwaysChunkX).toBe(2 - spawnChunkX);
-      expect(alwaysChunkY).toBe(2 - spawnChunkY);
+      expect(alwaysChunkX).toBe(MACRO_GRID_SIZE - 1 - spawnChunkX);
+      expect(alwaysChunkY).toBe(MACRO_GRID_SIZE - 1 - spawnChunkY);
 
       // Power switch must be >= 8 Euclidean (and therefore >= 8 Manhattan) tiles from Conditional Extract.
       let minEuclidSq = Number.MAX_SAFE_INTEGER;
@@ -271,19 +274,20 @@ describe('procedural map generation (1000 seeds)', () => {
       expect(minEuclidSq).toBeGreaterThanOrEqual(64);
       expect(minManhattan).toBeGreaterThanOrEqual(8);
 
-      // Enemy counts: 1 Boss + 2 Raiders + 6..8 Scavs.
+      // Enemy counts: 1 Boss + 2 Raiders + 8..10 Scavs.
       const bosses = enemySpawns.filter((e) => e.archetype === 'boss');
       const raiders = enemySpawns.filter((e) => e.archetype === 'raider');
       const scavs = enemySpawns.filter((e) => e.archetype === 'scav');
       expect(bosses.length).toBe(1);
       expect(raiders.length).toBe(2);
-      expect(scavs.length).toBeGreaterThanOrEqual(6);
-      expect(scavs.length).toBeLessThanOrEqual(8);
+      expect(scavs.length).toBeGreaterThanOrEqual(8);
+      expect(scavs.length).toBeLessThanOrEqual(10);
 
-      // Boss and Raiders sit on central 2F Landmark chunk (1, 1).
+      // Boss and Raiders sit on central 2F Landmark chunk (2, 2).
+      const centerMacro = Math.floor(MACRO_GRID_SIZE / 2);
       for (const e of [...bosses, ...raiders]) {
-        expect(Math.floor(e.pos.x / CHUNK_SIZE)).toBe(1);
-        expect(Math.floor(e.pos.y / CHUNK_SIZE)).toBe(1);
+        expect(Math.floor(e.pos.x / CHUNK_SIZE)).toBe(centerMacro);
+        expect(Math.floor(e.pos.y / CHUNK_SIZE)).toBe(centerMacro);
       }
 
       // Intel desk exists on z=1 with guaranteed val_intel_folder.
@@ -733,14 +737,14 @@ describe('clinic and bunker zone map generation', () => {
         }
       }
 
-      // Enemy composition: 1 boss, 3 raiders, 5-7 scavs
+      // Enemy composition: 1 boss, 3 raiders, 7-9 scavs
       const bosses = a.enemySpawns.filter((e) => e.archetype === 'boss');
       const raiders = a.enemySpawns.filter((e) => e.archetype === 'raider');
       const scavs = a.enemySpawns.filter((e) => e.archetype === 'scav');
       expect(bosses.length).toBe(1);
       expect(raiders.length).toBe(3);
-      expect(scavs.length).toBeGreaterThanOrEqual(5);
-      expect(scavs.length).toBeLessThanOrEqual(7);
+      expect(scavs.length).toBeGreaterThanOrEqual(7);
+      expect(scavs.length).toBeLessThanOrEqual(9);
     }
   });
 
@@ -785,15 +789,151 @@ describe('clinic and bunker zone map generation', () => {
         expect(reachUnlocked.has(posKey(e.pos))).toBe(true);
       }
 
-      // Enemy composition: 1 boss (boss_bunker_juggernaut), 4 raiders, 5-7 scavs
+      // Enemy composition: 1 boss (boss_bunker_juggernaut), 4 raiders, 7-9 scavs
       const bosses = a.enemySpawns.filter((e) => e.archetype === 'boss');
       const raiders = a.enemySpawns.filter((e) => e.archetype === 'raider');
       const scavs = a.enemySpawns.filter((e) => e.archetype === 'scav');
       expect(bosses.length).toBe(1);
       expect(bosses[0]!.templateId).toBe('boss_bunker_juggernaut');
       expect(raiders.length).toBe(4);
-      expect(scavs.length).toBeGreaterThanOrEqual(5);
-      expect(scavs.length).toBeLessThanOrEqual(7);
+      expect(scavs.length).toBeGreaterThanOrEqual(7);
+      expect(scavs.length).toBeLessThanOrEqual(9);
     }
+  });
+
+  it('localizes unsuppressed rifle noise on 40x40 maps so spawn fights do not alert the central (2,2) boss', () => {
+    const gen = generateRaidMap('NOISE-LOC-40', 'depot');
+    const boss = gen.enemySpawns.find((e) => e.archetype === 'boss');
+    expect(boss).toBeDefined();
+    expect(isWithinNoiseRadius(gen.spawnTiles[0]!, boss!.pos, 14)).toBe(false);
+  });
+
+  it('validateChunkDef rejects non-open outer seam edges, asymmetric interior edges, and broken stairs', () => {
+    const base: ChunkDef = {
+      id: 'test_val',
+      name: 'Test Val',
+      kind: 'yard',
+      width: CHUNK_SIZE,
+      height: CHUNK_SIZE,
+      floors: MAP_FLOORS,
+      tiles: [],
+      edges: [],
+    };
+    expect(validateChunkDef(base, 'perimeter').ok).toBe(true);
+
+    const badSeam: ChunkDef = {
+      ...base,
+      edges: [{ localX: 0, localY: 2, z: 0, dir: 'W', feature: 'wall' }],
+    };
+    const seamRes = validateChunkDef(badSeam, 'perimeter');
+    expect(seamRes.ok).toBe(false);
+    expect(seamRes.errors.some((e) => e.toLowerCase().includes('outer seam'))).toBe(true);
+
+    const badAsym: ChunkDef = {
+      ...base,
+      edges: [{ localX: 3, localY: 3, z: 0, dir: 'E', feature: 'wall' }],
+    };
+    const asymRes = validateChunkDef(badAsym, 'perimeter');
+    expect(asymRes.ok).toBe(false);
+    expect(asymRes.errors.some((e) => e.toLowerCase().includes('asymmetric'))).toBe(true);
+
+    const badStair: ChunkDef = {
+      ...base,
+      tiles: [
+        {
+          localPos: { x: 2, y: 2, z: 0 },
+          walkable: true,
+          hasFloor: true,
+          surface: 'metal',
+          stairToLocal: { x: 2, y: 2, z: 1 },
+        },
+        {
+          localPos: { x: 2, y: 2, z: 1 },
+          walkable: true,
+          hasFloor: true,
+          surface: 'metal',
+        },
+      ],
+    };
+    const stairRes = validateChunkDef(badStair, 'perimeter');
+    expect(stairRes.ok).toBe(false);
+    expect(stairRes.errors.some((e) => e.toLowerCase().includes('reciprocal'))).toBe(true);
+  });
+
+  it('generateRaidMap honors custom chunk override, addition, and forceIncludeChunkId', () => {
+    const markerRoom = 'CUSTOM_TEST_MARKER_ROOM';
+    const overrideBase = JSON.parse(JSON.stringify(CENTRAL_CHUNKS[0]!)) as ChunkDef;
+    overrideBase.tiles = [
+      ...(overrideBase.tiles ?? []),
+      {
+        localPos: { x: 3, y: 3, z: 0 },
+        walkable: true,
+        hasFloor: true,
+        surface: 'concrete',
+        roomLabel: markerRoom,
+      },
+    ];
+    const overrideEntry: CustomChunkEntry = {
+      chunk: overrideBase,
+      zones: ['depot'],
+      role: 'central',
+      enabled: true,
+    };
+    const genOverride = generateRaidMap('CUSTOM-OV-1', 'depot', {
+      customChunks: [overrideEntry],
+      forceIncludeChunkId: overrideBase.id,
+    });
+    let foundOverrideRoom = false;
+    for (let y = 0; y < genOverride.map.height; y++) {
+      for (let x = 0; x < genOverride.map.width; x++) {
+        if (genOverride.map.tiles[0]![y]![x]!.roomLabel === markerRoom) {
+          foundOverrideRoom = true;
+        }
+      }
+    }
+    expect(foundOverrideRoom).toBe(true);
+
+    const addedRoom = 'CUSTOM_PERIMETER_POI_ROOM';
+    const addedChunk: ChunkDef = {
+      id: 'custom_test_poi',
+      name: 'Custom Test POI',
+      kind: 'yard',
+      width: CHUNK_SIZE,
+      height: CHUNK_SIZE,
+      floors: MAP_FLOORS,
+      tiles: [
+        {
+          localPos: { x: 4, y: 4, z: 0 },
+          walkable: true,
+          hasFloor: true,
+          surface: 'concrete',
+          roomLabel: addedRoom,
+        },
+      ],
+      edges: [],
+      containerAnchors: [
+        { localPos: { x: 3, y: 3, z: 0 }, kind: 'crate', label: 'Custom Studio Crate', lootTier: 2 },
+      ],
+    };
+    const addedEntry: CustomChunkEntry = {
+      chunk: addedChunk,
+      zones: ['depot'],
+      role: 'perimeter',
+      enabled: true,
+    };
+    const genAdded = generateRaidMap('CUSTOM-ADD-1', 'depot', {
+      customChunks: [addedEntry],
+      forceIncludeChunkId: addedChunk.id,
+    });
+    let foundAddedRoom = false;
+    for (let y = 0; y < genAdded.map.height; y++) {
+      for (let x = 0; x < genAdded.map.width; x++) {
+        if (genAdded.map.tiles[0]![y]![x]!.roomLabel === addedRoom) {
+          foundAddedRoom = true;
+        }
+      }
+    }
+    expect(foundAddedRoom).toBe(true);
+    expect(validateEdgeSymmetry(genAdded.map).ok).toBe(true);
   });
 });

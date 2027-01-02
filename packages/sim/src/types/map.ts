@@ -1,11 +1,12 @@
-import type { EdgeDir, EntityId, FloorIndex, ItemDefId, Vec3 } from './common';
+import type { EdgeDir, EntityId, FloorIndex, ItemDefId, RaidZoneId, Vec3 } from './common';
 import type { ItemInstance } from './items';
 import type { EnemyArchetype } from './unit';
 
-export const MAP_WIDTH = 24;
-export const MAP_HEIGHT = 24;
-export const MAP_FLOORS = 2;
+export const MACRO_GRID_SIZE = 5;
 export const CHUNK_SIZE = 8;
+export const MAP_WIDTH = MACRO_GRID_SIZE * CHUNK_SIZE;
+export const MAP_HEIGHT = MACRO_GRID_SIZE * CHUNK_SIZE;
+export const MAP_FLOORS = 2;
 
 export type EdgeFeature =
   | 'open'
@@ -172,4 +173,18 @@ export interface ChunkDef {
   patrolAnchors?: ChunkPatrolAnchor[];
   bossAnchor?: Vec3;
   tags?: string[];
+}
+
+export type ChunkSlotRole = 'central' | 'perimeter';
+
+export interface CustomChunkEntry {
+  chunk: ChunkDef;
+  zones: RaidZoneId[];
+  role: ChunkSlotRole;
+  enabled: boolean;
+}
+
+export interface GenerateRaidMapOptions {
+  customChunks?: readonly CustomChunkEntry[];
+  forceIncludeChunkId?: string;
 }

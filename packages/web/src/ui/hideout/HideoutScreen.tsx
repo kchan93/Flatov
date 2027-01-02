@@ -8,6 +8,7 @@ import {
 import type {
   CampaignState,
   Credits,
+  CustomChunkEntry,
   EntityId,
   EquipmentSlot,
   HideoutStationId,
@@ -21,10 +22,11 @@ import type {
   RaidZoneId,
 } from '@flatov/sim';
 import { ArmoryWorkspace } from './ArmoryWorkspace';
+import { ChunkEditorPanel } from './ChunkEditorPanel';
 import { HideoutOpsPanel } from './HideoutOpsPanel';
 import { TraderPanel } from './TraderPanel';
 
-export type HideoutTab = 'armory' | 'trader' | 'hideout';
+export type HideoutTab = 'armory' | 'trader' | 'hideout' | 'editor';
 
 export interface HideoutScreenProps {
   campaign: CampaignState;
@@ -76,6 +78,11 @@ export interface HideoutScreenProps {
   onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onClaimEmergencyGrant: () => void;
   onResetCampaign?: () => void;
+  customChunks?: CustomChunkEntry[];
+  onSaveCustomChunk?: (entry: CustomChunkEntry) => void;
+  onDeleteCustomChunk?: (chunkId: string) => void;
+  onImportCustomChunks?: (entries: CustomChunkEntry[]) => void;
+  onTestChunkInRaid?: (entry: CustomChunkEntry, zoneId: RaidZoneId) => void;
 }
 
 export const HideoutScreen: React.FC<HideoutScreenProps> = ({
@@ -118,6 +125,11 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onSelectPerk,
   onClaimEmergencyGrant,
   onResetCampaign,
+  customChunks = [],
+  onSaveCustomChunk,
+  onDeleteCustomChunk,
+  onImportCustomChunks,
+  onTestChunkInRaid,
 }) => {
   const [activeTab, setActiveTab] = useState<HideoutTab>('armory');
   const [selectedOperatorId, setSelectedOperatorId] = useState<EntityId>(
@@ -357,6 +369,20 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
         >
           Hideout &amp; Ops ({totalHideoutLevel}/12)
         </button>
+        <button
+          type="button"
+          role="tab"
+          className={`hideout-tab${activeTab === 'editor' ? ' active' : ''}`}
+          aria-selected={activeTab === 'editor'}
+          onClick={() => setActiveTab('editor')}
+        >
+          Map Studio
+          {customChunks.length > 0 && (
+            <span className="tac-pill tac-pill-cyan" style={{ marginLeft: 6 }}>
+              {customChunks.length}
+            </span>
+          )}
+        </button>
       </nav>
 
       <main className="hideout-main">
@@ -409,6 +435,17 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             campaign={campaign}
             onUpgradeHideout={(stationId, useSalvage) => onUpgradeHideout?.(stationId, useSalvage)}
             onCraftItem={(recipeId) => onCraftItem?.(recipeId)}
+          />
+        )}
+
+        {activeTab === 'editor' && (
+          <ChunkEditorPanel
+            customChunks={customChunks}
+            activeZoneId={campaign.selectedZoneId ?? 'depot'}
+            onSaveCustomChunk={onSaveCustomChunk ?? (() => {})}
+            onDeleteCustomChunk={onDeleteCustomChunk ?? (() => {})}
+            onImportCustomChunks={onImportCustomChunks ?? (() => {})}
+            onTestChunkInRaid={onTestChunkInRaid ?? (() => {})}
           />
         )}
       </main>

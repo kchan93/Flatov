@@ -30,8 +30,8 @@ export const RAID_ZONE_DEFS: Readonly<Record<RaidZoneId, RaidZoneDef>> = Object.
     conditionalExtractName: 'Powered Freight Lift',
     powerSwitchLabel: 'Substation Power Switch',
     raiderCount: 2,
-    scavMin: 6,
-    scavMax: 8,
+    scavMin: 8,
+    scavMax: 10,
   },
   clinic: {
     id: 'clinic',
@@ -46,8 +46,8 @@ export const RAID_ZONE_DEFS: Readonly<Record<RaidZoneId, RaidZoneDef>> = Object.
     conditionalExtractName: 'Powered Bio-Airlock',
     powerSwitchLabel: 'Generator Breaker Switch',
     raiderCount: 3,
-    scavMin: 5,
-    scavMax: 7,
+    scavMin: 7,
+    scavMax: 9,
   },
   bunker: {
     id: 'bunker',
@@ -62,8 +62,8 @@ export const RAID_ZONE_DEFS: Readonly<Record<RaidZoneId, RaidZoneDef>> = Object.
     conditionalExtractName: 'Powered Blast Elevator',
     powerSwitchLabel: 'Auxiliary Reactor Switch',
     raiderCount: 4,
-    scavMin: 5,
-    scavMax: 7,
+    scavMin: 7,
+    scavMax: 9,
   },
 });
 
