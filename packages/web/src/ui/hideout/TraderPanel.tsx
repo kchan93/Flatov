@@ -44,6 +44,8 @@ type TraderBuyFilter =
   | 'throwable'
   | 'key';
 
+type TraderSellFilter = TraderBuyFilter | 'valuable';
+
 export interface TraderPanelProps {
   campaign: CampaignState;
   getSellPrice?: (item: ItemInstance) => Credits;
@@ -63,6 +65,20 @@ export interface TraderPanelProps {
 
 const BUY_TABS: readonly { id: TraderBuyFilter; label: string }[] = [
   { id: 'all', label: 'All' },
+  { id: 'weapon', label: 'Weapons' },
+  { id: 'armor', label: 'Armor' },
+  { id: 'gear', label: 'Rigs & Packs' },
+  { id: 'ammo', label: 'Ammo' },
+  { id: 'magazine', label: 'Mags' },
+  { id: 'mod', label: 'Mods' },
+  { id: 'med', label: 'Meds' },
+  { id: 'throwable', label: 'Grenades' },
+  { id: 'key', label: 'Keys' },
+];
+
+const SELL_TABS: readonly { id: TraderSellFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'valuable', label: 'Valuables' },
   { id: 'weapon', label: 'Weapons' },
   { id: 'armor', label: 'Armor' },
   { id: 'gear', label: 'Rigs & Packs' },
@@ -173,7 +189,7 @@ function formatObjectiveCta(kind: ContractObjectiveKind | undefined): string {
   }
 }
 
-function matchesOfferTab(cat: ItemCategory, tab: TraderBuyFilter): boolean {
+function matchesOfferTab(cat: ItemCategory, tab: TraderSellFilter): boolean {
   if (tab === 'all') return true;
   if (tab === 'armor') return cat === 'armor' || cat === 'helmet';
   if (tab === 'gear') return cat === 'rig' || cat === 'backpack';
@@ -197,6 +213,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
   onClaimContract,
 }) => {
   const [buyFilter, setBuyFilter] = useState<TraderBuyFilter>('all');
+  const [sellFilter, setSellFilter] = useState<TraderSellFilter>('all');
   const [marketMode, setMarketMode] = useState<'buy' | 'sell'>('buy');
 
   const traderRep = Math.max(0, Math.trunc(campaign.traderRep ?? 0));
@@ -223,6 +240,40 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
         return aReq - bReq;
       });
   }, [campaign.traderOffers, buyFilter, loyaltyLevel]);
+
+  const sellTabCounts = useMemo(() => {
+    const counts: Record<TraderSellFilter, number> = {
+      all: 0,
+      valuable: 0,
+      weapon: 0,
+      armor: 0,
+      gear: 0,
+      ammo: 0,
+      magazine: 0,
+      mod: 0,
+      med: 0,
+      throwable: 0,
+      key: 0,
+    };
+    for (const item of campaign.stash) {
+      const def = getItemDef(item.defId);
+      if (!def) continue;
+      for (const tab of SELL_TABS) {
+        if (matchesOfferTab(def.category, tab.id)) {
+          counts[tab.id] += 1;
+        }
+      }
+    }
+    return counts;
+  }, [campaign.stash]);
+
+  const filteredStash = useMemo(() => {
+    if (sellFilter === 'all') return campaign.stash;
+    return campaign.stash.filter((item) => {
+      const def = getItemDef(item.defId);
+      return def !== undefined && matchesOfferTab(def.category, sellFilter);
+    });
+  }, [campaign.stash, sellFilter]);
 
   const damagedStashArmor = useMemo(() => {
     return campaign.stash.filter((item) => getArmorItemRepairCost(item) > 0);
@@ -283,7 +334,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
             </button>
           </div>
 
-          {marketMode === 'buy' && (
+          {marketMode === 'buy' ? (
             <div className="filter-pills" role="group" aria-label="Trader category tabs">
               {BUY_TABS.map((tab) => (
                 <button
@@ -296,6 +347,23 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                   {tab.label}
                 </button>
               ))}
+            </div>
+          ) : (
+            <div className="filter-pills" role="group" aria-label="Sell stash category tabs">
+              {SELL_TABS.map((tab) => {
+                const count = sellTabCounts[tab.id];
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`tac-btn tac-btn-sm${sellFilter === tab.id ? ' tac-btn-active' : ''}`}
+                    aria-pressed={sellFilter === tab.id}
+                    onClick={() => setSellFilter(tab.id)}
+                  >
+                    {tab.label}{count > 0 ? ` (${count})` : ''}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -432,9 +500,13 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
           </div>
         ) : campaign.stash.length === 0 ? (
           <div className="tac-empty">Stash is empty. Nothing to sell.</div>
+        ) : filteredStash.length === 0 ? (
+          <div className="tac-empty">
+            No {SELL_TABS.find((t) => t.id === sellFilter)?.label.toLowerCase() ?? 'matching'} items in stash.
+          </div>
         ) : (
           <div className="trader-offer-list">
-            {campaign.stash.map((item) => {
+            {filteredStash.map((item) => {
               const def = getItemDef(item.defId);
               if (!def) return null;
               const sellValue = getSellPrice(item);
