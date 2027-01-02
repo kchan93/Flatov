@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type {
   CameraRot,
   EdgeDir,
@@ -21,8 +21,10 @@ import { CombatLog } from './CombatLog';
 import type { CombatLogEntry } from './combatLogHelpers';
 import { LimbDoll } from './LimbDoll';
 import { LootDrawer } from './LootDrawer';
+import { RaidHelpModal } from './RaidHelpModal';
 import { ShotPreviewCard } from './ShotPreviewCard';
 import { SquadStrip } from './SquadStrip';
+import { TacticalMinimap } from './TacticalMinimap';
 import { TopBar } from './TopBar';
 import type { FloorViewMode } from './TopBar';
 
@@ -33,6 +35,8 @@ export interface RaidHUDProps {
   floorMode: FloorViewMode;
   cameraRot: CameraRot;
   muted: boolean;
+  sfxVolume?: number;
+  ambientVolume?: number;
   isAnimating: boolean;
   sprintMode: boolean;
   selectedFireMode: FireMode;
@@ -47,7 +51,10 @@ export interface RaidHUDProps {
   activeContainerId: EntityId | null;
   onSetFloorMode: (mode: FloorViewMode) => void;
   onRotateCamera: (delta: -1 | 1) => void;
+  onCenterCamera?: (pos: Vec3) => void;
   onToggleMute: () => void;
+  onSetSfxVolume?: (volume: number) => void;
+  onSetAmbientVolume?: (volume: number) => void;
   onFastForward?: () => void;
   onSelectOperator: (operatorId: EntityId) => void;
   onToggleSprint: (sprint: boolean) => void;
@@ -95,6 +102,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   floorMode,
   cameraRot,
   muted,
+  sfxVolume,
+  ambientVolume,
   isAnimating,
   sprintMode,
   selectedFireMode,
@@ -109,7 +118,10 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   activeContainerId,
   onSetFloorMode,
   onRotateCamera,
+  onCenterCamera,
   onToggleMute,
+  onSetSfxVolume,
+  onSetAmbientVolume,
   onFastForward,
   onSelectOperator,
   onToggleSprint,
@@ -145,6 +157,33 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
   const [selectedMedLimb, setSelectedMedLimb] = useState<LimbZone | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(true);
   const [mobileTab, setMobileTab] = useState<MobileDrawerTab>('actions');
+  const [minimapCollapsed, setMinimapCollapsed] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= 760
+  );
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        setMinimapCollapsed((prev) => !prev);
+      } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
+        setHelpOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && helpOpen) {
+        e.stopPropagation();
+        setHelpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [helpOpen]);
 
   const activeOp =
     raidState.operators.find((op) => op.id === raidState.activeOperatorId) ??
@@ -234,19 +273,32 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           floorMode={floorMode}
           cameraRot={cameraRot}
           muted={muted}
+          sfxVolume={sfxVolume}
+          ambientVolume={ambientVolume}
           isAnimating={isAnimating}
           raidOver={raidState.raidOver}
           phaseLabel={phaseLabel}
           onSetFloorMode={onSetFloorMode}
           onRotateCamera={onRotateCamera}
           onToggleMute={onToggleMute}
+          onSetSfxVolume={onSetSfxVolume}
+          onSetAmbientVolume={onSetAmbientVolume}
+          onOpenHelp={() => setHelpOpen(true)}
           onFastForward={onFastForward}
           onEndRaidEarly={onEndRaidEarly}
         />
       </div>
 
-      {/* Top-Left Combat Log */}
+      {/* Top-Left Tactical Minimap + Combat Log */}
       <div className="raid-hud-top-left">
+        <TacticalMinimap
+          raidState={raidState}
+          floorMode={floorMode}
+          cameraRot={cameraRot}
+          collapsed={minimapCollapsed}
+          onToggleCollapse={() => setMinimapCollapsed((prev) => !prev)}
+          onCenterCamera={(pos) => onCenterCamera?.(pos)}
+        />
         <CombatLog entries={combatLog} />
       </div>
 
@@ -439,6 +491,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           </div>
         )}
       </section>
+
+      <RaidHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </div>
   );
 };

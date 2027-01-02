@@ -47,6 +47,13 @@ function isFloorViewMode(value: unknown): value is FloorViewMode {
   return value === 'F1' || value === 'F2' || value === 'AUTO';
 }
 
+function sanitizeUnitVolume(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(0, Math.min(1, value));
+}
+
 function sanitizeSettings(raw: unknown): GameSettings {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_GAME_SETTINGS };
@@ -54,6 +61,8 @@ function sanitizeSettings(raw: unknown): GameSettings {
   const obj = raw as Record<string, unknown>;
   return {
     muted: typeof obj.muted === 'boolean' ? obj.muted : DEFAULT_GAME_SETTINGS.muted,
+    sfxVolume: sanitizeUnitVolume(obj.sfxVolume, DEFAULT_GAME_SETTINGS.sfxVolume),
+    ambientVolume: sanitizeUnitVolume(obj.ambientVolume, DEFAULT_GAME_SETTINGS.ambientVolume),
     cameraRot: isCameraRot(obj.cameraRot) ? obj.cameraRot : DEFAULT_GAME_SETTINGS.cameraRot,
     floorMode: isFloorViewMode(obj.floorMode) ? obj.floorMode : DEFAULT_GAME_SETTINGS.floorMode,
   };

@@ -10,6 +10,7 @@ import type {
   OperatorRole,
   TileSurface,
   Vec2,
+  WeaponClass,
 } from '@flatov/sim';
 import {
   HIGH_COVER_HEIGHT_PX,
@@ -213,7 +214,9 @@ export function buildTileDiamond(
   g: Graphics,
   surface: TileSurface,
   thickness = TILE_SLAB_THICKNESS_PX,
-  ghostOnly = false
+  ghostOnly = false,
+  tileX = 0,
+  tileY = 0
 ): Graphics {
   const pal = getSurfacePalette(surface);
   const diamond = getTileDiamondVertices(0, 0);
@@ -237,13 +240,32 @@ export function buildTileDiamond(
     .fill({ color: pal.top })
     .stroke({ width: 1, color: pal.edge, alpha: 0.65 });
 
-  // Subtle surface grain / grate detail
+  // Crisp top-left bevel highlight for isometric readability
+  g.moveTo(-HALF_W + 1, 0)
+    .lineTo(0, -HALF_H + 1)
+    .lineTo(HALF_W - 1, 0)
+    .stroke({ width: 1, color: 0xe2e8f0, alpha: 0.22 });
+
+  const h = Math.abs((tileX * 73856093) ^ (tileY * 19349663)) % 100;
+  const ox = ((h % 11) - 5) * 1.4;
+  const oy = (((Math.floor(h / 11)) % 7) - 3) * 1.1;
+
+  // Subtle surface grain / grate / micro-detail
   if (surface === 'metal') {
     for (let i = -2; i <= 2; i += 2) {
       const off = i * 5;
       g.moveTo(-HALF_W * 0.45 + off, off * 0.5)
         .lineTo(HALF_W * 0.45 + off * 0.2, -HALF_H * 0.4 + off * 0.5)
         .stroke({ width: 1, color: pal.accent ?? 0x1e293b, alpha: 0.55 });
+    }
+    const rivets: Array<[number, number]> = [
+      [0, -HALF_H + 4],
+      [HALF_W - 9, 0],
+      [0, HALF_H - 4],
+      [-HALF_W + 9, 0],
+    ];
+    for (const [rx, ry] of rivets) {
+      g.circle(rx, ry, 1.1).fill({ color: 0x94a3b8, alpha: 0.36 });
     }
   } else if (surface === 'wood') {
     g.moveTo(-HALF_W * 0.5, -HALF_H * 0.15)
@@ -259,6 +281,42 @@ export function buildTileDiamond(
     g.moveTo(HALF_W * 0.5, -HALF_H * 0.5)
       .lineTo(-HALF_W * 0.5, HALF_H * 0.5)
       .stroke({ width: 1, color: pal.left, alpha: 0.35 });
+  } else if (surface === 'asphalt' && h < 55) {
+    g.moveTo(ox - 5, oy - 2)
+      .lineTo(ox + 1, oy + 1)
+      .lineTo(ox + 6, oy - 1)
+      .stroke({ width: 1, color: 0x0f172a, alpha: 0.35 });
+    g.circle(ox - 8, oy + 3, 1).fill({ color: 0x64748b, alpha: 0.28 });
+    g.circle(ox + 7, oy + 2, 0.9).fill({ color: 0x111827, alpha: 0.35 });
+  } else if (surface === 'concrete') {
+    if (h % 2 === 0) {
+      g.moveTo(-HALF_W * 0.45, HALF_H * 0.25)
+        .lineTo(HALF_W * 0.45, -HALF_H * 0.25)
+        .stroke({ width: 1, color: pal.left, alpha: 0.28 });
+    }
+    if (h < 60) {
+      g.circle(ox, oy, 1.1).fill({ color: 0x94a3b8, alpha: 0.24 });
+      g.circle(ox + 6, oy - 3, 0.9).fill({ color: pal.left, alpha: 0.3 });
+    }
+  } else if (surface === 'grass') {
+    const tufts: Array<[number, number, number]> = [
+      [ox - 4, oy + 1, 0x4b6e4e],
+      [ox + 5, oy - 2, 0x223325],
+      [-ox * 0.6, -oy * 0.6, 0x4b6e4e],
+    ];
+    for (const [tx, ty, col] of tufts) {
+      g.moveTo(tx, ty + 2)
+        .lineTo(tx - 1.5, ty - 2)
+        .moveTo(tx, ty + 2)
+        .lineTo(tx + 1.8, ty - 1.5)
+        .stroke({ width: 1, color: col, alpha: 0.38 });
+    }
+  } else if (surface === 'dirt') {
+    g.circle(ox - 5, oy + 1, 1.2).fill({ color: 0x6b5a45, alpha: 0.36 });
+    g.circle(ox + 4, oy - 2, 1.0).fill({ color: 0x2f261d, alpha: 0.36 });
+    if (h < 50) {
+      g.circle(-ox * 0.5, oy + 3, 0.9).fill({ color: 0x6b5a45, alpha: 0.28 });
+    }
   }
 
   return g;
@@ -626,6 +684,10 @@ export interface UnitTokenOptions {
   isSuppressed?: boolean;
   overwatchActive: boolean;
   badgeText: string;
+  hasArmor?: boolean;
+  hasHelmet?: boolean;
+  hasBackpack?: boolean;
+  weaponClass?: WeaponClass;
 }
 
 export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
@@ -686,29 +748,96 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
       .stroke({ width: 1.2, color: 0x0b0f14, alpha: 0.95 });
   }
 
-  // Body capsule silhouette
   const bodyH = opts.isBoss ? 25 : 21;
-  g.roundRect(-8, -bodyH, 16, bodyH, 5)
+
+  // Rear backpack peeking opposite the facing vector
+  if (opts.hasBackpack) {
+    const bx = -ux * 7;
+    const by = -bodyH + 10 - uy * 3;
+    g.roundRect(bx - 5, by - 5.5, 10, 11, 2.5)
+      .fill({ color: 0x334155 })
+      .stroke({ width: 1.1, color: 0x0b0f14 });
+    g.moveTo(bx - 3, by - 1)
+      .lineTo(bx + 3, by - 1)
+      .stroke({ width: 1, color: 0x64748b, alpha: 0.85 });
+  }
+
+  // Tactical boots stance at base of body capsule
+  g.roundRect(-6.5, -3.5, 5, 4.5, 1.5)
+    .fill({ color: 0x0f172a })
+    .stroke({ width: 0.9, color: 0x334155 });
+  g.roundRect(1.5, -3.5, 5, 4.5, 1.5)
+    .fill({ color: 0x0f172a })
+    .stroke({ width: 0.9, color: 0x334155 });
+
+  // Body capsule silhouette
+  g.roundRect(-8, -bodyH, 16, bodyH - 1.5, 5)
     .fill({ color: 0x161d26 })
     .stroke({ width: 1.5, color });
+
+  // Armored shoulder pads & plate carrier accent
+  if (opts.hasArmor || opts.isBoss) {
+    g.roundRect(-9.5, -bodyH + 4, 19, 6, 2.5)
+      .fill({ color: opts.isBoss ? 0x3b1a23 : 0x263342 })
+      .stroke({ width: 1.2, color: opts.isBoss ? PALETTE.overlay.bossCrown : color });
+  }
+
   // Vest / chest plate accent
   g.roundRect(-6.5, -bodyH + 7, 13, 10, 2).fill({ color, alpha: 0.82 });
+  if (opts.hasArmor || opts.isBoss) {
+    g.moveTo(-4.5, -bodyH + 11.5)
+      .lineTo(4.5, -bodyH + 11.5)
+      .stroke({ width: 1.4, color: 0xe2e8f0, alpha: 0.55 });
+  }
+
   // Head / helmet circle
-  g.circle(0, -bodyH - 4, opts.isBoss ? 6.2 : 5.4)
+  const headY = -bodyH - 4;
+  const headR = opts.isBoss ? 6.2 : 5.4;
+  g.circle(0, headY, headR)
     .fill({ color: opts.isBoss ? 0x261219 : 0x24303e })
     .stroke({ width: 1.6, color: opts.isBoss ? PALETTE.overlay.bossCrown : color });
 
-  // True 2D directional weapon barrel aligned with facing vector
+  // Tactical helmet dome & visor glint facing direction
+  if (opts.hasHelmet || opts.isBoss) {
+    g.poly([
+      -headR - 0.8,
+      headY - 1,
+      -headR + 0.5,
+      headY - headR - 0.8,
+      headR - 0.5,
+      headY - headR - 0.8,
+      headR + 0.8,
+      headY - 1,
+    ])
+      .fill({ color: opts.isBoss ? 0x451822 : 0x334155 })
+      .stroke({ width: 1.1, color: opts.isBoss ? PALETTE.overlay.bossCrown : color });
+    const vx = ux * 3.2;
+    const vy = headY + 0.5 + uy * 1.4;
+    g.ellipse(vx, vy, 2.5, 1.3).fill({ color: opts.isBoss ? 0xfbbf24 : 0x7dd3fc, alpha: 0.82 });
+  }
+
+  // True 2D directional weapon barrel aligned with facing vector & weapon class
+  const wClass = opts.weaponClass ?? 'ar';
+  const barrelLen = wClass === 'dmr' ? 19 : wClass === 'smg' ? 12 : wClass === 'shotgun' ? 15.5 : 15.5;
+  const barrelOuterW = wClass === 'shotgun' ? 3.4 : 2.8;
+  const barrelInnerW = wClass === 'shotgun' ? 1.9 : 1.5;
   const wStartX = ux * 3;
   const wStartY = -bodyH + 10 + uy * 1.5;
-  const wEndX = ux * 15;
-  const wEndY = -bodyH + 10 + uy * 7.5;
+  const wEndX = ux * barrelLen;
+  const wEndY = -bodyH + 10 + uy * (barrelLen * 0.5);
   g.moveTo(wStartX, wStartY)
     .lineTo(wEndX, wEndY)
-    .stroke({ width: 2.8, color: 0x0f172a, cap: 'round' });
+    .stroke({ width: barrelOuterW, color: 0x0f172a, cap: 'round' });
   g.moveTo(wStartX, wStartY)
     .lineTo(wEndX * 0.95, wEndY + (wStartY - wEndY) * 0.05)
-    .stroke({ width: 1.5, color: 0xe2e8f0, cap: 'round' });
+    .stroke({ width: barrelInnerW, color: 0xe2e8f0, cap: 'round' });
+  if (wClass === 'dmr') {
+    const ox = (wStartX + wEndX) * 0.48;
+    const oy = (wStartY + wEndY) * 0.48 - 1.8;
+    g.circle(ox, oy, 1.7)
+      .fill({ color: 0x0f172a })
+      .stroke({ width: 0.9, color: 0x38bdf8 });
+  }
 
   // Boss chevron crown
   if (opts.isBoss) {

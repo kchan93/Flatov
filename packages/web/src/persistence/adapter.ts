@@ -3,12 +3,16 @@ import type { FloorViewMode } from '../engine/projection';
 
 export interface GameSettings {
   muted: boolean;
+  sfxVolume: number;
+  ambientVolume: number;
   cameraRot: CameraRot;
   floorMode: FloorViewMode;
 }
 
 export const DEFAULT_GAME_SETTINGS: GameSettings = {
   muted: false,
+  sfxVolume: 0.8,
+  ambientVolume: 0.35,
   cameraRot: 0,
   floorMode: 'AUTO',
 };

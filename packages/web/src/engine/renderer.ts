@@ -1,5 +1,5 @@
 import { Application, Container, Graphics, Text } from 'pixi.js';
-import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, canEnemySeePos, getRoleDef } from '@flatov/sim';
+import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, canEnemySeePos, getRoleDef, getWeaponDef } from '@flatov/sim';
 import type {
   CameraRot,
   CoverLevel,
@@ -700,7 +700,7 @@ export class FlatovRenderer {
         const pt = worldToScreen(tile.pos, w, h, this.cameraRot);
 
         const tileG = new Graphics();
-        buildTileDiamond(tileG, tile.surface, ghostOnly ? 2 : 6, ghostOnly);
+        buildTileDiamond(tileG, tile.surface, ghostOnly ? 2 : 6, ghostOnly, x, y);
         tileG.position.set(pt.sx, pt.sy);
         tileItems.push({
           sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, 0),
@@ -873,6 +873,7 @@ export class FlatovRenderer {
 
     const tokenG = new Graphics();
     const baseBadge = getUnitBadgeText(unit);
+    const weaponDef = unit.loadout.weapon ? getWeaponDef(unit.loadout.weapon.defId) : undefined;
     const label = buildUnitToken(tokenG, {
       isOperator,
       role: isOperator ? (unit as OperatorState).role : undefined,
@@ -891,6 +892,10 @@ export class FlatovRenderer {
       isSuppressed: Math.max(0, Math.trunc(unit.suppressedTurns ?? 0)) > 0,
       overwatchActive: unit.overwatch.active,
       badgeText: floorTag ? `${floorTag}·${baseBadge}` : baseBadge,
+      hasArmor: Boolean(unit.loadout.vest),
+      hasHelmet: Boolean(unit.loadout.helmet),
+      hasBackpack: Boolean(unit.loadout.backpack),
+      weaponClass: weaponDef?.weaponClass,
     });
 
     const flashOverlay = new Graphics();
@@ -1086,12 +1091,21 @@ export class FlatovRenderer {
         for (const tile of cloud.tiles) {
           if (toFloorIndex(tile.z) !== z) continue;
           const pt = worldToScreen(tile, w, h, this.cameraRot);
+          const sh = Math.abs((tile.x * 374761393) ^ (tile.y * 668265263)) % 100;
+          const ox = ((sh % 9) - 4) * 1.3;
+          const oy = (((Math.floor(sh / 9)) % 7) - 3) * 0.9;
           g.poly(getTileDiamondVertices(pt.sx, pt.sy))
-            .fill({ color: 0xcbd5e1, alpha: 0.42 })
-            .stroke({ width: 1, color: 0xe2e8f0, alpha: 0.4 });
-          g.circle(pt.sx - 8, pt.sy - 8, 12).fill({ color: 0xe2e8f0, alpha: 0.34 });
-          g.circle(pt.sx + 7, pt.sy - 5, 11).fill({ color: 0x94a3b8, alpha: 0.32 });
-          g.circle(pt.sx, pt.sy - 14, 10).fill({ color: 0xf1f5f9, alpha: 0.28 });
+            .fill({ color: 0xcbd5e1, alpha: 0.34 })
+            .stroke({ width: 1, color: 0xe2e8f0, alpha: 0.32 });
+          // Soft ground shadow
+          g.ellipse(pt.sx + ox * 0.4, pt.sy + 2, 18, 9).fill({ color: 0x475569, alpha: 0.28 });
+          // Mid billowing lobes
+          g.circle(pt.sx - 10 + ox * 0.6, pt.sy - 7 + oy, 14).fill({ color: 0x94a3b8, alpha: 0.34 });
+          g.circle(pt.sx + 9 - ox * 0.4, pt.sy - 6 - oy * 0.5, 13).fill({ color: 0xcbd5e1, alpha: 0.36 });
+          g.circle(pt.sx + ox * 0.5, pt.sy - 12 + oy * 0.4, 13).fill({ color: 0xcbd5e1, alpha: 0.34 });
+          // Bright drifting top highlights
+          g.circle(pt.sx - 4 + ox * 0.7, pt.sy - 16 - oy * 0.3, 10.5).fill({ color: 0xf1f5f9, alpha: 0.36 });
+          g.circle(pt.sx + 6 - ox * 0.3, pt.sy - 14 + oy * 0.5, 8.5).fill({ color: 0xf8fafc, alpha: 0.28 });
         }
         if (toFloorIndex(cloud.center.z) === z) {
           const cpt = worldToScreen(cloud.center, w, h, this.cameraRot);

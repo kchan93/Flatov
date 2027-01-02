@@ -136,6 +136,8 @@ export function App() {
           floorMode={ctrl.settings.floorMode}
           cameraRot={ctrl.settings.cameraRot}
           muted={ctrl.settings.muted}
+          sfxVolume={ctrl.settings.sfxVolume}
+          ambientVolume={ctrl.settings.ambientVolume}
           isAnimating={ctrl.isAnimating}
           sprintMode={ctrl.sprintMode}
           selectedFireMode={ctrl.selectedFireMode}
@@ -150,7 +152,10 @@ export function App() {
           activeContainerId={ctrl.activeContainerId}
           onSetFloorMode={ctrl.setFloorMode}
           onRotateCamera={ctrl.rotateCamera}
+          onCenterCamera={ctrl.centerCameraOnTile}
           onToggleMute={ctrl.toggleMute}
+          onSetSfxVolume={ctrl.setSfxVolume}
+          onSetAmbientVolume={ctrl.setAmbientVolume}
           onFastForward={ctrl.fastForward}
           onSelectOperator={ctrl.selectOperator}
           onToggleSprint={ctrl.toggleSprint}

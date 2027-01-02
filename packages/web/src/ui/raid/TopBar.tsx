@@ -12,12 +12,17 @@ export interface TopBarProps {
   floorMode: FloorViewMode;
   cameraRot: CameraRot;
   muted: boolean;
+  sfxVolume?: number;
+  ambientVolume?: number;
   isAnimating: boolean;
   raidOver?: boolean;
   phaseLabel?: string;
   onSetFloorMode: (mode: FloorViewMode) => void;
   onRotateCamera: (delta: -1 | 1) => void;
   onToggleMute: () => void;
+  onSetSfxVolume?: (volume: number) => void;
+  onSetAmbientVolume?: (volume: number) => void;
+  onOpenHelp?: () => void;
   onFastForward?: () => void;
   onEndRaidEarly?: (outcome: 'extract' | 'mia') => void;
 }
@@ -30,16 +35,22 @@ export const TopBar: React.FC<TopBarProps> = ({
   floorMode,
   cameraRot,
   muted,
+  sfxVolume = 0.8,
+  ambientVolume = 0.35,
   isAnimating,
   raidOver = false,
   phaseLabel,
   onSetFloorMode,
   onRotateCamera,
   onToggleMute,
+  onSetSfxVolume,
+  onSetAmbientVolume,
+  onOpenHelp,
   onFastForward,
   onEndRaidEarly,
 }) => {
   const [endMenuOpen, setEndMenuOpen] = useState(false);
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const turnsLeft = Math.max(0, maxTurns - turn);
   const isUrgent = turnsLeft <= 4;
   const zoneDef = getRaidZoneDef(zoneId);
@@ -125,15 +136,90 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          className={`tac-btn tac-btn-sm${muted ? ' tac-btn-danger' : ''}`}
-          aria-pressed={muted}
-          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-          onClick={onToggleMute}
-        >
-          {muted ? '🔇 Mute' : '🔊 Audio'}
-        </button>
+        <div className="topbar-menu-wrap">
+          <button
+            type="button"
+            className={`tac-btn tac-btn-sm${muted ? ' tac-btn-danger' : audioMenuOpen ? ' tac-btn-active' : ''}`}
+            aria-expanded={audioMenuOpen}
+            aria-haspopup="dialog"
+            aria-label="Audio mixer settings"
+            title="Audio settings (mute, SFX & ambient volume)"
+            onClick={() => {
+              setAudioMenuOpen((open) => !open);
+              setEndMenuOpen(false);
+            }}
+          >
+            {muted ? '🔇 Mute' : '🔊 Audio'}
+          </button>
+          {audioMenuOpen && (
+            <div className="topbar-popover audio-popover" role="dialog" aria-label="Audio mixer">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <span className="stat-kv-label">AUDIO MIXER</span>
+                <button
+                  type="button"
+                  className="tac-btn tac-btn-sm tac-btn-ghost"
+                  style={{ minHeight: 22, padding: '0 6px' }}
+                  onClick={() => setAudioMenuOpen(false)}
+                  aria-label="Close audio mixer"
+                >
+                  ✕
+                </button>
+              </div>
+              <button
+                type="button"
+                className={`tac-btn tac-btn-sm${muted ? ' tac-btn-danger' : ' tac-btn-emerald'}`}
+                aria-pressed={muted}
+                onClick={onToggleMute}
+              >
+                {muted ? '🔇 Muted — Unmute' : '🔊 Sound On'}
+              </button>
+              <label className="audio-slider-row">
+                <span>
+                  SFX <strong className="mono">{Math.round(sfxVolume * 100)}%</strong>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(sfxVolume * 100)}
+                  onChange={(e) => onSetSfxVolume?.(Number(e.target.value) / 100)}
+                  aria-label="SFX volume"
+                />
+              </label>
+              <label className="audio-slider-row">
+                <span>
+                  Ambient <strong className="mono">{Math.round(ambientVolume * 100)}%</strong>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(ambientVolume * 100)}
+                  onChange={(e) => onSetAmbientVolume?.(Number(e.target.value) / 100)}
+                  aria-label="Ambient volume"
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
+        {onOpenHelp && (
+          <button
+            type="button"
+            className="tac-btn tac-btn-sm tac-btn-ghost"
+            onClick={() => {
+              setAudioMenuOpen(false);
+              setEndMenuOpen(false);
+              onOpenHelp();
+            }}
+            aria-label="Open tactical field guide"
+            title="Tactical Guide (? / H)"
+          >
+            ?
+          </button>
+        )}
 
         {isAnimating && (
           <button
@@ -156,7 +242,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-expanded={endMenuOpen}
               aria-haspopup="menu"
               title="Testing tool: end raid early"
-              onClick={() => setEndMenuOpen((open) => !open)}
+              onClick={() => {
+                setEndMenuOpen((open) => !open);
+                setAudioMenuOpen(false);
+              }}
             >
               End Raid
             </button>

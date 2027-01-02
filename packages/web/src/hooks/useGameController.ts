@@ -153,7 +153,10 @@ export interface GameController {
   // Raid actions
   setFloorMode: (mode: FloorViewMode) => void;
   rotateCamera: (delta: -1 | 1) => void;
+  centerCameraOnTile: (pos: Vec3) => void;
   toggleMute: () => void;
+  setSfxVolume: (volume: number) => void;
+  setAmbientVolume: (volume: number) => void;
   fastForward: () => void;
   selectOperator: (operatorId: EntityId) => void;
   toggleSprint: (sprint: boolean) => void;
@@ -380,6 +383,8 @@ export function useGameController(): GameController {
       }
 
       audio.setMuted(loadedSettings.muted);
+      audio.setSfxVolume(loadedSettings.sfxVolume);
+      audio.setAmbientVolume(loadedSettings.ambientVolume);
       setSettings(loadedSettings);
 
       const effectiveCampaign = loadedCampaign ?? createInitialCampaign(DEFAULT_INITIAL_RAID_SEED);
@@ -410,6 +415,7 @@ export function useGameController(): GameController {
 
     return () => {
       cancelled = true;
+      audio.setAmbientZone(null);
       if (noticeTimerRef.current !== null && typeof window !== 'undefined') {
         window.clearTimeout(noticeTimerRef.current);
       }
@@ -429,6 +435,16 @@ export function useGameController(): GameController {
       window.removeEventListener('keydown', handler);
     };
   }, [unlockAudioGesture]);
+
+  // Sync procedural ambient bed with active raid zone
+  useEffect(() => {
+    const audio = getAudio();
+    if (screen === 'raid' && raidState && !raidState.raidOver) {
+      audio.setAmbientZone(raidState.zoneId);
+    } else {
+      audio.setAmbientZone(null);
+    }
+  }, [getAudio, raidState, screen]);
 
   // Commit campaign command + atomic Ironman save
   const dispatchCampaign = useCallback(
@@ -524,7 +540,10 @@ export function useGameController(): GameController {
       const next = updater(settingsRef.current);
       settingsRef.current = next;
       setSettings(next);
-      getAudio().setMuted(next.muted);
+      const audio = getAudio();
+      audio.setMuted(next.muted);
+      audio.setSfxVolume(next.sfxVolume);
+      audio.setAmbientVolume(next.ambientVolume);
       void getPersistence().saveSettings(next);
     },
     [getAudio, getPersistence]
@@ -551,10 +570,33 @@ export function useGameController(): GameController {
     [getAudio, unlockAudioGesture, updateSettings]
   );
 
+  const centerCameraOnTile = useCallback((pos: Vec3) => {
+    cameraFocusRef.current = { ...pos };
+    rendererRef.current?.centerOn(pos);
+  }, []);
+
   const toggleMute = useCallback(() => {
     unlockAudioGesture();
     updateSettings((prev) => ({ ...prev, muted: !prev.muted }));
   }, [unlockAudioGesture, updateSettings]);
+
+  const setSfxVolume = useCallback(
+    (volume: number) => {
+      unlockAudioGesture();
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.8));
+      updateSettings((prev) => ({ ...prev, sfxVolume: clamped, muted: clamped === 0 ? prev.muted : false }));
+    },
+    [unlockAudioGesture, updateSettings]
+  );
+
+  const setAmbientVolume = useCallback(
+    (volume: number) => {
+      unlockAudioGesture();
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 0.35));
+      updateSettings((prev) => ({ ...prev, ambientVolume: clamped }));
+    },
+    [unlockAudioGesture, updateSettings]
+  );
 
   const selectOperator = useCallback(
     (operatorId: EntityId) => {
@@ -1848,7 +1890,10 @@ export function useGameController(): GameController {
     resetCampaign,
     setFloorMode,
     rotateCamera,
+    centerCameraOnTile,
     toggleMute,
+    setSfxVolume,
+    setAmbientVolume,
     fastForward,
     selectOperator,
     toggleSprint: (sprint: boolean) => {
