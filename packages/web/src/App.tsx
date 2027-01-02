@@ -96,6 +96,11 @@ export function App() {
           }}
         />
 
+        <div
+          className={`raid-atmosphere zone-${ctrl.raidState.zoneId ?? 'depot'}`}
+          aria-hidden="true"
+        />
+
         {ctrl.notice && (
           <div
             style={{

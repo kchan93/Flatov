@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import { EDGE_DELTAS, EDGE_DIRS, LIMB_ZONES, OPPOSITE_EDGE, canEnemySeePos, getRoleDef, getWeaponDef } from '@flatov/sim';
 import type {
   CameraRot,
@@ -27,6 +27,7 @@ import {
   normalizeCameraRot,
   resolveEffectiveFloor,
   rotateEdgeDirForCamera,
+  rotateFacingForCamera,
   rotateTileXY,
   screenToTile,
   screenToWorldOnFloor,
@@ -34,8 +35,17 @@ import {
 } from './projection';
 import type { FloorViewMode } from './projection';
 import {
+  TILE_TEX_ANCHOR_X,
+  TILE_TEX_ANCHOR_Y,
+  TarkovAtlas,
+  UNIT_TEX_ANCHOR_X,
+  UNIT_TEX_ANCHOR_Y,
+  hashCoords,
+} from './tarkovAtlas';
+import {
   PALETTE,
   buildTileDiamond,
+  buildUnitTacticalOverlay,
   buildUnitToken,
   drawContainerProp,
   drawCoverShield,
@@ -277,6 +287,7 @@ export class FlatovRenderer {
   private unitNodes: Map<string, UnitNode> = new Map();
   private unitPositions: Map<string, Vec3> = new Map();
   private unitOverrides: Map<string, UnitVisualOverride> = new Map();
+  private atlas: TarkovAtlas = new TarkovAtlas();
 
   private disposed = false;
   private listenersAttached = false;
@@ -583,6 +594,7 @@ export class FlatovRenderer {
     this.unitNodes.clear();
     this.unitPositions.clear();
     this.unitOverrides.clear();
+    this.atlas.dispose();
   }
 
   private getSelectedFloor(state: RaidState, view: RendererViewState): FloorIndex {
@@ -596,7 +608,7 @@ export class FlatovRenderer {
   private clearFloorContainer(container: Container): void {
     const removed = container.removeChildren();
     for (const child of removed) {
-      child.destroy({ children: true });
+      child.destroy({ children: true, texture: false, textureSource: false });
     }
   }
 
@@ -681,6 +693,8 @@ export class FlatovRenderer {
     const { width: w, height: h } = map;
 
     const tilesLayer = new Container();
+    const shadowLayer = new Container();
+    const shadowG = new Graphics();
     const decalLayer = new Container();
     const depthLayer = new Container();
     const fogLayer = new Container();
@@ -688,6 +702,7 @@ export class FlatovRenderer {
 
     const tileItems: DepthRenderItem[] = [];
     const depthItems: DepthRenderItem[] = [];
+    const zoneId = state.zoneId ?? 'depot';
 
     // 1. Floor slabs + edges
     for (let y = 0; y < h; y++) {
@@ -699,13 +714,25 @@ export class FlatovRenderer {
         const fog = getFog(state, x, y, z);
         const pt = worldToScreen(tile.pos, w, h, this.cameraRot);
 
-        const tileG = new Graphics();
-        buildTileDiamond(tileG, tile.surface, ghostOnly ? 2 : 6, ghostOnly, x, y);
-        tileG.position.set(pt.sx, pt.sy);
-        tileItems.push({
-          sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, 0),
-          object: tileG,
-        });
+        const tileTex = !ghostOnly ? this.atlas.getTileTexture(tile.surface, hashCoords(x, y, z), zoneId) : null;
+        if (tileTex) {
+          const tileSprite = new Sprite(tileTex);
+          tileSprite.anchor.set(TILE_TEX_ANCHOR_X, TILE_TEX_ANCHOR_Y);
+          tileSprite.scale.set(0.5);
+          tileSprite.position.set(pt.sx, pt.sy);
+          tileItems.push({
+            sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, 0),
+            object: tileSprite,
+          });
+        } else {
+          const tileG = new Graphics();
+          buildTileDiamond(tileG, tile.surface, ghostOnly ? 2 : 6, ghostOnly, x, y);
+          tileG.position.set(pt.sx, pt.sy);
+          tileItems.push({
+            sortKey: getPainterSortKey(tile.pos, w, h, this.cameraRot, 0),
+            object: tileG,
+          });
+        }
 
         if (ghostOnly) {
           continue;
@@ -738,12 +765,31 @@ export class FlatovRenderer {
           });
         }
 
-        // Deduplicated camera-space edges
+        // Deduplicated camera-space edges + directional cast shadows
         for (const worldDir of EDGE_DIRS) {
           const camDir = rotateEdgeDirForCamera(worldDir, this.cameraRot);
           const feature = this.resolveEdgeFeature(map, tile, worldDir);
           if (feature === 'open') {
             continue;
+          }
+
+          // Directional cast shadow from back walls / high cover / closed doors onto the floor
+          if (
+            (camDir === 'N' || camDir === 'W') &&
+            (feature === 'wall' ||
+              feature === 'high_cover' ||
+              feature === 'door_closed' ||
+              feature === 'door_locked')
+          ) {
+            if (camDir === 'N') {
+              shadowG
+                .poly([pt.sx, pt.sy - 16, pt.sx + 32, pt.sy, pt.sx + 18, pt.sy + 7, pt.sx - 14, pt.sy - 9])
+                .fill({ color: 0x05070a, alpha: fog === 'VISIBLE' ? 0.24 : 0.16 });
+            } else {
+              shadowG
+                .poly([pt.sx - 32, pt.sy, pt.sx, pt.sy - 16, pt.sx + 14, pt.sy - 9, pt.sx - 18, pt.sy + 7])
+                .fill({ color: 0x05070a, alpha: fog === 'VISIBLE' ? 0.2 : 0.14 });
+            }
           }
 
           const delta = EDGE_DELTAS[worldDir];
@@ -774,6 +820,8 @@ export class FlatovRenderer {
       }
     }
 
+    shadowLayer.addChild(shadowG);
+
     tileItems.sort((a, b) => a.sortKey - b.sortKey);
     for (const item of tileItems) {
       tilesLayer.addChild(item.object);
@@ -784,16 +832,21 @@ export class FlatovRenderer {
       return;
     }
 
-    // 2. Ground decals (extracts, reachable, overwatch cones, recent noise)
+    // 2. Ground decals (extracts, green flare, reachable, overwatch cones)
     this.buildDecalLayer(decalLayer, state, view, z);
 
-    // 3. Containers & power switch
+    // 3. Containers & power switch (+ subtle atmospheric light pools)
     for (const container of state.containers) {
       if (toFloorIndex(container.pos.z) !== z) continue;
       const cFog = getFog(state, container.pos.x, container.pos.y, z);
       if (cFog === 'UNEXPLORED') continue;
       const pt = worldToScreen(container.pos, w, h, this.cameraRot);
       const hasIntel = container.items.some((item) => item.defId === 'val_intel_folder');
+      if (container.kind === 'intel_desk' && (!container.searched || hasIntel)) {
+        const glowG = new Graphics();
+        glowG.ellipse(pt.sx, pt.sy, 32, 16).fill({ color: 0xeab308, alpha: cFog === 'VISIBLE' ? 0.14 : 0.08 });
+        decalLayer.addChild(glowG);
+      }
       const propG = new Graphics();
       drawContainerProp(propG, container.kind, container.searched, hasIntel);
       propG.position.set(pt.sx, pt.sy);
@@ -810,6 +863,10 @@ export class FlatovRenderer {
       const pFog = getFog(state, state.powerSwitch.pos.x, state.powerSwitch.pos.y, z);
       if (pFog !== 'UNEXPLORED') {
         const pt = worldToScreen(state.powerSwitch.pos, w, h, this.cameraRot);
+        const lightG = new Graphics();
+        const lightCol = state.powerSwitch.activated ? 0x3fb950 : 0xea7a23;
+        lightG.ellipse(pt.sx, pt.sy, 34, 17).fill({ color: lightCol, alpha: pFog === 'VISIBLE' ? 0.16 : 0.08 });
+        decalLayer.addChild(lightG);
         const swG = new Graphics();
         drawPowerSwitchProp(swG, state.powerSwitch.activated);
         swG.position.set(pt.sx, pt.sy);
@@ -844,7 +901,7 @@ export class FlatovRenderer {
     // 5. Crisp top tactical overlays (hover cursor, move path + cover shields, shot line + reticle)
     this.buildTopOverlayLayer(topOverlayLayer, state, view, z);
 
-    parent.addChild(tilesLayer, decalLayer, fogLayer, depthLayer, topOverlayLayer);
+    parent.addChild(tilesLayer, shadowLayer, decalLayer, fogLayer, depthLayer, topOverlayLayer);
   }
 
   private pushUnitNode(
@@ -871,10 +928,9 @@ export class FlatovRenderer {
       holder.addChild(haloG);
     }
 
-    const tokenG = new Graphics();
     const baseBadge = getUnitBadgeText(unit);
     const weaponDef = unit.loadout.weapon ? getWeaponDef(unit.loadout.weapon.defId) : undefined;
-    const label = buildUnitToken(tokenG, {
+    const tokenOpts = {
       isOperator,
       role: isOperator ? (unit as OperatorState).role : undefined,
       archetype: !isOperator ? (unit as EnemyState).archetype : undefined,
@@ -896,10 +952,42 @@ export class FlatovRenderer {
       hasHelmet: Boolean(unit.loadout.helmet),
       hasBackpack: Boolean(unit.loadout.backpack),
       weaponClass: weaponDef?.weaponClass,
+    };
+
+    const { rdx, rdy } = rotateFacingForCamera(unit.facing.x, unit.facing.y, this.cameraRot);
+    const fScreenX = rdx - rdy;
+    const fScreenY = (rdx + rdy) * 0.5;
+    const facingIndex8 =
+      Math.hypot(fScreenX, fScreenY) > 0.01
+        ? ((Math.round(Math.atan2(fScreenY, fScreenX) / (Math.PI / 4)) % 8) + 8) % 8
+        : 0;
+
+    const unitTex = this.atlas.getUnitTexture({
+      isOperator,
+      role: tokenOpts.role,
+      archetype: tokenOpts.archetype,
+      isBoss: Boolean(tokenOpts.isBoss),
+      facingIndex8,
+      hasArmor: Boolean(tokenOpts.hasArmor),
+      hasHelmet: Boolean(tokenOpts.hasHelmet),
+      hasBackpack: Boolean(tokenOpts.hasBackpack),
+      weaponClass: tokenOpts.weaponClass ?? 'ar',
     });
 
     const flashOverlay = new Graphics();
-    holder.addChild(tokenG, flashOverlay, label);
+    if (unitTex) {
+      const underG = new Graphics();
+      const overG = new Graphics();
+      const label = buildUnitTacticalOverlay(underG, overG, tokenOpts);
+      const sprite = new Sprite(unitTex);
+      sprite.anchor.set(UNIT_TEX_ANCHOR_X, UNIT_TEX_ANCHOR_Y);
+      sprite.scale.set(0.5);
+      holder.addChild(underG, sprite, flashOverlay, overG, label);
+    } else {
+      const tokenG = new Graphics();
+      const label = buildUnitToken(tokenG, tokenOpts);
+      holder.addChild(tokenG, flashOverlay, label);
+    }
 
     const sortKey = getPainterSortKey(unit.pos, mapW, mapH, this.cameraRot, 4);
     this.unitNodes.set(unit.id, {
@@ -941,8 +1029,8 @@ export class FlatovRenderer {
     const flash = override.hitFlash ?? 0;
     if (flash > 0.02) {
       node.flashOverlay
-        .roundRect(-9, -27, 18, 28, 6)
-        .fill({ color: override.hitColor ?? 0xffffff, alpha: Math.min(0.85, flash) });
+        .roundRect(-10, -34, 20, 34, 8)
+        .fill({ color: override.hitColor ?? 0xffffff, alpha: Math.min(0.65, flash) });
     }
   }
 
@@ -1057,6 +1145,13 @@ export class FlatovRenderer {
       }
       if (labelPos) {
         const pt = worldToScreen(labelPos, w, h, this.cameraRot);
+        if (isOpen) {
+          // Tarkov-style green extraction flare glow & canister
+          g.ellipse(pt.sx, pt.sy, 38, 19).fill({ color: 0x3fb950, alpha: 0.14 });
+          g.ellipse(pt.sx, pt.sy, 18, 9).fill({ color: 0x4ade80, alpha: 0.22 });
+          g.rect(pt.sx - 12, pt.sy - 5, 4, 7).fill({ color: 0x1f2937 }).stroke({ width: 0.8, color: 0x0b0f14 });
+          g.circle(pt.sx - 10, pt.sy - 6, 3.2).fill({ color: 0x4ade80, alpha: 0.92 });
+        }
         const tag = new Text({
           text: isOpen ? 'EXTRACT' : 'LOCKED',
           style: {

@@ -984,6 +984,32 @@ select:focus-visible,
    RAID HUD — LANDSCAPE FIRST
    ============================================================ */
 
+.raid-atmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 48%, rgba(6, 8, 11, 0.52) 100%);
+}
+
+.raid-atmosphere.zone-depot {
+  background:
+    radial-gradient(ellipse at 30% 15%, rgba(164, 178, 176, 0.06) 0%, rgba(0, 0, 0, 0) 52%),
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 46%, rgba(8, 10, 12, 0.56) 100%);
+}
+
+.raid-atmosphere.zone-clinic {
+  background:
+    radial-gradient(ellipse at 50% 20%, rgba(168, 198, 200, 0.07) 0%, rgba(0, 0, 0, 0) 55%),
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 46%, rgba(10, 14, 18, 0.5) 100%);
+}
+
+.raid-atmosphere.zone-bunker {
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 36%, rgba(4, 6, 8, 0.72) 100%);
+}
+
 .raid-hud {
   position: fixed;
   inset: 0;
