@@ -247,14 +247,30 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   const effMagCapacity =
     activeMagDef?.capacity ??
     (weapon && weaponDef ? getWeaponMagCapacity(weapon, weaponDef) : 0);
+  const activeMagItem = selectedOp.activeMagItemId
+    ? selectedOp.loadout.rigMags.find((m) => m.id === selectedOp.activeMagItemId)
+    : undefined;
+  const activeLoadedAmmoId = activeMagItem?.loadedAmmoDefId ?? selectedOp.activeAmmoDefId;
+  const activeLoadedAmmoDef = activeLoadedAmmoId ? getAmmoDef(activeLoadedAmmoId) : undefined;
   const totalModVision = attachedModDefs.reduce((sum, m) => sum + (m.visionBonus ?? 0), 0);
-  const effWeaponNoise = weaponDef ? getGunshotNoiseRadius(weaponDef, weapon) : 0;
+  const effWeaponNoise = weaponDef
+    ? getGunshotNoiseRadius(weaponDef, weapon, activeLoadedAmmoDef)
+    : 0;
   const effWeaponOptRange = weaponDef
-    ? weaponDef.optimalRangeTiles +
-      attachedModDefs.reduce((sum, m) => sum + (m.optimalRangeBonus ?? 0), 0)
+    ? Math.max(
+        1,
+        weaponDef.optimalRangeTiles +
+          attachedModDefs.reduce((sum, m) => sum + (m.optimalRangeBonus ?? 0), 0) +
+          Math.trunc(activeLoadedAmmoDef?.optimalRangeDelta ?? 0)
+      )
     : 0;
   const effWeaponMaxRange = weaponDef
-    ? weaponDef.rangeTiles + attachedModDefs.reduce((sum, m) => sum + (m.rangeBonus ?? 0), 0)
+    ? Math.max(
+        effWeaponOptRange,
+        weaponDef.rangeTiles +
+          attachedModDefs.reduce((sum, m) => sum + (m.rangeBonus ?? 0), 0) +
+          Math.trunc(activeLoadedAmmoDef?.maxRangeDelta ?? 0)
+      )
     : 0;
   const visionRange = getOperatorVisionRange(selectedOp.role, totalModVision, selectedOp.perks);
 
@@ -535,14 +551,43 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
             </div>
           )}
 
-          {ammoDefItem && (
-            <div className="stat-kv">
-              <span className="stat-kv-label">DMG / Pen</span>
-              <span className="stat-kv-val text-amber">
-                {ammoDefItem.fleshDamage} / {ammoDefItem.penPower}
-              </span>
-            </div>
-          )}
+          {ammoDefItem && (() => {
+            const pellets = Math.max(1, Math.trunc(ammoDefItem.pelletCount ?? 1));
+            const dmgText =
+              pellets > 1 ? `${pellets}×${ammoDefItem.fleshDamage}` : `${ammoDefItem.fleshDamage}`;
+            const modNotes: string[] = [];
+            if (ammoDefItem.optimalRangeDelta || ammoDefItem.maxRangeDelta) {
+              const o = ammoDefItem.optimalRangeDelta ?? 0;
+              const m = ammoDefItem.maxRangeDelta ?? 0;
+              modNotes.push(`Rng ${o >= 0 ? '+' : ''}${o}/${m >= 0 ? '+' : ''}${m}t`);
+            }
+            if (ammoDefItem.accuracyModBp) {
+              modNotes.push(
+                `Acc ${ammoDefItem.accuracyModBp > 0 ? '+' : ''}${Math.round(ammoDefItem.accuracyModBp / 100)}%`
+              );
+            }
+            if (ammoDefItem.noiseDelta) {
+              modNotes.push(
+                `Noise ${ammoDefItem.noiseDelta > 0 ? '+' : ''}${ammoDefItem.noiseDelta}t`
+              );
+            }
+            return (
+              <>
+                <div className="stat-kv">
+                  <span className="stat-kv-label">{pellets > 1 ? 'Pellets×DMG / Pen' : 'DMG / Pen'}</span>
+                  <span className="stat-kv-val text-amber">
+                    {dmgText} / {ammoDefItem.penPower}
+                  </span>
+                </div>
+                {modNotes.length > 0 && (
+                  <div className="stat-kv">
+                    <span className="stat-kv-label">Ballistics</span>
+                    <span className="stat-kv-val text-cyan">{modNotes.join(' · ')}</span>
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           {medDefItem && (
             <div className="stat-kv">

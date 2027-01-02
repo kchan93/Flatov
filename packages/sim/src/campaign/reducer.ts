@@ -1615,12 +1615,14 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
           const magDefId = weaponDef?.compatibleMagDefIds[0];
           const magDef = magDefId ? getMagDef(magDefId) : undefined;
           const fallbackAmmo = weaponDef
-            ? (next.traderOffers.find(
-                (offer) =>
-                  offer.category === 'ammo' &&
-                  getAmmoDef(offer.defId)?.grade === 'fmj' &&
+            ? (next.traderOffers.find((offer) => {
+                if (offer.category !== 'ammo') return false;
+                const g = getAmmoDef(offer.defId)?.grade;
+                return (
+                  (g === 'fmj' || g === 'buckshot') &&
                   isAmmoCompatibleWithWeapon(offer.defId, weaponDef.id)
-              )?.defId ?? undefined)
+                );
+              })?.defId ?? undefined)
             : undefined;
           if (weaponDef && fallbackAmmo && magDef) {
             op.activeAmmoDefId = fallbackAmmo;

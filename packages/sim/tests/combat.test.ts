@@ -934,14 +934,14 @@ describe('ballistics', () => {
     });
     const chokeBreak = computeShotBreakdown({
       attacker: chokeOp,
-      defender: target, // distance 5 == saiga opt 3 + choke 2 -> zero falloff
+      defender: target, // distance 5 vs saiga opt 3 + choke 2 + buck -1 = 4 -> 1t buckshot falloff (-1000)
       weaponDef: saiga,
       ammoDef: buck,
       mode: 'SNAP',
       coverLevel: 'NONE',
     });
-    // 6500 + 500 (choke snap) + 1000 (PTM CQB <=5) = 8000
-    expect(chokeBreak.hitChanceBp).toBe(8000);
+    // 6500 + 500 (choke snap) + 1000 (PTM CQB <=5) - 1000 (1t buckshot falloff) = 7000
+    expect(chokeBreak.hitChanceBp).toBe(7000);
     expect(chokeBreak.limbOdds.find((l) => l.limb === 'THORAX')!.penChanceBp).toBe(
       computeArmorPenChanceBp(buck.penPower + 3, 4, 85, 85)
     );
@@ -1758,3 +1758,133 @@ describe('targeted body-part aiming', () => {
     expect(suppressedBreakdown.modifiers.some((m) => m.label === 'Suppressed' && m.bp === -2000)).toBe(true);
   });
 });
+
+describe('expanded ammo ballistics, buckshot vs slugs, Class 5 armor, and new meds', () => {
+  it('separates short-range multi-pellet buckshot from long-range single-projectile slugs', () => {
+    const saiga = getWeaponDef('wpn_saiga12')!;
+    const buck = getAmmoDef('ammo_12ga_buck')!;
+    const slug = getAmmoDef('ammo_12ga_slug')!;
+    const ap20 = getAmmoDef('ammo_12ga_ap20')!;
+    const attacker = makeOperator({ role: 'pointman', pos: { x: 0, y: 0, z: 0 } });
+    const closeTarget = makeEnemy({ pos: { x: 2, y: 0, z: 0 } });
+    const midTarget = makeEnemy({ pos: { x: 7, y: 0, z: 0 } });
+    const farTarget = makeEnemy({ pos: { x: 10, y: 0, z: 0 } });
+
+    const buckClose = computeShotBreakdown({
+      attacker,
+      defender: closeTarget,
+      weaponDef: saiga,
+      ammoDef: buck,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(buckClose.pelletsPerShot).toBe(5);
+    expect(buckClose.effectiveOptimalRange).toBe(2);
+    expect(buckClose.effectiveMaxRange).toBe(5);
+
+    const buckRes = resolveShot({
+      rng: createRng('BUCK-MULTI'),
+      attacker,
+      defender: closeTarget,
+      weaponDef: saiga,
+      ammoDef: buck,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(buckRes.ok).toBe(true);
+    expect(buckRes.roundsFired).toBe(1); // consumes 1 shell, NOT 5!
+    expect(buckRes.rounds.length).toBeGreaterThanOrEqual(1);
+    expect(buckRes.rounds.length).toBeLessThanOrEqual(5);
+
+    const buckMid = computeShotBreakdown({
+      attacker,
+      defender: midTarget,
+      weaponDef: saiga,
+      ammoDef: buck,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const slugMid = computeShotBreakdown({
+      attacker,
+      defender: midTarget,
+      weaponDef: saiga,
+      ammoDef: slug,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(slugMid.pelletsPerShot).toBe(1);
+    expect(slugMid.effectiveOptimalRange).toBe(7);
+    expect(slugMid.effectiveMaxRange).toBe(12);
+    expect(slugMid.hitChanceBp).toBeGreaterThan(buckMid.hitChanceBp + 4000);
+
+    const ap20Far = computeShotBreakdown({
+      attacker,
+      defender: farTarget,
+      weaponDef: saiga,
+      ammoDef: ap20,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(ap20Far.pelletsPerShot).toBe(1);
+    expect(ap20Far.effectiveMaxRange).toBe(13);
+    expect(ap20Far.hitChanceBp).toBeGreaterThan(6000);
+  });
+
+  it('reduces gunshot noise with subsonic ammo both unsuppressed and suppressed', () => {
+    const mp5 = getWeaponDef('wpn_mp5k')!;
+    const fmj = getAmmoDef('ammo_9x19_fmj')!;
+    const sub = getAmmoDef('ammo_9x19_subsonic')!;
+    const suppressedMp5: ItemInstance = {
+      id: 'w_mp5_sup',
+      defId: 'wpn_mp5k',
+      attachedMods: { muzzle: { id: 'm_sup', defId: 'mod_suppressor' } },
+    };
+
+    expect(getGunshotNoiseRadius(mp5, null, fmj)).toBe(12);
+    expect(getGunshotNoiseRadius(mp5, null, sub)).toBe(9);
+    expect(getGunshotNoiseRadius(mp5, suppressedMp5, fmj)).toBe(5);
+    expect(getGunshotNoiseRadius(mp5, suppressedMp5, sub)).toBe(2);
+  });
+
+  it('supports Class 5 armor resistance, Grizzly fracture+bleed+heal, and Morphine heal+analgesia', () => {
+    const penLow = computeArmorPenChanceBp(20, 5, 95, 95);
+    const penM993 = computeArmorPenChanceBp(48, 5, 95, 95);
+    expect(penLow).toBe(500);
+    expect(penM993).toBeGreaterThan(penLow);
+    expect(penM993).toBeGreaterThan(3000);
+
+    const injuredLimbs = {
+      HEAD: { hp: 35, maxHp: 35, bleeding: false, fractured: false, blacked: false },
+      THORAX: { hp: 30, maxHp: 85, bleeding: true, fractured: false, blacked: false },
+      ARMS: { hp: 60, maxHp: 60, bleeding: false, fractured: false, blacked: false },
+      LEGS: { hp: 40, maxHp: 65, bleeding: false, fractured: true, blacked: false },
+    };
+    const grizzlyDef = getMedDef('med_grizzly')!;
+    const gRes = applyMedItem(
+      makeMedItem('g1', 'med_grizzly'),
+      grizzlyDef,
+      'medic',
+      injuredLimbs,
+      0
+    );
+    expect(gRes.ok).toBe(true);
+    expect(gRes.bleedCleared).toBe(true);
+    expect(gRes.fractureCleared).toBe(true);
+    expect(gRes.healedHp).toBeGreaterThanOrEqual(70);
+    expect(gRes.limbs.THORAX.bleeding).toBe(false);
+    expect(gRes.limbs.LEGS.fractured).toBe(false);
+
+    const morphineDef = getMedDef('med_morphine')!;
+    const mRes = applyMedItem(
+      makeMedItem('m1', 'med_morphine'),
+      morphineDef,
+      'rifleman',
+      injuredLimbs,
+      0
+    );
+    expect(mRes.ok).toBe(true);
+    expect(mRes.analgesiaTurns).toBe(5);
+    expect(mRes.healedHp).toBe(15);
+  });
+});
+

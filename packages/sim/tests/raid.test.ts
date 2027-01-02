@@ -2244,3 +2244,51 @@ describe('Milestone 1C: end-to-end KIA corpse insurance recovery', () => {
   });
 });
 
+describe('expanded ammo & shotgun buckshot vs slug raid integration', () => {
+  it('consumes 1 shell when firing multi-pellet 12ga buckshot and replays deterministically', () => {
+    const campaign = createInitialCampaign('FLATOV-BUCK-1');
+    const initial = createInitialRaidState(campaign, 'FLATOV-BUCK-1');
+    const op = initial.operators[0]!; // Pointman with Saiga-12 + 00 Buckshot
+    const enemy = initial.enemies[0]!;
+
+    op.pos = { x: 4, y: 4, z: 0 };
+    enemy.pos = { x: 6, y: 4, z: 0 };
+    enemy.status = 'ACTIVE';
+    op.ap = 12;
+    for (let x = 4; x <= 6; x++) {
+      const tile = initial.map.tiles[0]?.[4]?.[x];
+      if (tile) {
+        tile.walkable = true;
+        tile.hasFloor = true;
+        tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+      }
+    }
+    const activeMagBefore = op.loadout.rigMags.find((m) => m.id === op.activeMagItemId)!;
+    const loadedBefore = activeMagBefore.loadedCount!;
+    expect(activeMagBefore.loadedAmmoDefId).toBe('ammo_12ga_buck');
+
+    const cmd: RaidCommand = {
+      type: 'SHOOT',
+      unitId: op.id,
+      targetId: enemy.id,
+      mode: 'SNAP',
+    };
+    const resA = runCmd(cloneForSetup(initial), cmd);
+    const resB = runCmd(cloneForSetup(initial), cmd);
+    expect(hashRaidState(resA.nextState)).toBe(hashRaidState(resB.nextState));
+
+    const shotEv = resA.events.find((e) => e.type === 'SHOT_FIRED');
+    expect(shotEv?.type === 'SHOT_FIRED' ? shotEv.rounds : 0).toBe(1);
+    expect(shotEv?.type === 'SHOT_FIRED' ? shotEv.pelletsPerShot : 0).toBe(5);
+    const pelletEvents = resA.events.filter((e) => e.type === 'SHOT_ROUND_RESULT');
+    expect(pelletEvents.length).toBeGreaterThanOrEqual(1);
+    expect(pelletEvents.length).toBeLessThanOrEqual(5);
+
+    const activeMagAfter = resA.nextState.operators[0]!.loadout.rigMags.find(
+      (m) => m.id === activeMagBefore.id
+    )!;
+    expect(activeMagAfter.loadedCount).toBe(loadedBefore - 1);
+  });
+});
+
+

@@ -151,15 +151,28 @@ export function buildCombatLogEntriesFromEvents(
         );
       }
 
+      const pelletsPerShot = Math.max(1, Math.trunc(ev.pelletsPerShot ?? 1));
+      const isMultiPellet = pelletsPerShot > 1;
       const baseMode = isOverwatch
-        ? 'OVERWATCH'
+        ? isMultiPellet
+          ? `OVERWATCH (${pelletsPerShot}p)`
+          : 'OVERWATCH'
         : ev.mode === 'BURST'
-          ? `BURST ×${totalRounds}`
-          : ev.mode;
+          ? isMultiPellet
+            ? `BURST ×${ev.rounds} (${pelletsPerShot}p)`
+            : `BURST ×${totalRounds}`
+          : isMultiPellet
+            ? `${ev.mode} (${pelletsPerShot}p)`
+            : ev.mode;
       const modeLabel = ev.targetLimb ? `${baseMode} · ${ev.targetLimb}` : baseMode;
 
       let outcomeText: string;
-      if (totalRounds <= 1) {
+      if (isMultiPellet) {
+        outcomeText =
+          hits === 0
+            ? `0/${totalRounds} PELLETS MISS`
+            : `${hits}/${totalRounds} PELLETS (-${totalDmg} dmg)`;
+      } else if (totalRounds <= 1) {
         const single = rounds[0];
         if (!single || !single.hit) {
           outcomeText = 'MISS';

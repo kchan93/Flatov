@@ -1,7 +1,7 @@
 import { getAttachedModDefs } from '../data/catalog';
 import { getPerkModifiers } from '../data/perks';
 import type { EntityId, Vec3 } from '../types/common';
-import type { ItemInstance, WeaponDef } from '../types/items';
+import type { AmmoDef, ItemInstance, WeaponDef } from '../types/items';
 import type { NoiseEventRecord, NoiseKind } from '../types/raid';
 import type { EnemyState, PerkId } from '../types/unit';
 
@@ -61,23 +61,25 @@ export function isWithinNoiseRadius(origin: Vec3, listener: Vec3, radius: number
 
 /**
  * Returns the effective gunshot noise radius, honoring `noiseOverride` (suppressor)
- * or summing `noiseDelta` across all attached mods.
+ * or summing `noiseDelta` across all attached mods and loaded ammo (e.g. subsonic).
  */
 export function getGunshotNoiseRadius(
   weaponDef: WeaponDef,
-  weaponItem?: ItemInstance | null
+  weaponItem?: ItemInstance | null,
+  ammoDef?: AmmoDef | null
 ): number {
   const attachedDefs = getAttachedModDefs(weaponItem);
+  const ammoNoiseDelta = ammoDef?.noiseDelta ? Math.trunc(ammoDef.noiseDelta) : 0;
   let noiseDelta = 0;
   for (const modDef of attachedDefs) {
     if (modDef.noiseOverride !== undefined) {
-      return modDef.noiseOverride;
+      return Math.max(2, modDef.noiseOverride + Math.min(0, ammoNoiseDelta));
     }
     if (modDef.noiseDelta !== undefined) {
       noiseDelta += Math.trunc(modDef.noiseDelta);
     }
   }
-  return Math.max(1, weaponDef.noiseRadius + noiseDelta);
+  return Math.max(2, weaponDef.noiseRadius + noiseDelta + ammoNoiseDelta);
 }
 
 export function isWeaponSuppressed(weaponItem?: ItemInstance | null): boolean {

@@ -212,4 +212,54 @@ describe('combatLogHelpers', () => {
     expect(entry.badges).toContain('BLD');
     expect(entry.badges).toContain('FRC');
   });
+
+  it('formats multi-pellet shotgun shells concisely with pellet count', () => {
+    const before = createInitialRaidState(createInitialCampaign('LOG-BUCK'));
+    const op = before.operators[0]!;
+    const enemy = before.enemies[0]!;
+
+    const events: RaidEvent[] = [
+      {
+        type: 'SHOT_FIRED',
+        shooterId: op.id,
+        targetId: enemy.id,
+        weaponDefId: 'wpn_saiga12',
+        ammoDefId: 'ammo_12ga_buck',
+        mode: 'SNAP',
+        rounds: 1,
+        pelletsPerShot: 5,
+        noiseRadius: 15,
+        suppressed: false,
+      },
+      ...[0, 1, 2, 3, 4].map((pelletIndex): RaidEvent => ({
+        type: 'SHOT_ROUND_RESULT',
+        shooterId: op.id,
+        targetId: enemy.id,
+        roundIndex: pelletIndex,
+        shotIndex: 0,
+        pelletIndex,
+        hit: pelletIndex < 3,
+        roll: pelletIndex < 3 ? 1000 : 9500,
+        hitChanceBp: 7000,
+        coverLevel: 'NONE',
+        ...(pelletIndex < 3 ? { limb: 'THORAX' as const } : {}),
+        fleshDamage: pelletIndex < 3 ? 18 : 0,
+        bluntDamage: 0,
+        bleedApplied: false,
+        fractureApplied: false,
+        limbBlacked: false,
+        overflowDamage: 0,
+        targetKilled: false,
+        targetHpAfter: 100,
+      })),
+    ];
+
+    const res = buildCombatLogEntriesFromEvents(events, before, before, 2);
+    expect(res.entries.length).toBe(1);
+    const entry = res.entries[0]!;
+    expect(entry.modeLabel).toBe('SNAP (5p)');
+    expect(entry.outcomeText).toBe('3/5 PELLETS (-54 dmg)');
+    expect(entry.tone).toBe('hit');
+  });
 });
+

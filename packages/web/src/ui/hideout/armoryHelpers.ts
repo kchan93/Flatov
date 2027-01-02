@@ -330,7 +330,7 @@ export function getCompactItemSummary(item: ItemInstance): string {
     const loaded = Math.max(0, Math.trunc(item.loadedCount ?? 0));
     const loadedAmmo = item.loadedAmmoDefId ? getAmmoDef(item.loadedAmmoDefId) : undefined;
     const loadedPart = loaded > 0
-      ? `${loaded}/${mag.capacity}${loadedAmmo ? ` ${loadedAmmo.grade.toUpperCase()}` : ''}`
+      ? `${loaded}/${mag.capacity}${loadedAmmo ? ` ${loadedAmmo.shortName}` : ''}`
       : `0/${mag.capacity}`;
     const snapPart = mag.snapAccBonusBp
       ? ` · ${mag.snapAccBonusBp > 0 ? '+' : ''}${Math.round(mag.snapAccBonusBp / 100)}% Snap`
@@ -375,7 +375,19 @@ export function getCompactItemSummary(item: ItemInstance): string {
 
   const ammo = getAmmoDef(item.defId);
   if (ammo) {
-    return `x${Math.max(0, Math.trunc(item.quantity ?? 0))} rd · DMG ${ammo.fleshDamage} · Pen ${ammo.penPower} · ${slotTag}`;
+    const pellets = Math.max(1, Math.trunc(ammo.pelletCount ?? 1));
+    const dmgText = pellets > 1 ? `${pellets}×${ammo.fleshDamage}` : `${ammo.fleshDamage}`;
+    const extras: string[] = [];
+    if (ammo.optimalRangeDelta || ammo.maxRangeDelta) {
+      const optD = ammo.optimalRangeDelta ?? 0;
+      const maxD = ammo.maxRangeDelta ?? 0;
+      extras.push(`${optD >= 0 ? '+' : ''}${optD}/${maxD >= 0 ? '+' : ''}${maxD}t Rng`);
+    }
+    if (ammo.noiseDelta) {
+      extras.push(`${ammo.noiseDelta > 0 ? '+' : ''}${ammo.noiseDelta}t Noise`);
+    }
+    const extraPart = extras.length > 0 ? ` · ${extras.join(' · ')}` : '';
+    return `x${Math.max(0, Math.trunc(item.quantity ?? 0))} rd · ${dmgText} DMG · Pen ${ammo.penPower}${extraPart} · ${slotTag}`;
   }
 
   const med = getMedDef(item.defId);

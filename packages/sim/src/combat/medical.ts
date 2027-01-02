@@ -184,8 +184,52 @@ export function applyMedItem(
         clearedLimb = bleedZone;
       }
     }
+
+    if (medDef.clearsFracture) {
+      const fracZone = findPriorityLimb(
+        nextLimbs,
+        FRACTURE_CLEAR_PRIORITY,
+        (limb) => limb.fractured,
+        targetLimb
+      );
+      if (fracZone !== undefined) {
+        nextLimbs[fracZone].fractured = false;
+        fractureCleared = true;
+        if (clearedLimb === undefined) {
+          clearedLimb = fracZone;
+        }
+      }
+    }
   } else if (medDef.medKind === 'painkiller') {
     nextAnalgesia = Math.max(currentAnalgesia, Math.trunc(medDef.analgesiaTurns));
+    if (medDef.healAmount > 0) {
+      const healMultBp = userRole ? ROLE_DEFS[userRole].ifakHealMultBp : 10000;
+      let remainingHeal = Math.floor((medDef.healAmount * healMultBp) / 10000);
+      const healOrder: LimbZone[] = [];
+      if (targetLimb !== undefined) {
+        healOrder.push(targetLimb);
+      }
+      for (const zone of HEAL_PRIORITY) {
+        if (!healOrder.includes(zone)) {
+          healOrder.push(zone);
+        }
+      }
+      for (const zone of healOrder) {
+        if (remainingHeal <= 0) {
+          break;
+        }
+        const limb = nextLimbs[zone];
+        if (limb.blacked || limb.hp >= limb.maxHp) {
+          continue;
+        }
+        const missing = limb.maxHp - limb.hp;
+        const gain = Math.min(missing, remainingHeal);
+        limb.hp += gain;
+        healedByLimb[zone] += gain;
+        healedHp += gain;
+        remainingHeal -= gain;
+      }
+    }
   }
 
   const chargesLeft = Math.max(0, currentCharges - 1);

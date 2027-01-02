@@ -899,6 +899,9 @@ function executeShotBetweenUnits(
     ammoDefId: ammoDef.id,
     mode,
     rounds: shotResult.roundsFired,
+    ...(shotResult.breakdown.pelletsPerShot > 1
+      ? { pelletsPerShot: shotResult.breakdown.pelletsPerShot }
+      : {}),
     noiseRadius: shotResult.noiseRadius,
     suppressed: shotResult.suppressed,
     ...(shotResult.breakdown.targetLimb ? { targetLimb: shotResult.breakdown.targetLimb } : {}),

@@ -395,7 +395,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
     };
 
     const migrated = sanitizeCampaignState(legacyV5);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     expect(migrated.reloadMode).toBe('magazines');
 
     const expectedTotals = { ...initialTotals };
@@ -907,7 +907,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1123,7 +1123,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1223,7 +1223,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1523,7 +1523,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);
@@ -1543,7 +1543,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v6);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.keys)).toBe(true);
     }
@@ -1600,7 +1600,7 @@ describe('Milestone 1C: Hideout upgrades, loyalty levels, crafting, multi-contra
     }
 
     const migrated = sanitizeCampaignState(v7);
-    expect(migrated.version).toBe(8);
+    expect(migrated.version).toBe(9);
     expect(migrated.hideout).toEqual({
       medstation: 0,
       workbench: 0,

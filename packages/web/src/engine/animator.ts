@@ -295,7 +295,7 @@ export class RaidAnimator {
       case 'SHOT_FIRED':
         return 135;
       case 'SHOT_ROUND_RESULT':
-        return 175;
+        return (ev.pelletIndex ?? 0) > 0 ? 45 : 175;
       case 'NOISE_EMITTED':
         return 50;
       case 'RELOAD_TACTICAL_DONE':
@@ -394,7 +394,30 @@ export class RaidAnimator {
         const targetPt = this.getUnitScreen(ev.targetId);
         if (shooterPt && targetPt) {
           const angle = Math.atan2(targetPt.sy - shooterPt.sy, targetPt.sx - shooterPt.sx);
-          this.spawnEnhancedTracer(shooterPt.sx, shooterPt.sy - 16, targetPt.sx, targetPt.sy - 16, ev.suppressed);
+          const pellets = Math.max(1, Math.trunc(ev.pelletsPerShot ?? 1));
+          if (pellets > 1) {
+            const fanCount = Math.min(5, pellets);
+            const perpX = -Math.sin(angle);
+            const perpY = Math.cos(angle);
+            for (let f = 0; f < fanCount; f++) {
+              const offset = (f - (fanCount - 1) / 2) * 7;
+              this.spawnEnhancedTracer(
+                shooterPt.sx,
+                shooterPt.sy - 16,
+                targetPt.sx + perpX * offset,
+                targetPt.sy - 16 + perpY * offset,
+                ev.suppressed
+              );
+            }
+          } else {
+            this.spawnEnhancedTracer(
+              shooterPt.sx,
+              shooterPt.sy - 16,
+              targetPt.sx,
+              targetPt.sy - 16,
+              ev.suppressed
+            );
+          }
           this.spawnDirectionalMuzzleFlash(shooterPt.sx, shooterPt.sy - 16, angle, ev.suppressed);
         }
         if (!ev.suppressed) {
@@ -405,7 +428,8 @@ export class RaidAnimator {
       case 'SHOT_ROUND_RESULT': {
         const targetPt = this.getUnitScreen(ev.targetId);
         const shooterPt = this.getUnitScreen(ev.shooterId);
-        if (ev.roundIndex > 0 && shooterPt && targetPt) {
+        const pelletOffsetY = (ev.pelletIndex ?? 0) * 11;
+        if (ev.roundIndex > 0 && (ev.pelletIndex ?? 0) === 0 && shooterPt && targetPt) {
           const angle = Math.atan2(targetPt.sy - shooterPt.sy, targetPt.sx - shooterPt.sx);
           this.spawnEnhancedTracer(shooterPt.sx, shooterPt.sy - 16, targetPt.sx, targetPt.sy - 16, false);
           this.spawnDirectionalMuzzleFlash(shooterPt.sx, shooterPt.sy - 16, angle, false);
@@ -427,7 +451,7 @@ export class RaidAnimator {
               durationMaxMs: 420,
               alpha: 0.65,
             });
-            this.spawnPopup(targetPt.sx, targetPt.sy - 36, 'MISS', 0x94a3b8, 650);
+            this.spawnPopup(targetPt.sx, targetPt.sy - 36 - pelletOffsetY, 'MISS', 0x94a3b8, 650);
           } else {
             if (ev.armorPenetrated === false) {
               this.spawnParticleBurst(targetPt.sx, targetPt.sy - 16, {
@@ -467,9 +491,9 @@ export class RaidAnimator {
                   ? `${limbTag}BLK -${ev.bluntDamage}`
                   : `${limbTag}BLK`
                 : `${limbTag}-${totalDmg}`;
-            this.spawnPopup(targetPt.sx, targetPt.sy - 36, label, color, 820);
+            this.spawnPopup(targetPt.sx, targetPt.sy - 36 - pelletOffsetY, label, color, 820);
 
-            let stackOffset = 14;
+            let stackOffset = 14 + pelletOffsetY;
             if (ev.overflowDamage > 0) {
               this.spawnPopup(
                 targetPt.sx,

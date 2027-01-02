@@ -311,6 +311,27 @@ function finalizeOperatorActiveMag(op: OperatorRosterEntry): void {
  * Packs an operator's compatible rig magazines from their own ammoPool first
  * (matching loaded or preferred grade), then from stash loose ammo.
  */
+const OP_POOL_GRADE_ORDER: readonly AmmoGrade[] = [
+  'ap',
+  'slug',
+  'match',
+  'flechette',
+  'subsonic',
+  'fmj',
+  'buckshot',
+  'hp',
+];
+const STASH_GRADE_ORDER: readonly AmmoGrade[] = [
+  'fmj',
+  'buckshot',
+  'hp',
+  'subsonic',
+  'match',
+  'slug',
+  'flechette',
+  'ap',
+];
+
 export function autoPackOperatorMags(
   operator: OperatorRosterEntry,
   stash: readonly ItemInstance[],
@@ -320,10 +341,10 @@ export function autoPackOperatorMags(
   const nextStash = stash.map(cloneItemInstance);
 
   let roundsPacked = 0;
-  // Pass 1: operator's own ammoPool (prefer ap/fmj if activeAmmoDefId not set)
-  roundsPacked += packOperatorMagsFromSource(op, op.loadout.ammoPool, ['ap', 'fmj']);
-  // Pass 2: stash loose ammo (prefer active/loaded grade, else fmj before expensive ap)
-  roundsPacked += packOperatorMagsFromSource(op, nextStash, ['fmj', 'ap']);
+  // Pass 1: operator's own ammoPool (prefer higher-tier ammo if activeAmmoDefId not set)
+  roundsPacked += packOperatorMagsFromSource(op, op.loadout.ammoPool, OP_POOL_GRADE_ORDER);
+  // Pass 2: stash loose ammo (prefer active/loaded grade, else standard before expensive ap)
+  roundsPacked += packOperatorMagsFromSource(op, nextStash, STASH_GRADE_ORDER);
 
   finalizeOperatorActiveMag(op);
 
@@ -343,10 +364,10 @@ export function autoPackAllSquadMags(campaign: CampaignState): CampaignState {
   const next = cloneCampaignState(campaign);
 
   for (const op of next.roster) {
-    packOperatorMagsFromSource(op, op.loadout.ammoPool, ['ap', 'fmj']);
+    packOperatorMagsFromSource(op, op.loadout.ammoPool, OP_POOL_GRADE_ORDER);
   }
   for (const op of next.roster) {
-    packOperatorMagsFromSource(op, next.stash, ['fmj', 'ap']);
+    packOperatorMagsFromSource(op, next.stash, STASH_GRADE_ORDER);
     finalizeOperatorActiveMag(op);
   }
 

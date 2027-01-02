@@ -131,8 +131,11 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
               ) : null}
             </div>
             <div className="slot-item-sub mono">
-              {preview.distanceTiles} tiles · {getCoverLabel(preview.coverLevel)} · Facing{' '}
-              {getFacingLabel(target.facing)}
+              {preview.distanceTiles} tiles
+              {preview.effectiveOptimalRange !== undefined && preview.effectiveMaxRange !== undefined
+                ? ` (opt ${preview.effectiveOptimalRange}/${preview.effectiveMaxRange}t)`
+                : ''}{' '}
+              · {getCoverLabel(preview.coverLevel)} · Facing {getFacingLabel(target.facing)}
               {ammoDef ? ` · ${ammoDef.shortName}` : ''}
             </div>
           </div>
@@ -188,9 +191,13 @@ export const ShotPreviewCard: React.FC<ShotPreviewCardProps> = ({
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div className="stat-kv-label">Rounds / AP</div>
+            <div className="stat-kv-label">
+              {(preview.pelletsPerShot ?? 1) > 1 ? 'Shells / Pellets' : 'Rounds / AP'}
+            </div>
             <div className="mono" style={{ fontSize: 16, fontWeight: 800 }}>
-              {preview.rounds}rd · {preview.apCost} AP
+              {preview.rounds}rd
+              {(preview.pelletsPerShot ?? 1) > 1 ? ` ×${preview.pelletsPerShot}p` : ''} ·{' '}
+              {preview.apCost} AP
             </div>
             {isSuppressed && (
               <span className="tac-pill tac-pill-emerald" style={{ marginTop: 4 }}>

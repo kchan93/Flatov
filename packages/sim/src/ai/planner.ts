@@ -749,7 +749,12 @@ export function chooseNextEnemyCommand(state: RaidState, enemyId: EntityId): Rai
 
     let bestMove: { tile: ReachableTile; score: number; idx: number } | null = null;
     const weaponDef = enemy.loadout.weapon ? getWeaponDef(enemy.loadout.weapon.defId) : undefined;
-    const optimalRange = weaponDef?.optimalRangeTiles ?? 7;
+    const loadedAmmo = getLoadedAmmoState(enemy, state.rulesConfig.reloadMode);
+    const loadedAmmoDef = loadedAmmo.ammoDefId ? getAmmoDef(loadedAmmo.ammoDefId) : undefined;
+    const optimalRange = Math.max(
+      1,
+      (weaponDef?.optimalRangeTiles ?? 7) + Math.trunc(loadedAmmoDef?.optimalRangeDelta ?? 0)
+    );
 
     for (const cand of reachable) {
       if (samePos(cand.pos, enemy.pos)) {

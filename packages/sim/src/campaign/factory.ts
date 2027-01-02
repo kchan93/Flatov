@@ -37,7 +37,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 8;
+export const CAMPAIGN_VERSION = 9;
 export const CONTRACT_BOARD_SIZE = 3;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
@@ -619,27 +619,33 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('med_painkiller'),
     alloc('med_painkiller'),
     alloc('med_painkiller'),
+    alloc('med_hemostat'),
     // Starter throwables
     alloc('gren_frag_rgo'),
     alloc('gren_frag_rgo'),
+    alloc('gren_frag_v40'),
     alloc('gren_smoke_rdg'),
     alloc('gren_smoke_rdg'),
     alloc('gren_flash_zarya'),
     alloc('gren_flash_zarya'),
     // Starter vault key for Depot 2F Vault Room
     alloc('key_depot_vault'),
-    // Spare FMJ/Buckshot (2x) & AP/Slug (1x) ammo stacks across all four calibers
+    // Spare FMJ/Buckshot (2x), AP (1x), & specialty/slug ammo stacks across all four calibers
     alloc('ammo_9x19_fmj'),
     alloc('ammo_9x19_fmj'),
+    alloc('ammo_9x19_subsonic'),
     alloc('ammo_9x19_ap'),
     alloc('ammo_545_fmj'),
     alloc('ammo_545_fmj'),
+    alloc('ammo_545_hp'),
     alloc('ammo_545_ap'),
     alloc('ammo_762_fmj'),
     alloc('ammo_762_fmj'),
+    alloc('ammo_762_m80'),
     alloc('ammo_762_ap'),
     alloc('ammo_12ga_buck'),
     alloc('ammo_12ga_buck'),
+    alloc('ammo_12ga_slug'),
     alloc('ammo_12ga_ap20'),
     // Extra hideout weapon mods
     alloc('mod_red_dot'),

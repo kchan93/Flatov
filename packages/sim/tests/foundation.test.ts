@@ -150,27 +150,29 @@ describe('deterministic PRNG', () => {
 describe('catalog integrity', () => {
   it('contains exact locked counts and unique IDs', () => {
     expect(WEAPON_DEFS).toHaveLength(12);
-    expect(AMMO_DEFS).toHaveLength(8);
+    expect(AMMO_DEFS).toHaveLength(21);
     expect(MAGAZINE_DEFS).toHaveLength(12);
     expect(MOD_DEFS).toHaveLength(11);
-    expect(ARMOR_DEFS).toHaveLength(6); // 3 vests + 3 helmets
-    expect(RIG_DEFS).toHaveLength(3);
-    expect(BACKPACK_DEFS).toHaveLength(3);
-    expect(MED_DEFS).toHaveLength(4);
-    expect(THROWABLE_DEFS).toHaveLength(3);
-    expect(VALUABLE_DEFS).toHaveLength(12);
+    expect(ARMOR_DEFS).toHaveLength(10); // 5 vests + 5 helmets (Classes 2-5)
+    expect(RIG_DEFS).toHaveLength(4);
+    expect(BACKPACK_DEFS).toHaveLength(4);
+    expect(MED_DEFS).toHaveLength(9);
+    expect(THROWABLE_DEFS).toHaveLength(5);
+    expect(VALUABLE_DEFS).toHaveLength(25);
     expect(KEY_DEFS).toHaveLength(3);
 
     const ids = ALL_ITEM_DEFS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(Object.keys(CATALOG)).toHaveLength(ALL_ITEM_DEFS.length);
     expect(listCatalogByCategory('weapon')).toHaveLength(12);
-    expect(listCatalogByCategory('armor')).toHaveLength(3);
-    expect(listCatalogByCategory('helmet')).toHaveLength(3);
-    expect(listCatalogByCategory('rig')).toHaveLength(3);
-    expect(listCatalogByCategory('backpack')).toHaveLength(3);
-    expect(listCatalogByCategory('throwable')).toHaveLength(3);
-    expect(listCatalogByCategory('valuable')).toHaveLength(12);
+    expect(listCatalogByCategory('ammo')).toHaveLength(21);
+    expect(listCatalogByCategory('armor')).toHaveLength(5);
+    expect(listCatalogByCategory('helmet')).toHaveLength(5);
+    expect(listCatalogByCategory('rig')).toHaveLength(4);
+    expect(listCatalogByCategory('backpack')).toHaveLength(4);
+    expect(listCatalogByCategory('med')).toHaveLength(9);
+    expect(listCatalogByCategory('throwable')).toHaveLength(5);
+    expect(listCatalogByCategory('valuable')).toHaveLength(25);
     expect(listCatalogByCategory('key')).toHaveLength(3);
     for (const keyDef of KEY_DEFS) {
       expect(keyDef.maxUses).toBe(3);
@@ -227,19 +229,38 @@ describe('catalog integrity', () => {
     }
   });
 
-  it('ensures every weapon has compatible FMJ/AP ammo, compatible mags, and valid mods', () => {
+  it('ensures every weapon has diverse compatible ammo, buckshot vs slug separation, compatible mags, and valid mods', () => {
     for (const weapon of WEAPON_DEFS) {
       expect(getWeaponDef(weapon.id)).toBe(weapon);
       const compatibleAmmo = AMMO_DEFS.filter((a) => isAmmoCompatibleWithWeapon(a.id, weapon.id));
-      expect(compatibleAmmo.some((a) => a.grade === 'fmj')).toBe(true);
+      expect(compatibleAmmo.length).toBeGreaterThanOrEqual(5);
       expect(compatibleAmmo.some((a) => a.grade === 'ap')).toBe(true);
-      for (const fmj of compatibleAmmo.filter((a) => a.grade === 'fmj')) {
-        expect(fmj.penPower).toBeGreaterThanOrEqual(15);
-        expect(fmj.penPower).toBeLessThanOrEqual(20);
+
+      if (weapon.weaponClass === 'shotgun') {
+        const buckshots = compatibleAmmo.filter((a) => a.grade === 'buckshot');
+        const slugs = compatibleAmmo.filter((a) => a.grade === 'slug' || a.grade === 'ap');
+        expect(buckshots.length).toBeGreaterThanOrEqual(2);
+        expect(slugs.length).toBeGreaterThanOrEqual(2);
+        for (const b of buckshots) {
+          expect(b.pelletCount ?? 1).toBeGreaterThanOrEqual(5);
+          expect(b.maxRangeDelta ?? 0).toBeLessThan(0);
+        }
+        for (const s of slugs) {
+          expect(s.pelletCount ?? 1).toBe(1);
+          expect(s.maxRangeDelta ?? 0).toBeGreaterThan(0);
+        }
+      } else {
+        expect(compatibleAmmo.some((a) => a.grade === 'fmj')).toBe(true);
+        expect(compatibleAmmo.some((a) => a.grade === 'hp')).toBe(true);
+        for (const fmj of compatibleAmmo.filter((a) => a.grade === 'fmj')) {
+          expect(fmj.penPower).toBeGreaterThanOrEqual(15);
+          expect(fmj.penPower).toBeLessThanOrEqual(20);
+        }
       }
+
       for (const ap of compatibleAmmo.filter((a) => a.grade === 'ap')) {
         expect(ap.penPower).toBeGreaterThanOrEqual(32);
-        expect(ap.penPower).toBeLessThanOrEqual(42);
+        expect(ap.penPower).toBeLessThanOrEqual(50);
       }
 
       expect(weapon.compatibleMagDefIds.length).toBeGreaterThanOrEqual(1);

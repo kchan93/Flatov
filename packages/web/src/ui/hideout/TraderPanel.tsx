@@ -374,6 +374,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
               const def = getItemDef(offer.defId);
               if (!def) return null;
               const wpnDef = getWeaponDef(offer.defId);
+              const ammoDef = getAmmoDef(offer.defId);
               const modDef = getModDef(offer.defId);
               const magDef = getMagDef(offer.defId);
               const rigDef = getRigDef(offer.defId);
@@ -463,6 +464,32 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                         {Math.round(wpnDef.baseAccBp / 100)}% acc · {wpnDef.compatibleMods.length} mods
                       </div>
                     )}
+                    {ammoDef && (() => {
+                      const pellets = Math.max(1, Math.trunc(ammoDef.pelletCount ?? 1));
+                      const dmgStr =
+                        pellets > 1 ? `${pellets}×${ammoDef.fleshDamage}` : `${ammoDef.fleshDamage}`;
+                      const mods: string[] = [];
+                      if (ammoDef.optimalRangeDelta || ammoDef.maxRangeDelta) {
+                        const o = ammoDef.optimalRangeDelta ?? 0;
+                        const m = ammoDef.maxRangeDelta ?? 0;
+                        mods.push(`Rng ${o >= 0 ? '+' : ''}${o}/${m >= 0 ? '+' : ''}${m}t`);
+                      }
+                      if (ammoDef.accuracyModBp) {
+                        mods.push(
+                          `Acc ${ammoDef.accuracyModBp > 0 ? '+' : ''}${Math.round(ammoDef.accuracyModBp / 100)}%`
+                        );
+                      }
+                      if (ammoDef.noiseDelta) {
+                        mods.push(`Noise ${ammoDef.noiseDelta > 0 ? '+' : ''}${ammoDef.noiseDelta}t`);
+                      }
+                      return (
+                        <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
+                          {ammoDef.caliber} · {dmgStr} DMG · Pen {ammoDef.penPower} · Bld{' '}
+                          {Math.round(ammoDef.bleedChanceBp / 100)}%
+                          {mods.length > 0 ? ` · ${mods.join(' · ')}` : ''}
+                        </div>
+                      );
+                    })()}
                     {magDef && (
                       <div className="slot-item-sub mono" style={{ marginTop: 3, fontSize: 10 }}>
                         For:{' '}

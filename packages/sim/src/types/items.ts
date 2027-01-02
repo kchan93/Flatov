@@ -13,7 +13,15 @@ export type Caliber = '9x19' | '5.45x39' | '7.62x51' | '12ga';
 
 export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun';
 
-export type AmmoGrade = 'fmj' | 'ap';
+export type AmmoGrade =
+  | 'hp'
+  | 'fmj'
+  | 'match'
+  | 'ap'
+  | 'subsonic'
+  | 'buckshot'
+  | 'slug'
+  | 'flechette';
 
 export type ModSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
 export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'] as const;
@@ -83,6 +91,18 @@ export interface AmmoDef extends ItemDefBase {
   bleedChanceBp: BasisPoints;
   fractureChanceBp: BasisPoints;
   defaultStack: number;
+  /** Number of projectiles/pellets rolled per cartridge/shell fired (default 1). */
+  pelletCount?: number;
+  /** Delta tiles added to weapon `optimalRangeTiles`. */
+  optimalRangeDelta?: number;
+  /** Delta tiles added to weapon `rangeTiles`. */
+  maxRangeDelta?: number;
+  /** Extra per-tile accuracy falloff in bp beyond optimal range (added to base 400 bp/tile). */
+  rangeFalloffPerTileDeltaBp?: BasisPoints;
+  /** Flat accuracy modifier in bp applied to shots fired with this ammo. */
+  accuracyModBp?: BasisPoints;
+  /** Delta applied to gunshot noise radius (negative for subsonic rounds). */
+  noiseDelta?: number;
 }
 
 export interface MagazineDef extends ItemDefBase {
@@ -118,7 +138,7 @@ export interface ModDef extends ItemDefBase {
 }
 
 export interface ArmorDefBase extends ItemDefBase {
-  armorClass: 2 | 3 | 4;
+  armorClass: 2 | 3 | 4 | 5;
   maxDurability: number;
   protectedZones: LimbZone[];
 }

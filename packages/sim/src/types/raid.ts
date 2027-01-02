@@ -216,6 +216,7 @@ export type RaidEvent =
       ammoDefId: ItemDefId;
       mode: FireMode;
       rounds: number;
+      pelletsPerShot?: number;
       noiseRadius: number;
       suppressed: boolean;
       targetLimb?: LimbZone;
@@ -225,6 +226,8 @@ export type RaidEvent =
       shooterId: EntityId;
       targetId: EntityId;
       roundIndex: number;
+      shotIndex?: number;
+      pelletIndex?: number;
       hit: boolean;
       roll: number;
       hitChanceBp: BasisPoints;
@@ -455,6 +458,9 @@ export interface ShotPreview {
   baseAccBp: BasisPoints;
   finalHitChanceBp: BasisPoints;
   rounds: number;
+  pelletsPerShot?: number;
+  effectiveOptimalRange?: number;
+  effectiveMaxRange?: number;
   ammoDefId?: ItemDefId;
   expectedDamage: number;
   noiseRadius: number;

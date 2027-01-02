@@ -449,7 +449,11 @@ export function previewMove(
   const modRangeBonus = unit.loadout.weapon
     ? getAttachedModDefs(unit.loadout.weapon).reduce((sum, m) => sum + (m.rangeBonus ?? 0), 0)
     : 0;
-  const weaponMaxRange = weaponDef ? weaponDef.rangeTiles + modRangeBonus : unit.visionRange;
+  const loadedForMove = getLoadedAmmoState(unit, state.rulesConfig.reloadMode);
+  const moveAmmoDef = loadedForMove.ammoDefId ? getAmmoDef(loadedForMove.ammoDefId) : undefined;
+  const weaponMaxRange = weaponDef
+    ? Math.max(1, weaponDef.rangeTiles + modRangeBonus + Math.trunc(moveAmmoDef?.maxRangeDelta ?? 0))
+    : unit.visionRange;
 
   for (const watcher of watchers) {
     if (isOperator) {
@@ -580,7 +584,7 @@ export function previewShot(
       hasLos,
       coverLevel,
       baseAccBp: weaponDef.baseAccBp,
-      noiseRadius: getGunshotNoiseRadius(weaponDef, weaponItem),
+      noiseRadius: getGunshotNoiseRadius(weaponDef, weaponItem, ammoDef),
       ammoDefId: loaded.ammoDefId,
     };
   }
@@ -615,6 +619,9 @@ export function previewShot(
     penChanceBp: breakdown.penChanceBp,
     rounds: breakdown.shotsFired,
     shotsFired: breakdown.shotsFired,
+    pelletsPerShot: breakdown.pelletsPerShot,
+    effectiveOptimalRange: breakdown.effectiveOptimalRange,
+    effectiveMaxRange: breakdown.effectiveMaxRange,
     burstRoundChancesBp: [...breakdown.burstRoundChancesBp],
     ammoDefId: ammoDef.id,
     expectedDamage: breakdown.expectedDamage,
