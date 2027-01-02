@@ -113,7 +113,8 @@ export function getSquadClinicHealCost(campaign: CampaignState): Credits {
   return total;
 }
 
-export function getArmorRepairRatePerPoint(armorClass: 2 | 3 | 4): Credits {
+export function getArmorRepairRatePerPoint(armorClass: 2 | 3 | 4 | 5): Credits {
+  if (armorClass === 5) return 52;
   if (armorClass === 4) return 35;
   if (armorClass === 3) return 22;
   return 12;

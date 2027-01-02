@@ -157,7 +157,8 @@ function fallbackArmorRepairCost(item: ItemInstance | null | undefined): Credits
   const dur = Math.max(0, Math.min(maxDur, Math.trunc(item.durability ?? maxDur)));
   const missing = maxDur - dur;
   if (missing <= 0) return 0;
-  const rate = armorDef.armorClass >= 4 ? 35 : armorDef.armorClass === 3 ? 22 : 12;
+  const rate =
+    armorDef.armorClass >= 5 ? 52 : armorDef.armorClass === 4 ? 35 : armorDef.armorClass === 3 ? 22 : 12;
   return missing * rate;
 }
 
