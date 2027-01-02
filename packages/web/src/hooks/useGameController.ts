@@ -841,7 +841,14 @@ export function useGameController(): GameController {
 
       const nextPreview = previewMove(current, activeOp.id, pos, sprintModeRef.current);
       if (!nextPreview.ok) {
-        showNotice(nextPreview.error ?? 'Tile unreachable.', 'amber');
+        if (nextPreview.path.length > 0 && nextPreview.apCost > 0 && nextPreview.remainingAp < 0) {
+          showNotice(
+            `Need ${nextPreview.apCost} AP to move there (have ${activeOp.ap} AP).`,
+            'amber'
+          );
+        } else {
+          showNotice(nextPreview.error ?? 'Tile unreachable.', 'amber');
+        }
         return;
       }
       setPreviewTargetTile(pos);

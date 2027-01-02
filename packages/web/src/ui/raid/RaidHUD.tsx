@@ -250,12 +250,10 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
         <CombatLog entries={combatLog} />
       </div>
 
-      {/* Move Preview LoS / Flank / Overwatch Pill */}
+      {/* Move Preview AP / LoS / Flank / Overwatch Pill */}
       {movePreview &&
         movePreview.ok &&
-        !shotPreview &&
-        ((movePreview.destinationTargets?.length ?? 0) > 0 ||
-          movePreview.triggersOverwatchUnitIds.length > 0) && (() => {
+        !shotPreview && (() => {
           const targets = movePreview.destinationTargets ?? [];
           const inRangeCount = targets.filter((t) => t.inWeaponRange).length;
           const flankedCount = targets.filter((t) => t.flanked && t.inWeaponRange).length;
@@ -263,7 +261,8 @@ export const RaidHUD: React.FC<RaidHUDProps> = ({
           return (
             <div className="move-preview-pill" role="status" aria-live="polite">
               <span>MOVE {movePreview.apCost} AP</span>
-              <span className="pill-los">LoS: {inRangeCount}</span>
+              <span className="pill-rem">{movePreview.remainingAp} AP left</span>
+              {targets.length > 0 && <span className="pill-los">LoS: {inRangeCount}</span>}
               {flankedCount > 0 && <span className="pill-flank">{flankedCount} FLANK</span>}
               {hasOw && <span className="pill-ow">OW ALERT</span>}
             </div>

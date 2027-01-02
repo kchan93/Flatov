@@ -1573,6 +1573,10 @@ select:focus-visible,
   z-index: 26;
 }
 
+.move-preview-pill .pill-rem {
+  color: var(--text-secondary);
+}
+
 .move-preview-pill .pill-los {
   color: #5eead4;
 }

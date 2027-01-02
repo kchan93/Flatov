@@ -1160,7 +1160,8 @@ export class FlatovRenderer {
       }
     }
 
-    // Move preview path, destination cover shields, and noise ring
+    // Move preview path, destination cover shields, noise ring, and AP cost badge
+    let moveCostBadge: Container | null = null;
     if (view.movePreview && view.movePreview.ok && view.movePreview.path.length > 0) {
       const pathColor =
         view.movePreview.triggersOverwatchUnitIds.length > 0
@@ -1207,6 +1208,28 @@ export class FlatovRenderer {
             drawCoverShield(g, pd.sx + offset.x, pd.sy + offset.y, cover);
           }
         }
+
+        const badge = new Container();
+        badge.position.set(pd.sx, pd.sy - 20);
+        const labelText = `${view.movePreview.apCost} AP`;
+        const pillW = Math.max(36, labelText.length * 7 + 12);
+        const bg = new Graphics();
+        bg.roundRect(-pillW / 2, -9, pillW, 18, 5)
+          .fill({ color: 0x0b1220, alpha: 0.92 })
+          .stroke({ width: 1.4, color: pathColor, alpha: 0.95 });
+        const label = new Text({
+          text: labelText,
+          style: {
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            fontSize: 10,
+            fontWeight: '700',
+            fill: pathColor,
+          },
+        });
+        label.anchor.set(0.5, 0.5);
+        label.position.set(0, 0);
+        badge.addChild(bg, label);
+        moveCostBadge = badge;
       }
 
       // XCOM-style LoS / Flanking preview from the hovered destination tile to spotted enemies
@@ -1292,6 +1315,9 @@ export class FlatovRenderer {
     }
 
     layer.addChild(g);
+    if (moveCostBadge) {
+      layer.addChild(moveCostBadge);
+    }
   }
 
   private getShieldOffset(camDir: EdgeDir): { x: number; y: number } {
