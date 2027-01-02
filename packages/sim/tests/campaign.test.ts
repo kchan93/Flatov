@@ -12,12 +12,17 @@ import {
   THROWABLE_DEFS,
   WEAPON_DEFS,
   getBackpackCapacitySlots,
+  getHideoutModifiers,
+  getHideoutUpgradeQuote,
   getItemInstanceWeightG,
+  getItemInsuranceCost,
   getLevelBonuses,
   getMagDef,
+  getOperatorInsuranceCost,
   getOperatorLimbMaxHp,
   getOperatorMaxCarryCapacityG,
   getOperatorRigSpace,
+  getTraderLoyaltyLevel,
   getUnspentPerkTiers,
   getWeaponDef,
   getWeaponMagCapacity,
@@ -229,6 +234,7 @@ describe('campaign factory', () => {
 describe('hideout loadout, mods, and seed management', () => {
   it('supports hideout-only mod attach, swap, detach, and rejects incompatible mods', () => {
     let state = createInitialCampaign();
+    state.traderRep = 750;
     const redDot = state.stash.find((i) => i.defId === 'mod_red_dot')!;
     const rifleman = state.roster.find((op) => op.role === 'rifleman')!;
     const pointman = state.roster.find((op) => op.role === 'pointman')!;
@@ -389,7 +395,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
     };
 
     const migrated = sanitizeCampaignState(legacyV5);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated.reloadMode).toBe('magazines');
 
     const expectedTotals = { ...initialTotals };
@@ -477,6 +483,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
 describe('trader, clinic, and contract economy', () => {
   it('handles trader buy/sell including insufficient funds and durability/valuable pricing', () => {
     let state = createInitialCampaign();
+    state.traderRep = 750;
 
     // Buy Class 3 vest
     const buyOk = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_arm_c3_tac' });
@@ -553,27 +560,30 @@ describe('trader, clinic, and contract economy', () => {
     expect(getSquadClinicHealCost(healedAll.nextState)).toBe(0);
   });
 
-  it('claims completed contracts, grants reward item/credits, and alternates next contract reward', () => {
+  it('claims completed contracts, grants reward item/credits, and replaces the claimed slot on the 3-contract board', () => {
     let state = createInitialCampaign();
     expect(stepCampaign(state, { type: 'CLAIM_CONTRACT' }).ok).toBe(false);
 
+    state.contracts![0]!.completed = true;
     state.contract.completed = true;
-    const claim1 = stepCampaign(state, { type: 'CLAIM_CONTRACT' });
+    const claim1 = stepCampaign(state, { type: 'CLAIM_CONTRACT', contractId: state.contracts![0]!.id });
     expect(claim1.ok).toBe(true);
     expect(claim1.nextState.credits).toBe(DEFAULT_INITIAL_CREDITS + 4500);
     expect(claim1.nextState.stash.some((i) => i.defId === 'arm_c4_heavy')).toBe(true);
-    expect(claim1.nextState.contract.id).toBe('contract_2');
+    expect(claim1.nextState.contracts).toHaveLength(3);
+    expect(claim1.nextState.contract.id).toBe('contract_4');
     expect(claim1.nextState.contract.completed).toBe(false);
     expect(claim1.nextState.contract.claimed).toBe(false);
-    expect(claim1.nextState.contract.rewardItemDefId).toBe('mod_suppressor');
+    expect(claim1.nextState.contract.rewardItemDefId).toBe('wpn_an94');
 
     state = claim1.nextState;
+    state.contracts![0]!.completed = true;
     state.contract.completed = true;
-    const claim2 = stepCampaign(state, { type: 'CLAIM_CONTRACT' });
+    const claim2 = stepCampaign(state, { type: 'CLAIM_CONTRACT', contractId: state.contracts![0]!.id });
     expect(claim2.ok).toBe(true);
-    expect(claim2.nextState.stash.some((i) => i.defId === 'mod_suppressor')).toBe(true);
-    expect(claim2.nextState.contract.id).toBe('contract_3');
-    expect(claim2.nextState.contract.rewardItemDefId).toBe('hlm_c4_altyn');
+    expect(claim2.nextState.stash.some((i) => i.defId === 'wpn_an94')).toBe(true);
+    expect(claim2.nextState.contract.id).toBe('contract_5');
+    expect(claim2.nextState.contract.rewardItemDefId).toBe('rig_assault');
   });
 });
 
@@ -860,6 +870,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     expect(overflowMove.ok).toBe(false);
 
     // Equipping Assault Rig & Raid Pack raises slot and weight caps immediately.
+    state.traderRep = 750;
     state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_rig_assault' }).nextState;
     state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_pack_raid' }).nextState;
     const assaultRig = state.stash.find((i) => i.defId === 'rig_assault')!;
@@ -896,7 +907,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1112,7 +1123,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1129,6 +1140,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     const grip = state.stash.find((i) => i.defId === 'mod_foregrip')!;
 
     // Buy new weapons & mods to validate rail variance.
+    state.traderRep = 750;
     state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mp9' }).nextState;
     state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_an94' }).nextState;
     state = stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_mod_choke' }).nextState;
@@ -1211,7 +1223,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1511,7 +1523,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);
@@ -1531,7 +1543,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v6);
-    expect(migrated.version).toBe(7);
+    expect(migrated.version).toBe(8);
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.keys)).toBe(true);
     }
@@ -1571,5 +1583,249 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     const wornKey = createItemInstance('key_bunker_armory', 902, { charges: 1 });
     expect(getItemSellPrice(fullKey)).toBeGreaterThan(getItemSellPrice(wornKey));
     expect(getItemSellPrice(wornKey)).toBeGreaterThan(0);
+  });
+});
+
+describe('Milestone 1C: Hideout upgrades, loyalty levels, crafting, multi-contracts, and insurance', () => {
+  it('migrates v7 saves to v8 with hideout state, traderRep, 3-contract board, and offer loyalty levels', () => {
+    const base = createInitialCampaign('FLATOV-M1C-MIG');
+    const v7 = JSON.parse(JSON.stringify(base)) as CampaignState;
+    v7.version = 7;
+    delete v7.hideout;
+    delete v7.traderRep;
+    delete v7.contracts;
+    delete v7.nextContractSeq;
+    for (const offer of v7.traderOffers) {
+      delete offer.requiredLoyaltyLevel;
+    }
+
+    const migrated = sanitizeCampaignState(v7);
+    expect(migrated.version).toBe(8);
+    expect(migrated.hideout).toEqual({
+      medstation: 0,
+      workbench: 0,
+      intel_center: 0,
+      locker: 0,
+    });
+    expect(migrated.traderRep).toBe(0);
+    expect(migrated.contracts).toHaveLength(3);
+    expect(migrated.traderOffers.every((o) => o.requiredLoyaltyLevel !== undefined)).toBe(true);
+  });
+
+  it('supports full-credit and salvage-discounted Hideout upgrades and applies discounts/bonuses', () => {
+    let state = createInitialCampaign('FLATOV-M1C-UPG');
+    state.credits = 100000;
+    const bolts = createItemInstance('val_bolts', state.nextItemSeq++);
+    state.stash.push(bolts);
+
+    // Upgrade Workbench Lv1 with salvage discount (consumes val_bolts)
+    const wbQuote = getHideoutUpgradeQuote(state, 'workbench');
+    expect(wbQuote.hasSalvageInStash).toBe(true);
+    expect(wbQuote.discountedCredits).toBe(wbQuote.baseCredits - wbQuote.salvageDiscountCredits);
+    const wbRes = stepCampaign(state, {
+      type: 'UPGRADE_HIDEOUT',
+      stationId: 'workbench',
+      useSalvage: true,
+    });
+    expect(wbRes.ok).toBe(true);
+    expect(wbRes.nextState.hideout?.workbench).toBe(1);
+    expect(wbRes.nextState.credits).toBe(state.credits - wbQuote.discountedCredits);
+    expect(wbRes.nextState.stash.some((i) => i.id === bolts.id)).toBe(false);
+    state = wbRes.nextState;
+
+    // Upgrade Medstation, Intel Center, and Locker at full credits
+    const medRes = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'medstation' });
+    expect(medRes.ok).toBe(true);
+    state = medRes.nextState;
+    const intelRes = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'intel_center' });
+    expect(intelRes.ok).toBe(true);
+    state = intelRes.nextState;
+    const lockerRes = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'locker' });
+    expect(lockerRes.ok).toBe(true);
+    state = lockerRes.nextState;
+
+    const mods = getHideoutModifiers(state.hideout);
+    expect(mods.clinicDiscountBp).toBe(2000);
+    expect(mods.repairDiscountBp).toBe(2000);
+    expect(mods.contractCreditBonusBp).toBe(1500);
+    expect(mods.sellRatioBp).toBe(6500);
+    expect(mods.extractedXpBonusBp).toBe(1000);
+
+    // Verify Clinic, Armor Repair, and Trader Sell reflect active hideout bonuses
+    const op = state.roster[0]!;
+    op.limbs.THORAX.hp -= 20;
+    const baseHeal = getClinicHealCost(op);
+    const discHeal = getClinicHealCost(op, state.hideout);
+    expect(discHeal).toBeLessThan(baseHeal);
+
+    op.loadout.vest!.durability = 20;
+    const baseRepair = getArmorRepairCost(op.loadout.vest);
+    const discRepair = getArmorRepairCost(op.loadout.vest, state.hideout);
+    expect(discRepair).toBeLessThan(baseRepair);
+
+    const wpn = createItemInstance('wpn_ak74m', state.nextItemSeq++);
+    expect(getItemSellPrice(wpn, state.hideout)).toBeGreaterThan(getItemSellPrice(wpn));
+  });
+
+  it('enforces Workbench level gating and crafts AP ammo/grenades/IFAK from stash inputs', () => {
+    let state = createInitialCampaign('FLATOV-M1C-CRAFT');
+    state.credits = 50000;
+    expect(stepCampaign(state, { type: 'CRAFT_ITEM', recipeId: 'craft_9x19_ap' }).ok).toBe(false);
+
+    state = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'workbench' }).nextState;
+    const fmjBefore = state.stash
+      .filter((i) => i.defId === 'ammo_9x19_fmj')
+      .reduce((s, i) => s + (i.quantity ?? 0), 0);
+    const apBefore = state.stash
+      .filter((i) => i.defId === 'ammo_9x19_ap')
+      .reduce((s, i) => s + (i.quantity ?? 0), 0);
+
+    const craftAp = stepCampaign(state, { type: 'CRAFT_ITEM', recipeId: 'craft_9x19_ap' });
+    expect(craftAp.ok).toBe(true);
+    const fmjAfter = craftAp.nextState.stash
+      .filter((i) => i.defId === 'ammo_9x19_fmj')
+      .reduce((s, i) => s + (i.quantity ?? 0), 0);
+    const apAfter = craftAp.nextState.stash
+      .filter((i) => i.defId === 'ammo_9x19_ap')
+      .reduce((s, i) => s + (i.quantity ?? 0), 0);
+    expect(fmjAfter).toBe(fmjBefore - 24);
+    expect(apAfter).toBe(apBefore + 24);
+
+    // Lv 2 & Lv 3 recipes locked at Lv 1
+    expect(stepCampaign(craftAp.nextState, { type: 'CRAFT_ITEM', recipeId: 'craft_frag' }).ok).toBe(false);
+    expect(stepCampaign(craftAp.nextState, { type: 'CRAFT_ITEM', recipeId: 'craft_ifak' }).ok).toBe(false);
+
+    // Upgrade to Lv 3 and craft IFAK
+    state = stepCampaign(craftAp.nextState, { type: 'UPGRADE_HIDEOUT', stationId: 'workbench' }).nextState;
+    state = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'workbench' }).nextState;
+    const ifakBefore = state.stash.filter((i) => i.defId === 'med_ifak').length;
+    const craftIfak = stepCampaign(state, { type: 'CRAFT_ITEM', recipeId: 'craft_ifak' });
+    expect(craftIfak.ok).toBe(true);
+    expect(craftIfak.nextState.stash.filter((i) => i.defId === 'med_ifak').length).toBe(ifakBefore + 1);
+  });
+
+  it('enforces Trader Loyalty Level gating at LL1/LL2/LL3', () => {
+    let state = createInitialCampaign('FLATOV-M1C-LL');
+    state.credits = 50000;
+    expect(getTraderLoyaltyLevel(state.traderRep)).toBe(1);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mp5k' }).ok).toBe(true);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_an94' }).ok).toBe(false);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mk14_ebr' }).ok).toBe(false);
+
+    state.traderRep = 250;
+    expect(getTraderLoyaltyLevel(state.traderRep)).toBe(2);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_an94' }).ok).toBe(true);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mk14_ebr' }).ok).toBe(false);
+
+    state.traderRep = 600;
+    expect(getTraderLoyaltyLevel(state.traderRep)).toBe(3);
+    expect(stepCampaign(state, { type: 'TRADER_BUY', offerId: 'offer_wpn_mk14_ebr' }).ok).toBe(true);
+  });
+
+  it('completes multiple contracts simultaneously in one raid and applies Medstation recovery, XP bonus, and insurance', () => {
+    let state = createInitialCampaign('FLATOV-M1C-BOARD');
+    state.credits = 50000;
+    // Upgrade Medstation Lv1 (+15% HP recovery, cures bleeds) & Locker Lv1 (+10% XP)
+    state = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'medstation' }).nextState;
+    state = stepCampaign(state, { type: 'UPGRADE_HIDEOUT', stationId: 'locker' }).nextState;
+
+    const op0 = state.roster[0]!;
+    const op1 = state.roster[1]!;
+    const insItem = op1.loadout.weapon!;
+    const insCost = getItemInsuranceCost(insItem, state.hideout);
+    expect(insCost).toBeGreaterThan(0);
+    const insOp1 = stepCampaign(state, { type: 'INSURE_ITEM', operatorId: op1.id, slot: 'weapon' });
+    expect(insOp1.ok).toBe(true);
+    state = insOp1.nextState;
+    expect(getItemInsuranceCost(state.roster[1]!.loadout.weapon, state.hideout)).toBe(0);
+
+    // Ensure op0 has an uninsured kit we can bulk-insure with INSURE_SQUAD
+    const op0Fee = getOperatorInsuranceCost(state.roster[0]!, state.hideout);
+    expect(op0Fee).toBeGreaterThan(0);
+    const insSquad = stepCampaign(state, { type: 'INSURE_SQUAD', operatorId: op0.id });
+    expect(insSquad.ok).toBe(true);
+    state = insSquad.nextState;
+    expect(getOperatorInsuranceCost(state.roster[0]!, state.hideout)).toBe(0);
+
+    const intel = createItemInstance('val_intel_folder', state.nextItemSeq++);
+    const returnedOp0 = JSON.parse(JSON.stringify(state.roster[0]!));
+    returnedOp0.limbs.THORAX.hp = 45;
+    returnedOp0.limbs.ARMS.bleeding = true;
+    returnedOp0.pendingRaidXp = 100;
+
+    // Initial board: contract_1 (Depot intel), contract_2 (eliminate boss), contract_3 (Clinic bio-sample)
+    const summary: RaidSummary = {
+      raidId: 'raid_m1c',
+      seed: state.raidSeed,
+      zoneId: 'depot',
+      reloadMode: 'magazines',
+      turnsElapsed: 10,
+      extractedOperatorCount: 1,
+      kiaOperatorCount: 1,
+      miaOperatorCount: 0,
+      contractItemRecovered: true,
+      contractCompleted: true,
+      extractedLoot: [intel],
+      extractedLootValueCredits: 3000,
+      creditDelta: 0,
+      totalXpEarned: 100,
+      totalXpKept: 100,
+      bossKilled: true,
+      powerActivated: false,
+      operatorOutcomes: [
+        {
+          operatorId: op0.id,
+          name: op0.name,
+          role: op0.role,
+          status: 'EXTRACTED',
+          kills: 3,
+          xpEarned: 100,
+          xpKept: 100,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [],
+        },
+        {
+          operatorId: op1.id,
+          name: op1.name,
+          role: op1.role,
+          status: 'KIA',
+          kills: 0,
+          xpEarned: 0,
+          xpKept: 0,
+          levelBefore: 1,
+          levelAfter: 1,
+          lostGearIds: [insItem.id],
+        },
+      ],
+    };
+
+    const resolved = applyRaidResult(state, summary, { returnedOperators: [returnedOp0] });
+    // Both contract_1 and contract_2 complete simultaneously!
+    expect(resolved.contracts![0]!.completed).toBe(true);
+    expect(resolved.contracts![1]!.completed).toBe(true);
+    expect(resolved.contracts![2]!.completed).toBe(false);
+    // Trader rep gained on Depot extraction (+25)
+    expect(resolved.traderRep).toBe(25);
+    // Locker Lv1 gives +10% XP (100 -> 110)
+    expect(resolved.roster[0]!.xp).toBe(110);
+    // Medstation Lv1 heals Thorax HP passively & clears bleed
+    expect(resolved.roster[0]!.limbs.THORAX.hp).toBeGreaterThan(45);
+    expect(resolved.roster[0]!.limbs.ARMS.bleeding).toBe(false);
+    // Insured weapon from KIA op1 returned to stash without insured flag
+    const recoveredWpn = resolved.stash.find((i) => i.id === insItem.id);
+    expect(recoveredWpn).toBeDefined();
+    expect(recoveredWpn!.insured).toBeUndefined();
+    // Extracted insured weapon on op0 stays insured
+    expect(resolved.roster[0]!.loadout.weapon!.insured).toBe(true);
+
+    // Claim contract_2 directly — only slot 1 gets replaced, contract_1 stays completed!
+    const claimedC2 = stepCampaign(resolved, { type: 'CLAIM_CONTRACT', contractId: 'contract_2' });
+    expect(claimedC2.ok).toBe(true);
+    expect(claimedC2.nextState.contracts![0]!.id).toBe('contract_1');
+    expect(claimedC2.nextState.contracts![0]!.completed).toBe(true);
+    expect(claimedC2.nextState.contracts![1]!.id).not.toBe('contract_2');
+    expect(claimedC2.nextState.contracts![1]!.completed).toBe(false);
+    expect(claimedC2.nextState.contracts![2]!.id).toBe('contract_3');
   });
 });

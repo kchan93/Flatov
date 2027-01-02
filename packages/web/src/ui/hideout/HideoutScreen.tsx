@@ -1,10 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { RAID_ZONE_LIST, getUnspentPerkTiers } from '@flatov/sim';
+import {
+  RAID_ZONE_LIST,
+  getCampaignContracts,
+  getTraderLoyaltyLevel,
+  getUnspentPerkTiers,
+} from '@flatov/sim';
 import type {
   CampaignState,
   Credits,
   EntityId,
   EquipmentSlot,
+  HideoutStationId,
   ItemDefId,
   ItemInstance,
   ItemInstanceId,
@@ -15,9 +21,10 @@ import type {
   RaidZoneId,
 } from '@flatov/sim';
 import { ArmoryWorkspace } from './ArmoryWorkspace';
+import { HideoutOpsPanel } from './HideoutOpsPanel';
 import { TraderPanel } from './TraderPanel';
 
-export type HideoutTab = 'armory' | 'trader';
+export type HideoutTab = 'armory' | 'trader' | 'hideout';
 
 export interface HideoutScreenProps {
   campaign: CampaignState;
@@ -29,6 +36,8 @@ export interface HideoutScreenProps {
   getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
   getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
   squadArmorRepairCost?: Credits;
+  getOperatorInsuranceFee?: (entry: OperatorRosterEntry) => Credits;
+  squadInsuranceCost?: Credits;
   onDeployRaid: () => void;
   onSetRaidSeed: (seed: string) => void;
   onSetRaidZone?: (zoneId: RaidZoneId) => void;
@@ -59,7 +68,11 @@ export interface HideoutScreenProps {
   onClinicHealAll: () => void;
   onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
   onRepairAllArmor?: () => void;
-  onClaimContract: () => void;
+  onClaimContract: (contractId?: string) => void;
+  onUpgradeHideout?: (stationId: HideoutStationId, useSalvage?: boolean) => void;
+  onCraftItem?: (recipeId: string) => void;
+  onInsureItem?: (operatorId: EntityId, slot: EquipmentSlot) => void;
+  onInsureSquad?: (operatorId?: EntityId) => void;
   onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onClaimEmergencyGrant: () => void;
   onResetCampaign?: () => void;
@@ -75,6 +88,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   getArmorItemRepairCost,
   getOperatorRepairCost,
   squadArmorRepairCost,
+  getOperatorInsuranceFee,
+  squadInsuranceCost: _squadInsuranceCost,
   onDeployRaid,
   onSetRaidSeed,
   onSetRaidZone,
@@ -96,6 +111,10 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
   onRepairArmor,
   onRepairAllArmor,
   onClaimContract,
+  onUpgradeHideout,
+  onCraftItem,
+  onInsureItem,
+  onInsureSquad,
   onSelectPerk,
   onClaimEmergencyGrant,
   onResetCampaign,
@@ -155,7 +174,20 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
     }
   };
 
-  const contractReady = campaign.contract.completed && !campaign.contract.claimed;
+  const contracts = getCampaignContracts(campaign);
+  const readyContractCount = contracts.filter((c) => c.completed && !c.claimed).length;
+  const loyaltyLevel = getTraderLoyaltyLevel(campaign.traderRep);
+  const hideoutState = campaign.hideout ?? {
+    medstation: 0,
+    workbench: 0,
+    intel_center: 0,
+    locker: 0,
+  };
+  const totalHideoutLevel =
+    hideoutState.medstation +
+    hideoutState.workbench +
+    hideoutState.intel_center +
+    hideoutState.locker;
   const totalUnspentPerks = campaign.roster.reduce(
     (sum, op) => sum + getUnspentPerkTiers(op.level, op.perks).length,
     0
@@ -179,6 +211,13 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             <span>{campaign.credits.toLocaleString()}</span>
             <span>₽</span>
           </div>
+
+          <span
+            className="tac-pill tac-pill-cyan mono"
+            title={`Trader Rep: ${campaign.traderRep ?? 0}`}
+          >
+            LL{loyaltyLevel} · {campaign.traderRep ?? 0} REP
+          </span>
 
           <div className="tac-segmented" role="group" aria-label="Raid zone">
             {RAID_ZONE_LIST.map((zone) => {
@@ -302,7 +341,21 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           aria-selected={activeTab === 'trader'}
           onClick={() => setActiveTab('trader')}
         >
-          Trader &amp; Contract{contractReady ? ' ●' : ''}
+          Trader &amp; Contracts
+          {readyContractCount > 0 && (
+            <span className="tac-pill tac-pill-emerald" style={{ marginLeft: 6 }}>
+              {readyContractCount} READY
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className={`hideout-tab${activeTab === 'hideout' ? ' active' : ''}`}
+          aria-selected={activeTab === 'hideout'}
+          onClick={() => setActiveTab('hideout')}
+        >
+          Hideout &amp; Ops ({totalHideoutLevel}/12)
         </button>
       </nav>
 
@@ -313,6 +366,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             selectedOperatorId={selectedOperatorId}
             getArmorItemRepairCost={getArmorItemRepairCost}
             getOperatorRepairCost={getOperatorRepairCost}
+            getOperatorInsuranceFee={getOperatorInsuranceFee}
             onSelectOperator={setSelectedOperatorId}
             onAutoPackMags={onAutoPackMags}
             onUnloadMag={onUnloadMag}
@@ -326,6 +380,8 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onSelectPerk={onSelectPerk}
             onQuickUseMed={onQuickUseMed}
             onRepairArmor={onRepairArmor}
+            onInsureItem={onInsureItem}
+            onInsureSquad={onInsureSquad}
           />
         )}
 
@@ -345,6 +401,14 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
             onRepairArmor={onRepairArmor}
             onRepairAllArmor={onRepairAllArmor}
             onClaimContract={onClaimContract}
+          />
+        )}
+
+        {activeTab === 'hideout' && (
+          <HideoutOpsPanel
+            campaign={campaign}
+            onUpgradeHideout={(stationId, useSalvage) => onUpgradeHideout?.(stationId, useSalvage)}
+            onCraftItem={(recipeId) => onCraftItem?.(recipeId)}
           />
         )}
       </main>

@@ -89,9 +89,27 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
             </div>
             <div className="slot-item-sub mono">
               XP Kept: +{summary.totalXpKept} / {summary.totalXpEarned}
+              {(summary.repEarned ?? 0) > 0 ? ` · +${summary.repEarned} Rep` : ''}
             </div>
           </div>
         </header>
+
+        {/* Insured Gear Recovery Banner */}
+        {summary.insuredRecoveredItems && summary.insuredRecoveredItems.length > 0 && (
+          <div className="tac-alert tac-alert-emerald" role="status">
+            <div>
+              <strong>
+                INSURANCE RECOVERY: {summary.insuredRecoveredItems.length} item
+                {summary.insuredRecoveredItems.length === 1 ? '' : 's'} returned to Hideout Stash
+              </strong>
+              <div className="slot-item-sub" style={{ color: 'inherit', opacity: 0.9 }}>
+                {summary.insuredRecoveredItems
+                  .map((item) => getItemDef(item.defId)?.shortName ?? item.defId)
+                  .join(', ')}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Contract Status Banner */}
         <div
@@ -113,8 +131,8 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
             </strong>
             <div className="slot-item-sub" style={{ color: 'inherit', opacity: 0.85 }}>
               {summary.contractCompleted
-                ? 'Claim your reward credits and gear bonus in the Hideout Trader & Contract tab.'
-                : 'Check your active objective in Trader & Contract, then re-deploy on the same seed or reroll.'}
+                ? 'Claim your reward credits and gear bonus in the Hideout Trader & Contracts tab.'
+                : 'Check your active objectives in Trader & Contracts, then re-deploy on the same seed or reroll.'}
             </div>
           </div>
         </div>

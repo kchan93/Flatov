@@ -2660,3 +2660,107 @@ select:focus-visible,
     max-width: none;
   }
 }
+
+/* Milestone 1C: Hideout & Ops, Loyalty, Multi-Contract Board, History, Insurance */
+.hideout-ops-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.station-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.craft-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.station-card {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.station-card.locked,
+.trader-offer-card.locked {
+  opacity: 0.68;
+}
+
+.loyalty-banner {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.contract-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.contract-board-item {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-steel);
+  background: rgba(10, 14, 20, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.op-career-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.history-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-steel);
+  background: rgba(10, 14, 20, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.insured-pill {
+  font-size: 9px;
+  padding: 1px 5px;
+}
+
+@media (max-width: 1024px) {
+  .craft-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .op-career-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 719px) {
+  .station-grid,
+  .craft-grid,
+  .op-career-row {
+    grid-template-columns: 1fr;
+  }
+}

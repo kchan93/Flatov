@@ -10,6 +10,10 @@ import type {
 import type { ItemCategory, ItemInstance, ModSlot } from './items';
 import type { LimbState, LimbZone, Loadout, OperatorRole, PerkId, UnitStatus } from './unit';
 
+export type HideoutStationId = 'medstation' | 'workbench' | 'intel_center' | 'locker';
+export type HideoutState = Record<HideoutStationId, number>;
+export type TraderLoyaltyLevel = 1 | 2 | 3;
+
 export interface ContractState {
   id: string;
   title: string;
@@ -22,6 +26,7 @@ export interface ContractState {
   claimed: boolean;
   rewardCredits: Credits;
   rewardItemDefId: ItemDefId;
+  rewardRep?: number;
   active: boolean;
 }
 
@@ -32,6 +37,7 @@ export interface TraderOffer {
   quantity?: number;
   stock?: number;
   category: ItemCategory;
+  requiredLoyaltyLevel?: TraderLoyaltyLevel;
 }
 
 export interface OperatorRosterEntry {
@@ -72,8 +78,11 @@ export interface RaidSummary {
   miaOperatorCount: number;
   contractItemRecovered: boolean;
   contractCompleted: boolean;
+  completedContractIds?: string[];
   extractedLoot: ItemInstance[];
   extractedLootValueCredits: Credits;
+  insuredRecoveredItems?: ItemInstance[];
+  repEarned?: number;
   creditDelta: Credits;
   totalXpEarned: number;
   totalXpKept: number;
@@ -91,6 +100,10 @@ export interface CampaignState {
   stash: ItemInstance[];
   roster: OperatorRosterEntry[];
   contract: ContractState;
+  contracts?: ContractState[];
+  nextContractSeq?: number;
+  traderRep?: number;
+  hideout?: HideoutState;
   traderOffers: TraderOffer[];
   raidHistory: RaidSummary[];
   nextItemSeq: number;
@@ -178,6 +191,25 @@ export type CampaignCommand =
     }
   | {
       type: 'CLAIM_CONTRACT';
+      contractId?: string;
+    }
+  | {
+      type: 'UPGRADE_HIDEOUT';
+      stationId: HideoutStationId;
+      useSalvage?: boolean;
+    }
+  | {
+      type: 'CRAFT_ITEM';
+      recipeId: string;
+    }
+  | {
+      type: 'INSURE_ITEM';
+      operatorId: EntityId;
+      slot: EquipmentSlot;
+    }
+  | {
+      type: 'INSURE_SQUAD';
+      operatorId?: EntityId;
     }
   | {
       type: 'SELECT_PERK';

@@ -219,4 +219,6 @@ export interface ItemInstance {
   attachedMods?: AttachedMods;
   /** Tracks which live operator carries a squadLoot item during a raid. */
   carrierOperatorId?: EntityId;
+  /** True when pre-raid gear insurance is active on this equipped item. */
+  insured?: boolean;
 }

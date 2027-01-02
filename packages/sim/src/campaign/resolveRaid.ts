@@ -1,3 +1,7 @@
+import {
+  INSURABLE_SLOTS,
+  getHideoutModifiers,
+} from '../data/hideout';
 import { sanitizePerks } from '../data/perks';
 import { getLevelFromXp, getOperatorLimbMaxHp } from '../data/roles';
 import type { CampaignState, ContractState, RaidSummary } from '../types/campaign';
@@ -5,7 +9,13 @@ import type { EntityId, ItemDefId, ItemInstanceId } from '../types/common';
 import type { ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorState } from '../types/unit';
-import { cloneCampaignState, cloneItemInstance, cloneLimbs, cloneLoadout } from './factory';
+import {
+  cloneCampaignState,
+  cloneItemInstance,
+  cloneLimbs,
+  cloneLoadout,
+  getCampaignContracts,
+} from './factory';
 
 export const KIA_COMBAT_XP_KEEP_BP = 2500;
 export const INJURED_RETURN_HEAD_HP = 10;
@@ -162,6 +172,12 @@ function cloneSummary(summary: RaidSummary): RaidSummary {
   return {
     ...summary,
     extractedLoot: summary.extractedLoot.map(cloneItemInstance),
+    ...(summary.insuredRecoveredItems
+      ? { insuredRecoveredItems: summary.insuredRecoveredItems.map(cloneItemInstance) }
+      : {}),
+    ...(summary.completedContractIds
+      ? { completedContractIds: [...summary.completedContractIds] }
+      : {}),
     operatorOutcomes: summary.operatorOutcomes.map((outcome) => ({
       ...outcome,
       lostGearIds: [...outcome.lostGearIds],
@@ -180,6 +196,21 @@ export function applyRaidResult(
   options?: ApplyRaidResultOptions
 ): CampaignState {
   const next = cloneCampaignState(campaign);
+  const hideoutMods = getHideoutModifiers(next.hideout);
+  const preRaidInsuredByOp = new Map<EntityId, ItemInstance[]>();
+  for (const op of campaign.roster) {
+    const insuredList: ItemInstance[] = [];
+    for (const slot of INSURABLE_SLOTS) {
+      const item = op.loadout[slot];
+      if (item?.insured === true) {
+        insuredList.push(cloneItemInstance(item));
+      }
+    }
+    if (insuredList.length > 0) {
+      preRaidInsuredByOp.set(op.id, insuredList);
+    }
+  }
+
   const returnedById = new Map<EntityId, OperatorState | ReturnedOperatorSnapshot>();
   if (options?.returnedOperators) {
     for (const snap of options.returnedOperators) {
@@ -197,10 +228,11 @@ export function applyRaidResult(
     const oldLevel = op.level;
 
     if (outcome.status === 'EXTRACTED') {
-      const gainedXp =
+      const rawGainedXp =
         returned?.pendingRaidXp !== undefined && returned.pendingRaidXp > 0
           ? Math.trunc(returned.pendingRaidXp)
           : Math.max(0, Math.trunc(outcome.xpKept > 0 ? outcome.xpKept : outcome.xpEarned));
+      const gainedXp = Math.floor((rawGainedXp * (10000 + hideoutMods.extractedXpBonusBp)) / 10000);
 
       op.xp += gainedXp;
       op.level = Math.max(oldLevel, getLevelFromXp(op.xp));
@@ -219,6 +251,16 @@ export function applyRaidResult(
           if (!limb.blacked && limb.hp > 0) {
             limb.hp = Math.min(expectedMax[zone], limb.hp + appliedDelta);
           }
+        }
+        if (hideoutMods.postRaidHpRecoveryBp > 0 && !limb.blacked && limb.hp < limb.maxHp) {
+          const heal = Math.ceil(((limb.maxHp - limb.hp) * hideoutMods.postRaidHpRecoveryBp) / 10000);
+          limb.hp = Math.min(limb.maxHp, limb.hp + heal);
+        }
+        if (hideoutMods.postRaidCureBleed) {
+          limb.bleeding = false;
+        }
+        if (hideoutMods.postRaidCureFracture) {
+          limb.fractured = false;
         }
       }
 
@@ -287,19 +329,83 @@ export function applyRaidResult(
     next.stash.push(loot);
   }
 
+  // Recover insured gear lost by KIA/MIA operators (without duplicating items looted & extracted by squadmates).
+  const insuredCandidates: ItemInstance[] = [];
+  if (summary.insuredRecoveredItems) {
+    for (const item of summary.insuredRecoveredItems) {
+      insuredCandidates.push(item);
+    }
+  }
+  for (const outcome of summary.operatorOutcomes) {
+    if (outcome.status === 'EXTRACTED') continue;
+    const preInsured = preRaidInsuredByOp.get(outcome.operatorId);
+    if (preInsured) {
+      for (const item of preInsured) {
+        insuredCandidates.push(item);
+      }
+    }
+  }
+
+  const recoveredForSummary: ItemInstance[] = [];
+  const recoveredIds = new Set<ItemInstanceId>();
+  for (const rawItem of insuredCandidates) {
+    if (tracked.ids.has(rawItem.id) || recoveredIds.has(rawItem.id)) {
+      continue;
+    }
+    const recovered = cloneItemInstance(rawItem);
+    delete recovered.insured;
+    delete recovered.carrierOperatorId;
+    nextItemSeq = advanceSeqFromItemId(recovered.id, nextItemSeq);
+    tracked.ids.add(recovered.id);
+    recoveredIds.add(recovered.id);
+    next.stash.push(recovered);
+    recoveredForSummary.push(cloneItemInstance(recovered));
+  }
+
   next.nextItemSeq = nextItemSeq;
   next.credits = Math.max(0, Math.trunc(next.credits) + Math.trunc(summary.creditDelta));
 
-  const objectiveMet =
-    next.contract.active &&
-    !next.contract.claimed &&
-    evaluateContractCompletion(next.contract, summary);
-
-  if (summary.contractCompleted || objectiveMet) {
-    next.contract.completed = true;
+  // Evaluate every contract on the board simultaneously.
+  const board = getCampaignContracts(next).map((c) => ({ ...c }));
+  const completedContractIds: string[] = [];
+  for (const c of board) {
+    if (!c.active || c.claimed) {
+      continue;
+    }
+    const met = evaluateContractCompletion(c, summary);
+    if (met || (summary.contractCompleted && c.id === next.contract.id)) {
+      c.completed = true;
+      completedContractIds.push(c.id);
+    }
+  }
+  next.contracts = board;
+  if (board[0]) {
+    next.contract = { ...board[0] };
   }
 
-  next.raidHistory.push(cloneSummary(summary));
+  // Award Trader Reputation on extraction.
+  let repEarned = 0;
+  if (summary.extractedOperatorCount > 0) {
+    const baseRep = summary.zoneId === 'bunker' ? 60 : summary.zoneId === 'clinic' ? 40 : 25;
+    repEarned = Math.floor((baseRep * (10000 + hideoutMods.repBonusBp)) / 10000);
+    next.traderRep = Math.max(0, Math.trunc(next.traderRep ?? 0) + repEarned);
+  }
+
+  const historySummary = cloneSummary(summary);
+  if (recoveredForSummary.length > 0) {
+    historySummary.insuredRecoveredItems = recoveredForSummary;
+  }
+  if (completedContractIds.length > 0) {
+    historySummary.completedContractIds = completedContractIds;
+  }
+  if (repEarned > 0) {
+    historySummary.repEarned = repEarned;
+  }
+  if (completedContractIds.length > 0) {
+    historySummary.contractCompleted = true;
+  }
+
+  next.raidHistory.push(historySummary);
   next.nextRaidSeq = Math.trunc(campaign.nextRaidSeq) + 1;
   // Preserve next.raidSeed so the player can toggle reload modes and replay the exact same seed.
 

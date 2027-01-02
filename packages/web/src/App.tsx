@@ -30,6 +30,8 @@ export function App() {
         getArmorItemRepairCost={ctrl.getArmorItemRepairCost}
         getOperatorRepairCost={ctrl.getOperatorRepairCost}
         squadArmorRepairCost={ctrl.squadArmorRepairCost}
+        getOperatorInsuranceFee={ctrl.getOperatorInsuranceFee}
+        squadInsuranceCost={ctrl.squadInsuranceCost}
         onDeployRaid={ctrl.deployRaid}
         onSetRaidSeed={ctrl.setRaidSeed}
         onSetRaidZone={ctrl.setRaidZone}
@@ -50,6 +52,10 @@ export function App() {
         onRepairArmor={ctrl.repairArmor}
         onRepairAllArmor={ctrl.repairAllArmor}
         onClaimContract={ctrl.claimContract}
+        onUpgradeHideout={ctrl.upgradeHideout}
+        onCraftItem={ctrl.craftItem}
+        onInsureItem={ctrl.insureItem}
+        onInsureSquad={ctrl.insureSquad}
         onSelectPerk={ctrl.selectPerk}
         onClaimEmergencyGrant={ctrl.claimEmergencyGrant}
         onResetCampaign={ctrl.resetCampaign}

@@ -5,14 +5,17 @@ import {
   createInitialCampaign,
   createInitialRaidState,
   getArmorRepairCost,
+  getCampaignContracts,
   getClinicHealCost,
   getItemSellPrice,
   getOperatorArmorRepairCost,
   getOperatorEncumbrance,
+  getOperatorInsuranceCost,
   getPerkModifiers,
   getReachableTiles,
   getSquadArmorRepairCost,
   getSquadClinicHealCost,
+  getSquadInsuranceCost,
   isEmergencyGrantEligible,
   previewMove,
   previewOverwatch,
@@ -31,6 +34,7 @@ import type {
   EntityId,
   EquipmentSlot,
   FireMode,
+  HideoutStationId,
   ItemDefId,
   ItemInstance,
   ItemInstanceId,
@@ -82,10 +86,12 @@ export interface GameController {
   emergencyGrantEligible: boolean;
   squadHealCost: Credits;
   squadArmorRepairCost: Credits;
+  squadInsuranceCost: Credits;
   getSellPrice: (item: ItemInstance) => Credits;
   getOperatorHealCost: (entry: OperatorRosterEntry) => Credits;
   getArmorItemRepairCost: (item: ItemInstance | null | undefined) => Credits;
   getOperatorRepairCost: (entry: OperatorRosterEntry) => Credits;
+  getOperatorInsuranceFee: (entry: OperatorRosterEntry) => Credits;
 
   // Map container callback ref for FlatovRenderer
   setMapContainerRef: (el: HTMLDivElement | null) => void;
@@ -135,7 +141,11 @@ export interface GameController {
   clinicHealAll: () => void;
   repairArmor: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
   repairAllArmor: () => void;
-  claimContract: () => void;
+  claimContract: (contractId?: string) => void;
+  upgradeHideout: (stationId: HideoutStationId, useSalvage?: boolean) => void;
+  craftItem: (recipeId: string) => void;
+  insureItem: (operatorId: EntityId, slot: EquipmentSlot) => void;
+  insureSquad: (operatorId?: EntityId) => void;
   selectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   claimEmergencyGrant: () => void;
   resetCampaign: () => void;
@@ -971,18 +981,32 @@ export function useGameController(): GameController {
   const deployRaid = useCallback(() => {
     unlockAudioGesture();
     const currentCampaign = campaignRef.current;
-    const activeContract =
-      currentCampaign.contract.active && !currentCampaign.contract.claimed
-        ? {
-            kind: currentCampaign.contract.objectiveKind ?? ('recover_item' as const),
-            targetItemDefId: currentCampaign.contract.targetItemDefId,
-            targetCount: currentCampaign.contract.targetCount,
-            zoneId: currentCampaign.contract.zoneId,
-          }
-        : undefined;
+    const targetZone = currentCampaign.selectedZoneId ?? 'depot';
+    const board = getCampaignContracts(currentCampaign);
+    const chosenContract =
+      board.find(
+        (c) =>
+          c.active &&
+          !c.claimed &&
+          !c.completed &&
+          (c.objectiveKind ?? 'recover_item') === 'recover_item' &&
+          c.zoneId === targetZone
+      ) ??
+      board.find((c) => c.active && !c.claimed && !c.completed) ??
+      (currentCampaign.contract.active && !currentCampaign.contract.claimed
+        ? currentCampaign.contract
+        : undefined);
+    const activeContract = chosenContract
+      ? {
+          kind: chosenContract.objectiveKind ?? ('recover_item' as const),
+          targetItemDefId: chosenContract.targetItemDefId,
+          targetCount: chosenContract.targetCount,
+          zoneId: chosenContract.zoneId,
+        }
+      : undefined;
     const nextRaid = createInitialRaidState(currentCampaign, currentCampaign.raidSeed, {
       reloadMode: 'magazines',
-      zoneId: currentCampaign.selectedZoneId ?? 'depot',
+      zoneId: targetZone,
       ...(activeContract ? { contractObjective: activeContract } : {}),
     });
     pendingDebriefRef.current = false;
@@ -1128,9 +1152,50 @@ export function useGameController(): GameController {
     }
   }, [dispatchCampaign, showNotice]);
 
-  const claimContract = useCallback(() => {
-    dispatchCampaign({ type: 'CLAIM_CONTRACT' });
-  }, [dispatchCampaign]);
+  const claimContract = useCallback(
+    (contractId?: string) => {
+      if (dispatchCampaign({ type: 'CLAIM_CONTRACT', contractId })) {
+        showNotice('Contract reward claimed!', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
+
+  const upgradeHideout = useCallback(
+    (stationId: HideoutStationId, useSalvage?: boolean) => {
+      if (dispatchCampaign({ type: 'UPGRADE_HIDEOUT', stationId, useSalvage })) {
+        showNotice('Hideout facility upgraded!', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
+
+  const craftItem = useCallback(
+    (recipeId: string) => {
+      if (dispatchCampaign({ type: 'CRAFT_ITEM', recipeId })) {
+        showNotice('Crafted item added to stash.', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
+
+  const insureItem = useCallback(
+    (operatorId: EntityId, slot: EquipmentSlot) => {
+      if (dispatchCampaign({ type: 'INSURE_ITEM', operatorId, slot })) {
+        showNotice('Item insured for raid.', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
+
+  const insureSquad = useCallback(
+    (operatorId?: EntityId) => {
+      if (dispatchCampaign({ type: 'INSURE_SQUAD', operatorId })) {
+        showNotice('Equipped gear insured for raid.', 'emerald');
+      }
+    },
+    [dispatchCampaign, showNotice]
+  );
 
   const selectPerk = useCallback(
     (operatorId: EntityId, perkId: PerkId) => {
@@ -1517,18 +1582,32 @@ export function useGameController(): GameController {
       setCampaign(readyCampaign);
       void getPersistence().saveCampaign(readyCampaign);
 
-      const activeContract =
-        readyCampaign.contract.active && !readyCampaign.contract.claimed
-          ? {
-              kind: readyCampaign.contract.objectiveKind ?? ('recover_item' as const),
-              targetItemDefId: readyCampaign.contract.targetItemDefId,
-              targetCount: readyCampaign.contract.targetCount,
-              zoneId: readyCampaign.contract.zoneId,
-            }
-          : undefined;
+      const targetZone = readyCampaign.selectedZoneId ?? 'depot';
+      const board = getCampaignContracts(readyCampaign);
+      const chosenContract =
+        board.find(
+          (c) =>
+            c.active &&
+            !c.claimed &&
+            !c.completed &&
+            (c.objectiveKind ?? 'recover_item') === 'recover_item' &&
+            c.zoneId === targetZone
+        ) ??
+        board.find((c) => c.active && !c.claimed && !c.completed) ??
+        (readyCampaign.contract.active && !readyCampaign.contract.claimed
+          ? readyCampaign.contract
+          : undefined);
+      const activeContract = chosenContract
+        ? {
+            kind: chosenContract.objectiveKind ?? ('recover_item' as const),
+            targetItemDefId: chosenContract.targetItemDefId,
+            targetCount: chosenContract.targetCount,
+            zoneId: chosenContract.zoneId,
+          }
+        : undefined;
       const nextRaid = createInitialRaidState(readyCampaign, normalizedSeed, {
         reloadMode: 'magazines',
-        zoneId: readyCampaign.selectedZoneId ?? 'depot',
+        zoneId: targetZone,
         ...(activeContract ? { contractObjective: activeContract } : {}),
       });
       pendingDebriefRef.current = false;
@@ -1687,6 +1766,28 @@ export function useGameController(): GameController {
   );
   const squadHealCost = useMemo(() => getSquadClinicHealCost(campaign), [campaign]);
   const squadArmorRepairCost = useMemo(() => getSquadArmorRepairCost(campaign), [campaign]);
+  const squadInsuranceCost = useMemo(() => getSquadInsuranceCost(campaign), [campaign]);
+
+  const getSellPrice = useCallback(
+    (item: ItemInstance) => getItemSellPrice(item, campaignRef.current.hideout),
+    []
+  );
+  const getOperatorHealCost = useCallback(
+    (entry: OperatorRosterEntry) => getClinicHealCost(entry, campaignRef.current.hideout),
+    []
+  );
+  const getArmorItemRepairCost = useCallback(
+    (item: ItemInstance | null | undefined) => getArmorRepairCost(item, campaignRef.current.hideout),
+    []
+  );
+  const getOperatorRepairCost = useCallback(
+    (entry: OperatorRosterEntry) => getOperatorArmorRepairCost(entry, campaignRef.current.hideout),
+    []
+  );
+  const getOperatorInsuranceFee = useCallback(
+    (entry: OperatorRosterEntry) => getOperatorInsuranceCost(entry, campaignRef.current.hideout),
+    []
+  );
 
   return {
     screen,
@@ -1698,10 +1799,12 @@ export function useGameController(): GameController {
     emergencyGrantEligible,
     squadHealCost,
     squadArmorRepairCost,
-    getSellPrice: getItemSellPrice,
-    getOperatorHealCost: getClinicHealCost,
-    getArmorItemRepairCost: getArmorRepairCost,
-    getOperatorRepairCost: getOperatorArmorRepairCost,
+    squadInsuranceCost,
+    getSellPrice,
+    getOperatorHealCost,
+    getArmorItemRepairCost,
+    getOperatorRepairCost,
+    getOperatorInsuranceFee,
     setMapContainerRef,
     sprintMode,
     selectedFireMode,
@@ -1736,6 +1839,10 @@ export function useGameController(): GameController {
     repairArmor,
     repairAllArmor,
     claimContract,
+    upgradeHideout,
+    craftItem,
+    insureItem,
+    insureSquad,
     selectPerk,
     claimEmergencyGrant,
     resetCampaign,

@@ -15,6 +15,7 @@ import {
   getGunshotNoiseRadius,
   getItemDef,
   getItemInstanceWeightG,
+  getItemInsuranceCost,
   getItemSlotSize,
   getKeyDef,
   getLevelBonuses,
@@ -22,6 +23,7 @@ import {
   getMagDef,
   getMedDef,
   getModDef,
+  getOperatorInsuranceCost,
   getOperatorMaxAp,
   getOperatorMaxCarryCapacityG,
   getOperatorRigSpace,
@@ -72,6 +74,7 @@ export interface ArmoryWorkspaceProps {
   selectedOperatorId: EntityId;
   getArmorItemRepairCost?: (item: ItemInstance | null | undefined) => Credits;
   getOperatorRepairCost?: (entry: OperatorRosterEntry) => Credits;
+  getOperatorInsuranceFee?: (entry: OperatorRosterEntry) => Credits;
   onSelectOperator: (operatorId: EntityId) => void;
   onAutoPackMags: (operatorId?: EntityId) => void;
   onUnloadMag: (magItemId: ItemInstanceId, operatorId?: EntityId) => void;
@@ -95,6 +98,8 @@ export interface ArmoryWorkspaceProps {
   onSelectPerk: (operatorId: EntityId, perkId: PerkId) => void;
   onQuickUseMed?: (itemId: ItemInstanceId, operatorId: EntityId) => void;
   onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
+  onInsureItem?: (operatorId: EntityId, slot: EquipmentSlot) => void;
+  onInsureSquad?: (operatorId?: EntityId) => void;
 }
 
 type DragPayload =
@@ -155,6 +160,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   selectedOperatorId,
   getArmorItemRepairCost,
   getOperatorRepairCost: _getOperatorRepairCost,
+  getOperatorInsuranceFee,
   onSelectOperator,
   onAutoPackMags,
   onUnloadMag,
@@ -168,6 +174,8 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
   onSelectPerk,
   onQuickUseMed,
   onRepairArmor,
+  onInsureItem,
+  onInsureSquad,
 }) => {
   const [opSubTab, setOpSubTab] = useState<'gear' | 'perks'>('gear');
   const [slotFilter, setSlotFilter] = useState<ArmorySlotFilter | null>(null);
@@ -671,6 +679,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
       (slot === 'helmet' || slot === 'vest') && item && getArmorItemRepairCost
         ? getArmorItemRepairCost(item)
         : 0;
+    const insureCost = item ? getItemInsuranceCost(item, campaign.hideout) : 0;
 
     return (
       <div
@@ -694,7 +703,10 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
         {...dropProps}
       >
         <div className="slot-header">
-          <span className="tac-section-title">{title}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span className="tac-section-title">{title}</span>
+            {item?.insured && <span className="tac-pill tac-pill-emerald insured-pill">INS</span>}
+          </span>
           {item ? (
             <div className="slot-actions" onClick={(e) => e.stopPropagation()}>
               {repairCost > 0 && onRepairArmor && (
@@ -705,6 +717,16 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                   onClick={() => onRepairArmor(item.id, selectedOp.id)}
                 >
                   Repair ({repairCost.toLocaleString()} ₽)
+                </button>
+              )}
+              {!item.insured && insureCost > 0 && onInsureItem && (
+                <button
+                  type="button"
+                  className="tac-btn tac-btn-sm tac-btn-emerald"
+                  disabled={campaign.credits < insureCost}
+                  onClick={() => onInsureItem(selectedOp.id, slot)}
+                >
+                  Insure {insureCost.toLocaleString()}
                 </button>
               )}
               <button
@@ -1039,8 +1061,24 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                 )}
               >
                 <div className="slot-header">
-                  <span className="tac-section-title">Primary Weapon</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span className="tac-section-title">Primary Weapon</span>
+                    {weapon?.insured && <span className="tac-pill tac-pill-emerald insured-pill">INS</span>}
+                  </span>
                   <div className="slot-actions" onClick={(e) => e.stopPropagation()}>
+                    {weapon && !weapon.insured && onInsureItem && (() => {
+                      const wpnInsure = getItemInsuranceCost(weapon, campaign.hideout);
+                      return wpnInsure > 0 ? (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-emerald"
+                          disabled={campaign.credits < wpnInsure}
+                          onClick={() => onInsureItem(selectedOp.id, 'weapon')}
+                        >
+                          Insure {wpnInsure.toLocaleString()}
+                        </button>
+                      ) : null;
+                    })()}
                     <button
                       type="button"
                       className="tac-btn tac-btn-sm tac-btn-cyan"
@@ -1206,6 +1244,31 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                     Rig &amp; Pockets ({rigSpace.usedSlots}/{rigSpace.maxSlots}s)
                   </span>
                   <div className="slot-actions" onClick={(e) => e.stopPropagation()}>
+                    {onInsureSquad && (() => {
+                      const kitFee = getOperatorInsuranceFee
+                        ? getOperatorInsuranceFee(selectedOp)
+                        : getOperatorInsuranceCost(selectedOp, campaign.hideout);
+                      const hasAnyGear = Boolean(
+                        selectedOp.loadout.weapon ||
+                          selectedOp.loadout.helmet ||
+                          selectedOp.loadout.vest ||
+                          selectedOp.loadout.rig ||
+                          selectedOp.loadout.backpack
+                      );
+                      if (!hasAnyGear) return null;
+                      return kitFee > 0 ? (
+                        <button
+                          type="button"
+                          className="tac-btn tac-btn-sm tac-btn-emerald"
+                          disabled={campaign.credits < kitFee}
+                          onClick={() => onInsureSquad(selectedOp.id)}
+                        >
+                          Insure Kit ({kitFee.toLocaleString()} ₽)
+                        </button>
+                      ) : (
+                        <span className="tac-pill tac-pill-emerald">INSURED</span>
+                      );
+                    })()}
                     <button
                       type="button"
                       className="tac-btn tac-btn-sm tac-btn-cyan"

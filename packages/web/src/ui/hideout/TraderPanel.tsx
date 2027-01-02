@@ -5,15 +5,20 @@ import {
   getAmmoDef,
   getArmorDef,
   getBackpackDef,
+  getCampaignContracts,
+  getHideoutModifiers,
   getItemDef,
   getKeyDef,
   getMagDef,
   getMedDef,
   getModDef,
+  getNextTraderLoyaltyThreshold,
+  getOfferRequiredLoyaltyLevel,
   getRaidZoneDef,
   getRigDef,
   getRoleDef,
   getThrowableDef,
+  getTraderLoyaltyLevel,
   getWeaponDef,
 } from '@flatov/sim';
 import type {
@@ -53,7 +58,7 @@ export interface TraderPanelProps {
   onClinicHealAll: () => void;
   onRepairArmor?: (itemId?: ItemInstanceId, operatorId?: EntityId) => void;
   onRepairAllArmor?: () => void;
-  onClaimContract: () => void;
+  onClaimContract: (contractId?: string) => void;
 }
 
 const BUY_TABS: readonly { id: TraderBuyFilter; label: string }[] = [
@@ -194,9 +199,30 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
   const [buyFilter, setBuyFilter] = useState<TraderBuyFilter>('all');
   const [marketMode, setMarketMode] = useState<'buy' | 'sell'>('buy');
 
+  const traderRep = Math.max(0, Math.trunc(campaign.traderRep ?? 0));
+  const loyaltyLevel = getTraderLoyaltyLevel(traderRep);
+  const nextRepThreshold = getNextTraderLoyaltyThreshold(traderRep);
+  const hideoutMods = getHideoutModifiers(campaign.hideout);
+  const contracts = getCampaignContracts(campaign);
+
+  const unlockedOfferCount = useMemo(() => {
+    return campaign.traderOffers.filter(
+      (o) => (o.requiredLoyaltyLevel ?? getOfferRequiredLoyaltyLevel(o.defId)) <= loyaltyLevel
+    ).length;
+  }, [campaign.traderOffers, loyaltyLevel]);
+
   const filteredOffers = useMemo(() => {
-    return campaign.traderOffers.filter((offer) => matchesOfferTab(offer.category, buyFilter));
-  }, [campaign.traderOffers, buyFilter]);
+    return campaign.traderOffers
+      .filter((offer) => matchesOfferTab(offer.category, buyFilter))
+      .sort((a, b) => {
+        const aReq = a.requiredLoyaltyLevel ?? getOfferRequiredLoyaltyLevel(a.defId);
+        const bReq = b.requiredLoyaltyLevel ?? getOfferRequiredLoyaltyLevel(b.defId);
+        const aLocked = aReq > loyaltyLevel ? 1 : 0;
+        const bLocked = bReq > loyaltyLevel ? 1 : 0;
+        if (aLocked !== bLocked) return aLocked - bLocked;
+        return aReq - bReq;
+      });
+  }, [campaign.traderOffers, buyFilter, loyaltyLevel]);
 
   const damagedStashArmor = useMemo(() => {
     return campaign.stash.filter((item) => getArmorItemRepairCost(item) > 0);
@@ -219,16 +245,24 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
     squadArmorRepairCost ??
     campaign.roster.reduce((sum, entry) => sum + resolveOperatorRepairCost(entry), 0);
 
-  const rewardItemDef = getItemDef(campaign.contract.rewardItemDefId);
-  const canClaim = campaign.contract.completed && !campaign.contract.claimed;
-  const contractZoneDef = campaign.contract.zoneId
-    ? getRaidZoneDef(campaign.contract.zoneId)
-    : undefined;
+  const sellRatioPct = Math.round(hideoutMods.sellRatioBp / 100);
 
   return (
     <div className="trader-layout">
       {/* Left: Buy / Sell Market */}
       <section aria-label="Trader marketplace">
+        <div className="loyalty-banner tac-panel" style={{ marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="tac-pill tac-pill-cyan">TRADER LL{loyaltyLevel}</span>
+            <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>
+              {traderRep} {nextRepThreshold !== null ? `/ ${nextRepThreshold} REP` : 'REP (MAX)'}
+            </span>
+          </div>
+          <span className="slot-item-sub mono">
+            {unlockedOfferCount}/{campaign.traderOffers.length} offers unlocked · Resale {sellRatioPct}%
+          </span>
+        </div>
+
         <div className="stash-toolbar">
           <div className="tac-segmented" role="group" aria-label="Market mode">
             <button
@@ -277,12 +311,17 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
               const rigDef = getRigDef(offer.defId);
               const packDef = getBackpackDef(offer.defId);
               const throwDef = getThrowableDef(offer.defId);
+              const reqLl = offer.requiredLoyaltyLevel ?? getOfferRequiredLoyaltyLevel(offer.defId);
+              const isLocked = loyaltyLevel < reqLl;
               const canAfford = campaign.credits >= offer.priceCredits;
               const modFitsCount = modDef
                 ? WEAPON_DEFS.filter((w) => w.compatibleMods.includes(modDef.id)).length
                 : 0;
               return (
-                <article key={offer.id} className="trader-offer-card tac-panel">
+                <article
+                  key={offer.id}
+                  className={`trader-offer-card tac-panel${isLocked ? ' locked' : ''}`}
+                >
                   <div>
                     <div className="slot-header">
                       <span className="tac-pill tac-pill-muted">
@@ -293,6 +332,9 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                             : throwDef
                               ? throwDef.throwableKind.toUpperCase()
                               : def.category.toUpperCase()}
+                      </span>
+                      <span className={`tac-pill ${isLocked ? 'tac-pill-crimson' : reqLl >= 3 ? 'tac-pill-amber' : reqLl === 2 ? 'tac-pill-cyan' : 'tac-pill-muted'}`}>
+                        LL{reqLl}
                       </span>
                       {offer.quantity && offer.quantity > 1 && (
                         <span className="mono text-amber" style={{ fontSize: 11 }}>
@@ -378,10 +420,10 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                     <button
                       type="button"
                       className="tac-btn tac-btn-sm tac-btn-primary"
-                      disabled={!canAfford}
+                      disabled={isLocked || !canAfford}
                       onClick={() => onBuyOffer(offer.id)}
                     >
-                      Buy
+                      {isLocked ? `Requires LL${reqLl}` : 'Buy'}
                     </button>
                   </div>
                 </article>
@@ -406,7 +448,7 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
                     </div>
                     <h3 style={{ margin: '6px 0 3px', fontSize: 14 }}>{def.name}</h3>
                     <div className="slot-item-sub mono">
-                      {def.category === 'valuable' ? '100% trader value' : '60% resale ratio'}
+                      {def.category === 'valuable' ? '100% trader value' : `${sellRatioPct}% resale ratio`}
                     </div>
                   </div>
                   <div className="slot-header">
@@ -428,75 +470,94 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
         )}
       </section>
 
-      {/* Right: Contract Card, Clinic & Armor Workshop */}
+      {/* Right: 3-Contract Board, Clinic & Armor Workshop */}
       <div className="loadout-column">
-        <section className="contract-card tac-panel" aria-label="Active contract">
-          <div className="slot-header" style={{ flexWrap: 'wrap', gap: 6 }}>
-            <span className="tac-section-title text-amber">Active Contract</span>
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        <section className="contract-card tac-panel" aria-label="Contract board">
+          <div className="slot-header">
+            <span className="tac-section-title text-amber">
+              Contract Board ({contracts.length})
+            </span>
+            {hideoutMods.contractCreditBonusBp > 0 && (
               <span className="tac-pill tac-pill-cyan">
-                {formatObjectiveLabel(campaign.contract.objectiveKind)}
+                Intel +{Math.round(hideoutMods.contractCreditBonusBp / 100)}% ₽
               </span>
-              {contractZoneDef && (
-                <span className="tac-pill tac-pill-muted">
-                  {contractZoneDef.shortName.toUpperCase()} T{contractZoneDef.tier}
-                </span>
-              )}
-              <span
-                className={`tac-pill ${
-                  campaign.contract.claimed
-                    ? 'tac-pill-muted'
-                    : campaign.contract.completed
-                      ? 'tac-pill-emerald'
-                      : 'tac-pill-amber'
-                }`}
-              >
-                {campaign.contract.claimed
-                  ? 'CLAIMED'
-                  : campaign.contract.completed
-                    ? 'READY TO CLAIM'
-                    : 'IN PROGRESS'}
-              </span>
-            </div>
+            )}
           </div>
-
-          <h3 style={{ margin: 0, fontSize: 16 }}>{campaign.contract.title}</h3>
-          <p className="slot-item-sub" style={{ margin: 0 }}>
-            {campaign.contract.description}
-          </p>
-
-          <div className="stat-kv-grid">
-            <div className="stat-kv">
-              <span className="stat-kv-label">Reward Credits</span>
-              <span className="stat-kv-val text-emerald">
-                +{campaign.contract.rewardCredits.toLocaleString()} ₽
-              </span>
-            </div>
-            <div className="stat-kv">
-              <span className="stat-kv-label">Bonus Gear</span>
-              <span className="stat-kv-val text-amber" style={{ fontSize: 11 }}>
-                {rewardItemDef?.shortName ?? campaign.contract.rewardItemDefId}
-              </span>
-            </div>
+          <div className="contract-board">
+            {contracts.map((c) => {
+              const rewardItemDef = getItemDef(c.rewardItemDefId);
+              const canClaim = c.completed && !c.claimed;
+              const zoneDef = c.zoneId ? getRaidZoneDef(c.zoneId) : undefined;
+              const boostedCredits = Math.floor(
+                (Math.trunc(c.rewardCredits) * (10000 + hideoutMods.contractCreditBonusBp)) / 10000
+              );
+              const boostedRep = Math.floor(
+                (Math.trunc(c.rewardRep ?? 120) * (10000 + hideoutMods.repBonusBp)) / 10000
+              );
+              return (
+                <div key={c.id} className="contract-board-item">
+                  <div className="slot-header" style={{ flexWrap: 'wrap', gap: 4 }}>
+                    <span className="tac-pill tac-pill-cyan">
+                      {formatObjectiveLabel(c.objectiveKind)}
+                    </span>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {zoneDef && (
+                        <span className="tac-pill tac-pill-muted">
+                          {zoneDef.shortName.toUpperCase()} T{zoneDef.tier}
+                        </span>
+                      )}
+                      <span
+                        className={`tac-pill ${
+                          c.claimed
+                            ? 'tac-pill-muted'
+                            : c.completed
+                              ? 'tac-pill-emerald'
+                              : 'tac-pill-amber'
+                        }`}
+                      >
+                        {c.claimed ? 'CLAIMED' : c.completed ? 'READY' : 'ACTIVE'}
+                      </span>
+                    </div>
+                  </div>
+                  <h3 style={{ margin: '4px 0 2px', fontSize: 14 }}>{c.title}</h3>
+                  <p className="slot-item-sub" style={{ margin: 0, fontSize: 11 }}>
+                    {c.description}
+                  </p>
+                  <div className="slot-header" style={{ marginTop: 4, flexWrap: 'wrap', gap: 6 }}>
+                    <span className="mono" style={{ fontSize: 11 }}>
+                      <span className="text-emerald">+{boostedCredits.toLocaleString()} ₽</span>
+                      {' · '}
+                      <span className="text-cyan">+{boostedRep} rep</span>
+                      {' · '}
+                      <span className="text-amber">
+                        {rewardItemDef?.shortName ?? c.rewardItemDefId}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className={`tac-btn tac-btn-sm${canClaim ? ' tac-btn-primary' : ''}`}
+                      disabled={!canClaim}
+                      onClick={() => onClaimContract(c.id)}
+                    >
+                      {canClaim ? 'Claim Reward' : formatObjectiveCta(c.objectiveKind)}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
-
-          <button
-            type="button"
-            className="tac-btn tac-btn-primary tac-btn-lg"
-            disabled={!canClaim}
-            onClick={onClaimContract}
-          >
-            {canClaim
-              ? 'Claim Reward'
-              : campaign.contract.claimed
-                ? 'Contract Claimed'
-                : formatObjectiveCta(campaign.contract.objectiveKind)}
-          </button>
         </section>
 
         <section className="clinic-card tac-panel" aria-label="Hideout medical clinic">
           <div className="slot-header">
-            <h3 className="tac-section-title">Field Clinic</h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <h3 className="tac-section-title">Field Clinic</h3>
+              {hideoutMods.clinicDiscountBp > 0 && (
+                <span className="tac-pill tac-pill-emerald">
+                  -{Math.round(hideoutMods.clinicDiscountBp / 100)}%
+                </span>
+              )}
+            </div>
             <button
               type="button"
               className="tac-btn tac-btn-sm tac-btn-emerald"
@@ -545,7 +606,14 @@ export const TraderPanel: React.FC<TraderPanelProps> = ({
 
         <section className="clinic-card tac-panel" aria-label="Armor repair workshop">
           <div className="slot-header">
-            <h3 className="tac-section-title">Armor Workshop</h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <h3 className="tac-section-title">Armor Workshop</h3>
+              {hideoutMods.repairDiscountBp > 0 && (
+                <span className="tac-pill tac-pill-cyan">
+                  -{Math.round(hideoutMods.repairDiscountBp / 100)}%
+                </span>
+              )}
+            </div>
             <button
               type="button"
               className="tac-btn tac-btn-sm tac-btn-cyan"

@@ -2149,3 +2149,91 @@ describe('Milestone 1B: move LoS/flank preview, locked doors, Bunker zone, and s
   });
 });
 
+describe('Milestone 1C: end-to-end KIA corpse insurance recovery', () => {
+  it('recovers insured gear from a KIA corpse without duplicating when a squadmate extracts an insured weapon', () => {
+    const campaign = createInitialCampaign('FLATOV-M1C-INS');
+    const op0 = campaign.roster[0]!;
+
+    // Insure op0's weapon and vest directly on the campaign roster.
+    op0.loadout.weapon!.insured = true;
+    op0.loadout.vest!.insured = true;
+    const insuredWeaponId = op0.loadout.weapon!.id;
+    const insuredVestId = op0.loadout.vest!.id;
+
+    // Build a raid and simulate op0 going KIA (gear moves into corpse container).
+    const raid = createInitialRaidState(campaign, 'FLATOV-M1C-INS');
+    const rOp0 = raid.operators[0]!;
+    const rOp1 = raid.operators[1]!;
+    rOp0.status = 'KIA';
+    const corpseWeapon = rOp0.loadout.weapon!;
+    const corpseVest = rOp0.loadout.vest!;
+    rOp0.loadout.weapon = null;
+    rOp0.loadout.vest = null;
+    raid.containers.push({
+      id: `corpse_${rOp0.id}`,
+      pos: { ...rOp0.pos },
+      kind: 'corpse',
+      label: `${rOp0.name}'s Body`,
+      searched: false,
+      ownerOperatorId: rOp0.id,
+      items: [corpseWeapon, corpseVest],
+    });
+    rOp1.status = 'EXTRACTED';
+    raid.operators[2]!.status = 'EXTRACTED';
+    raid.operators[3]!.status = 'EXTRACTED';
+
+    // Case A: neither item looted -> END_RAID_EARLY recovers both via insuredRecoveredItems.
+    const ended = runCmd(raid, { type: 'END_RAID_EARLY', outcome: 'extract' });
+    const summaryA = ended.nextState.summary!;
+    expect(summaryA.insuredRecoveredItems?.some((i) => i.id === insuredWeaponId)).toBe(true);
+    expect(summaryA.insuredRecoveredItems?.some((i) => i.id === insuredVestId)).toBe(true);
+
+    const afterA = applyRaidResult(campaign, summaryA, {
+      returnedOperators: ended.nextState.operators,
+      nextItemSeq: ended.nextState.nextItemSeq,
+    });
+    const recWpn = afterA.stash.find((i) => i.id === insuredWeaponId);
+    const recVest = afterA.stash.find((i) => i.id === insuredVestId);
+    expect(recWpn).toBeDefined();
+    expect(recVest).toBeDefined();
+    expect(recWpn!.insured).toBeUndefined();
+    expect(recVest!.insured).toBeUndefined();
+
+    // Case B: squadmate loots & extracts op0's insured weapon -> vest recovered via insurance, weapon NOT duplicated.
+    const raidB = createInitialRaidState(campaign, 'FLATOV-M1C-INS');
+    const bOp0 = raidB.operators[0]!;
+    const bOp1 = raidB.operators[1]!;
+    bOp0.status = 'KIA';
+    const bWeapon = bOp0.loadout.weapon!;
+    const bVest = bOp0.loadout.vest!;
+    bOp0.loadout.weapon = null;
+    bOp0.loadout.vest = null;
+    raidB.containers.push({
+      id: `corpse_${bOp0.id}`,
+      pos: { ...bOp0.pos },
+      kind: 'corpse',
+      label: `${bOp0.name}'s Body`,
+      searched: false,
+      ownerOperatorId: bOp0.id,
+      items: [bVest],
+    });
+    bOp1.status = 'EXTRACTED';
+    bWeapon.carrierOperatorId = bOp1.id;
+    raidB.squadLoot.push(bWeapon);
+    raidB.operators[2]!.status = 'EXTRACTED';
+    raidB.operators[3]!.status = 'EXTRACTED';
+
+    const endedB = runCmd(raidB, { type: 'END_RAID_EARLY', outcome: 'extract' });
+    const summaryB = endedB.nextState.summary!;
+    expect(summaryB.insuredRecoveredItems?.some((i) => i.id === insuredWeaponId) ?? false).toBe(false);
+    expect(summaryB.insuredRecoveredItems?.some((i) => i.id === insuredVestId)).toBe(true);
+
+    const afterB = applyRaidResult(campaign, summaryB, {
+      returnedOperators: endedB.nextState.operators,
+      nextItemSeq: endedB.nextState.nextItemSeq,
+    });
+    expect(afterB.stash.filter((i) => i.id === insuredWeaponId).length).toBe(1);
+    expect(afterB.stash.filter((i) => i.id === insuredVestId).length).toBe(1);
+  });
+});
+

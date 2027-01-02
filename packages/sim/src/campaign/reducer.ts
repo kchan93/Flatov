@@ -14,6 +14,20 @@ import {
   isModCompatibleWithWeapon,
 } from '../data/catalog';
 import {
+  INSURABLE_SLOTS,
+  getHideoutModifiers,
+  getHideoutStationDef,
+  getHideoutUpgradeQuote,
+  getItemInsuranceCost,
+  getOfferRequiredLoyaltyLevel,
+  getOperatorInsuranceCost,
+  getSquadInsuranceCost,
+  getTraderLoyaltyLevel,
+  getWorkbenchRecipe,
+  getWorkbenchRecipeCreditCost,
+  sanitizeHideoutState,
+} from '../data/hideout';
+import {
   canFitItemInRig,
   getOperatorRigSpace,
   getRigCapacitySlots,
@@ -25,6 +39,8 @@ import type {
   CampaignCommand,
   CampaignState,
   CampaignStepResult,
+  ContractState,
+  HideoutState,
   OperatorRosterEntry,
 } from '../types/campaign';
 import type { Credits, ItemDefId } from '../types/common';
@@ -34,6 +50,7 @@ import {
   cloneCampaignState,
   createInitialContract,
   createItemInstance,
+  getCampaignContracts,
   sanitizeRaidSeed,
 } from './factory';
 import {
@@ -62,7 +79,10 @@ function succeed(nextState: CampaignState): CampaignStepResult {
   return { ok: true, nextState };
 }
 
-export function getClinicHealCost(entry: OperatorRosterEntry): Credits {
+export function getClinicHealCost(
+  entry: OperatorRosterEntry,
+  hideout?: Partial<HideoutState>
+): Credits {
   let missingHp = 0;
   let needsStatusCare = false;
 
@@ -79,13 +99,16 @@ export function getClinicHealCost(entry: OperatorRosterEntry): Credits {
     return 0;
   }
 
-  return CLINIC_BASE_COST + missingHp * CLINIC_HEAL_COST_PER_HP;
+  const raw = CLINIC_BASE_COST + missingHp * CLINIC_HEAL_COST_PER_HP;
+  const discountBp = getHideoutModifiers(hideout).clinicDiscountBp;
+  if (discountBp <= 0) return raw;
+  return Math.max(1, Math.floor((raw * (10000 - discountBp)) / 10000));
 }
 
 export function getSquadClinicHealCost(campaign: CampaignState): Credits {
   let total = 0;
   for (const entry of campaign.roster) {
-    total += getClinicHealCost(entry);
+    total += getClinicHealCost(entry, campaign.hideout);
   }
   return total;
 }
@@ -96,7 +119,10 @@ export function getArmorRepairRatePerPoint(armorClass: 2 | 3 | 4): Credits {
   return 12;
 }
 
-export function getArmorRepairCost(item: ItemInstance | null | undefined): Credits {
+export function getArmorRepairCost(
+  item: ItemInstance | null | undefined,
+  hideout?: Partial<HideoutState>
+): Credits {
   if (!item) {
     return 0;
   }
@@ -110,19 +136,26 @@ export function getArmorRepairCost(item: ItemInstance | null | undefined): Credi
   if (missing <= 0) {
     return 0;
   }
-  return missing * getArmorRepairRatePerPoint(armorDef.armorClass);
+  const raw = missing * getArmorRepairRatePerPoint(armorDef.armorClass);
+  const discountBp = getHideoutModifiers(hideout).repairDiscountBp;
+  if (discountBp <= 0) return raw;
+  return Math.max(1, Math.floor((raw * (10000 - discountBp)) / 10000));
 }
 
-export function getOperatorArmorRepairCost(entry: OperatorRosterEntry): Credits {
+export function getOperatorArmorRepairCost(
+  entry: OperatorRosterEntry,
+  hideout?: Partial<HideoutState>
+): Credits {
   return (
-    getArmorRepairCost(entry.loadout.vest) + getArmorRepairCost(entry.loadout.helmet)
+    getArmorRepairCost(entry.loadout.vest, hideout) +
+    getArmorRepairCost(entry.loadout.helmet, hideout)
   );
 }
 
 export function getSquadArmorRepairCost(campaign: CampaignState): Credits {
   let total = 0;
   for (const entry of campaign.roster) {
-    total += getOperatorArmorRepairCost(entry);
+    total += getOperatorArmorRepairCost(entry, campaign.hideout);
   }
   return total;
 }
@@ -130,16 +163,23 @@ export function getSquadArmorRepairCost(campaign: CampaignState): Credits {
 /**
  * Computes integer trader sell value:
  * - Valuables: 100% of catalog value * quantity
- * - Armor/Helmets: 60% scaled by remaining durability ratio
- * - Meds: 60% scaled by remaining charges ratio
- * - Weapons/Mags: 60% base + sell value of attached mods or loaded rounds
- * - Ammo/Mods: 60% base value
+ * - Armor/Helmets: sell ratio scaled by remaining durability ratio
+ * - Meds/Keys: sell ratio scaled by remaining charges ratio
+ * - Weapons/Mags: sell ratio base + sell value of attached mods or loaded rounds
+ * - Ammo/Mods: sell ratio base value
  */
-export function getItemSellPrice(item: ItemInstance): Credits {
+export function getItemSellPrice(
+  item: ItemInstance,
+  hideout?: Partial<HideoutState>
+): Credits {
   const def = getItemDef(item.defId);
   if (!def) {
     return 0;
   }
+
+  const sellRatioBp = hideout
+    ? getHideoutModifiers(hideout).sellRatioBp
+    : DEFAULT_SELL_RATIO_BP;
 
   if (def.category === 'valuable') {
     const qty = Math.max(1, Math.trunc(item.quantity ?? 1));
@@ -148,54 +188,54 @@ export function getItemSellPrice(item: ItemInstance): Credits {
 
   if (def.category === 'ammo') {
     const qty = Math.max(0, Math.trunc(item.quantity ?? 0));
-    return Math.floor((def.valueCredits * qty * DEFAULT_SELL_RATIO_BP) / 10000);
+    return Math.floor((def.valueCredits * qty * sellRatioBp) / 10000);
   }
 
   if (def.category === 'armor' || def.category === 'helmet') {
     const armorDef = getArmorDef(def.id);
     const maxDur = Math.max(1, Math.trunc(item.maxDurability ?? armorDef?.maxDurability ?? 1));
     const dur = Math.max(0, Math.min(maxDur, Math.trunc(item.durability ?? maxDur)));
-    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * dur) / (10000 * maxDur));
+    return Math.floor((def.valueCredits * sellRatioBp * dur) / (10000 * maxDur));
   }
 
   if (def.category === 'med') {
     const medDef = getMedDef(def.id);
     const maxCharges = Math.max(1, Math.trunc(medDef?.charges ?? 1));
     const charges = Math.max(0, Math.min(maxCharges, Math.trunc(item.charges ?? maxCharges)));
-    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * charges) / (10000 * maxCharges));
+    return Math.floor((def.valueCredits * sellRatioBp * charges) / (10000 * maxCharges));
   }
 
   if (def.category === 'key') {
     const keyDef = getKeyDef(def.id);
     const maxUses = Math.max(1, Math.trunc(keyDef?.maxUses ?? 1));
     const charges = Math.max(0, Math.min(maxUses, Math.trunc(item.charges ?? maxUses)));
-    return Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP * charges) / (10000 * maxUses));
+    return Math.floor((def.valueCredits * sellRatioBp * charges) / (10000 * maxUses));
   }
 
-  let total = Math.floor((def.valueCredits * DEFAULT_SELL_RATIO_BP) / 10000);
+  let total = Math.floor((def.valueCredits * sellRatioBp) / 10000);
 
   if (def.category === 'magazine') {
     const loadedCount = Math.max(0, Math.trunc(item.loadedCount ?? 0));
     if (loadedCount > 0 && item.loadedAmmoDefId) {
       const ammoDef = getAmmoDef(item.loadedAmmoDefId);
       if (ammoDef) {
-        total += Math.floor((ammoDef.valueCredits * loadedCount * DEFAULT_SELL_RATIO_BP) / 10000);
+        total += Math.floor((ammoDef.valueCredits * loadedCount * sellRatioBp) / 10000);
       }
     }
   }
 
   if (def.category === 'weapon' && item.attachedMods) {
     if (item.attachedMods.muzzle) {
-      total += getItemSellPrice(item.attachedMods.muzzle);
+      total += getItemSellPrice(item.attachedMods.muzzle, hideout);
     }
     if (item.attachedMods.optic) {
-      total += getItemSellPrice(item.attachedMods.optic);
+      total += getItemSellPrice(item.attachedMods.optic, hideout);
     }
     if (item.attachedMods.underbarrel) {
-      total += getItemSellPrice(item.attachedMods.underbarrel);
+      total += getItemSellPrice(item.attachedMods.underbarrel, hideout);
     }
     if (item.attachedMods.magazine) {
-      total += getItemSellPrice(item.attachedMods.magazine);
+      total += getItemSellPrice(item.attachedMods.magazine, hideout);
     }
   }
 
@@ -1071,6 +1111,11 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (!offer) {
         return fail(state, `Trader offer not found: ${cmd.offerId}`);
       }
+      const currentLl = getTraderLoyaltyLevel(state.traderRep);
+      const requiredLl = offer.requiredLoyaltyLevel ?? getOfferRequiredLoyaltyLevel(offer.defId);
+      if (currentLl < requiredLl) {
+        return fail(state, `Requires Trader LL${requiredLl} (currently LL${currentLl}).`);
+      }
       const qty = cmd.quantity === undefined ? 1 : Math.trunc(cmd.quantity);
       if (qty <= 0) {
         return fail(state, `Invalid purchase quantity: ${qty}`);
@@ -1125,7 +1170,9 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       if (!removed) {
         return fail(state, `Item not found in stash: ${cmd.itemId}`);
       }
-      next.credits += getItemSellPrice(removed);
+      const sellCredits = getItemSellPrice(removed, next.hideout);
+      next.credits += sellCredits;
+      next.traderRep = Math.max(0, Math.trunc(next.traderRep ?? 0) + Math.floor(sellCredits / 200));
       return succeed(next);
     }
 
@@ -1133,16 +1180,16 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
       const next = cloneCampaignState(state);
       let targets: OperatorRosterEntry[];
       if (cmd.fullSquad || !cmd.operatorId) {
-        targets = next.roster.filter((op) => getClinicHealCost(op) > 0);
+        targets = next.roster.filter((op) => getClinicHealCost(op, next.hideout) > 0);
       } else {
         const op = findOperator(next, cmd.operatorId);
         if (!op) {
           return fail(state, `Operator not found: ${cmd.operatorId}`);
         }
-        targets = getClinicHealCost(op) > 0 ? [op] : [];
+        targets = getClinicHealCost(op, next.hideout) > 0 ? [op] : [];
       }
 
-      const totalCost = targets.reduce((sum, op) => sum + getClinicHealCost(op), 0);
+      const totalCost = targets.reduce((sum, op) => sum + getClinicHealCost(op, next.hideout), 0);
       if (totalCost === 0) {
         return succeed(state);
       }
@@ -1166,25 +1213,240 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
     }
 
     case 'CLAIM_CONTRACT': {
-      if (!state.contract.active) {
+      const next = cloneCampaignState(state);
+      const board = getCampaignContracts(next).map((c) => ({ ...c }));
+      let targetIdx = -1;
+      if (cmd.contractId) {
+        targetIdx = board.findIndex((c) => c.id === cmd.contractId);
+        if (targetIdx === -1) {
+          return fail(state, `Contract not found: ${cmd.contractId}`);
+        }
+      } else {
+        targetIdx = board.findIndex((c) => c.id === next.contract.id && c.active && c.completed && !c.claimed);
+        if (targetIdx === -1) {
+          targetIdx = board.findIndex((c) => c.active && c.completed && !c.claimed);
+        }
+        if (targetIdx === -1) {
+          targetIdx = 0;
+        }
+      }
+
+      const target = board[targetIdx]!;
+      if (!target.active) {
         return fail(state, 'No active contract to claim');
       }
-      if (!state.contract.completed) {
+      if (!target.completed) {
         return fail(state, 'Contract objective is not yet completed');
       }
-      if (state.contract.claimed) {
+      if (target.claimed) {
         return fail(state, 'Contract reward has already been claimed');
       }
 
-      const next = cloneCampaignState(state);
-      next.credits += Math.trunc(next.contract.rewardCredits);
-      const rewardItem = createItemInstance(next.contract.rewardItemDefId, next.nextItemSeq);
+      const mods = getHideoutModifiers(next.hideout);
+      const boostedCredits = Math.floor(
+        (Math.trunc(target.rewardCredits) * (10000 + mods.contractCreditBonusBp)) / 10000
+      );
+      const baseRep = Math.trunc(target.rewardRep ?? 120);
+      const boostedRep = Math.floor((baseRep * (10000 + mods.repBonusBp)) / 10000);
+
+      next.credits += boostedCredits;
+      next.traderRep = Math.max(0, Math.trunc(next.traderRep ?? 0) + boostedRep);
+      const rewardItem = createItemInstance(target.rewardItemDefId, next.nextItemSeq);
       next.nextItemSeq++;
       next.stash.push(rewardItem);
 
-      const nextIndex = parseContractIndex(next.contract.id) + 1;
-      next.contract = createInitialContract(nextIndex);
+      let nextSeq = Math.max(
+        Math.trunc(next.nextContractSeq ?? 1),
+        parseContractIndex(target.id) + 1,
+        ...board.map((c) => parseContractIndex(c.id) + 1)
+      );
+      const otherSigs = new Set(
+        board
+          .filter((_, idx) => idx !== targetIdx)
+          .map((c: ContractState) => `${c.objectiveKind ?? 'recover_item'}:${c.zoneId ?? 'any'}`)
+      );
+      let replacement = createInitialContract(nextSeq);
+      nextSeq++;
+      for (let tries = 0; tries < 6; tries++) {
+        const repSig = `${replacement.objectiveKind ?? 'recover_item'}:${replacement.zoneId ?? 'any'}`;
+        if (!otherSigs.has(repSig)) break;
+        replacement = createInitialContract(nextSeq);
+        nextSeq++;
+      }
+      board[targetIdx] = replacement;
+      next.contracts = board;
+      next.nextContractSeq = nextSeq;
+      next.contract = { ...board[0]! };
 
+      return succeed(next);
+    }
+
+    case 'UPGRADE_HIDEOUT': {
+      const def = getHideoutStationDef(cmd.stationId);
+      if (!def) {
+        return fail(state, `Unknown hideout station: ${String(cmd.stationId)}`);
+      }
+      const next = cloneCampaignState(state);
+      next.hideout = sanitizeHideoutState(next.hideout);
+      const quote = getHideoutUpgradeQuote(next, cmd.stationId);
+      if (quote.nextLevel === null) {
+        return fail(state, `${def.name} is already at max level (${quote.maxLevel}).`);
+      }
+
+      let cost = quote.baseCredits;
+      let salvageIdx = -1;
+      if (cmd.useSalvage && quote.salvageDefId) {
+        salvageIdx = next.stash.findIndex((i) => i.defId === quote.salvageDefId);
+        if (salvageIdx === -1) {
+          const salvageDef = getItemDef(quote.salvageDefId);
+          return fail(state, `Missing salvage item in stash: ${salvageDef?.shortName ?? quote.salvageDefId}.`);
+        }
+        cost = quote.discountedCredits;
+      }
+
+      if (next.credits < cost) {
+        return fail(state, `Insufficient credits for ${def.name} Lv ${quote.nextLevel} (need ${cost} ₽).`);
+      }
+
+      if (salvageIdx !== -1) {
+        const salvageItem = next.stash[salvageIdx]!;
+        const qty = Math.max(1, Math.trunc(salvageItem.quantity ?? 1));
+        if (qty > 1) {
+          salvageItem.quantity = qty - 1;
+        } else {
+          next.stash.splice(salvageIdx, 1);
+        }
+      }
+
+      next.credits -= cost;
+      next.hideout[cmd.stationId] = quote.nextLevel;
+      return succeed(next);
+    }
+
+    case 'CRAFT_ITEM': {
+      const recipe = getWorkbenchRecipe(cmd.recipeId);
+      if (!recipe) {
+        return fail(state, `Unknown crafting recipe: ${cmd.recipeId}`);
+      }
+      const next = cloneCampaignState(state);
+      next.hideout = sanitizeHideoutState(next.hideout);
+      if (next.hideout.workbench < recipe.requiredWorkbenchLevel) {
+        return fail(state, `Requires Workbench Lv ${recipe.requiredWorkbenchLevel}.`);
+      }
+      const creditCost = getWorkbenchRecipeCreditCost(recipe, next.hideout);
+      if (next.credits < creditCost) {
+        return fail(state, `Insufficient credits to craft ${recipe.name} (need ${creditCost} ₽).`);
+      }
+
+      // Verify all stash inputs exist before consuming any.
+      for (const inp of recipe.inputs) {
+        const inpDef = getItemDef(inp.defId);
+        if (!inpDef) {
+          return fail(state, `Unknown recipe input: ${inp.defId}`);
+        }
+        if (inpDef.category === 'ammo') {
+          const available = next.stash
+            .filter((i) => i.defId === inp.defId)
+            .reduce((sum, i) => sum + Math.max(0, Math.trunc(i.quantity ?? 0)), 0);
+          if (available < inp.quantity) {
+            return fail(state, `Need ${inp.quantity}× ${inpDef.shortName} in stash (have ${available}).`);
+          }
+        } else {
+          const available = next.stash.filter((i) => i.defId === inp.defId).length;
+          if (available < inp.quantity) {
+            return fail(state, `Need ${inp.quantity}× ${inpDef.shortName} in stash (have ${available}).`);
+          }
+        }
+      }
+
+      // Consume inputs and credits.
+      for (const inp of recipe.inputs) {
+        const inpDef = getItemDef(inp.defId)!;
+        if (inpDef.category === 'ammo') {
+          consumeAmmoFromStacks(next.stash, inp.defId, inp.quantity);
+        } else {
+          let remaining = inp.quantity;
+          for (let i = next.stash.length - 1; i >= 0 && remaining > 0; i--) {
+            if (next.stash[i]!.defId === inp.defId) {
+              next.stash.splice(i, 1);
+              remaining--;
+            }
+          }
+        }
+      }
+      next.credits -= creditCost;
+
+      const outDef = getItemDef(recipe.outputDefId);
+      if (outDef?.category === 'ammo') {
+        next.nextItemSeq = addAmmoToStacks(
+          next.stash,
+          recipe.outputDefId,
+          recipe.outputQuantity,
+          next.nextItemSeq
+        );
+      } else {
+        for (let i = 0; i < recipe.outputQuantity; i++) {
+          next.stash.push(createItemInstance(recipe.outputDefId, next.nextItemSeq));
+          next.nextItemSeq++;
+        }
+      }
+      return succeed(next);
+    }
+
+    case 'INSURE_ITEM': {
+      if (!INSURABLE_SLOTS.includes(cmd.slot)) {
+        return fail(state, `Slot is not insurable: ${String(cmd.slot)}`);
+      }
+      const next = cloneCampaignState(state);
+      const op = findOperator(next, cmd.operatorId);
+      if (!op) {
+        return fail(state, `Operator not found: ${cmd.operatorId}`);
+      }
+      const item = op.loadout[cmd.slot];
+      if (!item) {
+        return fail(state, `No item equipped in ${cmd.slot} slot.`);
+      }
+      if (item.insured === true) {
+        return fail(state, 'Item is already insured.');
+      }
+      const cost = getItemInsuranceCost(item, next.hideout);
+      if (next.credits < cost) {
+        return fail(state, `Insufficient credits for insurance (need ${cost} ₽).`);
+      }
+      next.credits -= cost;
+      item.insured = true;
+      return succeed(next);
+    }
+
+    case 'INSURE_SQUAD': {
+      const next = cloneCampaignState(state);
+      const targets = cmd.operatorId
+        ? (() => {
+            const op = findOperator(next, cmd.operatorId);
+            return op ? [op] : null;
+          })()
+        : next.roster;
+      if (!targets) {
+        return fail(state, `Operator not found: ${String(cmd.operatorId)}`);
+      }
+      const totalCost = cmd.operatorId
+        ? getOperatorInsuranceCost(targets[0]!, next.hideout)
+        : getSquadInsuranceCost(next);
+      if (totalCost <= 0) {
+        return fail(state, 'All equipped gear is already insured.');
+      }
+      if (next.credits < totalCost) {
+        return fail(state, `Insufficient credits for gear insurance (need ${totalCost} ₽).`);
+      }
+      next.credits -= totalCost;
+      for (const op of targets) {
+        for (const slot of INSURABLE_SLOTS) {
+          const item = op.loadout[slot];
+          if (item && item.insured !== true) {
+            item.insured = true;
+          }
+        }
+      }
       return succeed(next);
     }
 
@@ -1292,7 +1554,7 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (!getArmorDef(targetItem.defId)) {
           return fail(state, `Item ${cmd.itemId} is not repairable armor.`);
         }
-        const cost = getArmorRepairCost(targetItem);
+        const cost = getArmorRepairCost(targetItem, next.hideout);
         if (cost <= 0) {
           return fail(state, 'Armor is already at full durability.');
         }
@@ -1309,7 +1571,7 @@ export function stepCampaign(state: CampaignState, cmd: CampaignCommand): Campai
         if (!op) {
           return fail(state, `Operator not found: ${cmd.operatorId}`);
         }
-        const cost = getOperatorArmorRepairCost(op);
+        const cost = getOperatorArmorRepairCost(op, next.hideout);
         if (cost <= 0) {
           return fail(state, `${op.name}'s equipped armor is already at full durability.`);
         }

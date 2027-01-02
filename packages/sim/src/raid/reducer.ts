@@ -669,6 +669,58 @@ function buildRaidSummary(state: RaidState): RaidSummary {
     }
   }
 
+  const extractedItemIds = new Set<ItemInstanceId>();
+  const recordItemTreeIds = (item: ItemInstance | null | undefined): void => {
+    if (!item) return;
+    extractedItemIds.add(item.id);
+    recordItemTreeIds(item.attachedMods?.muzzle);
+    recordItemTreeIds(item.attachedMods?.optic);
+    recordItemTreeIds(item.attachedMods?.underbarrel);
+    recordItemTreeIds(item.attachedMods?.magazine);
+  };
+  for (const op of state.operators) {
+    if (!extractedIds.has(op.id)) continue;
+    recordItemTreeIds(op.loadout.weapon);
+    recordItemTreeIds(op.loadout.helmet);
+    recordItemTreeIds(op.loadout.vest);
+    recordItemTreeIds(op.loadout.rig);
+    recordItemTreeIds(op.loadout.backpack);
+    for (const m of op.loadout.meds) recordItemTreeIds(m);
+    for (const a of op.loadout.ammoPool) recordItemTreeIds(a);
+    for (const mag of op.loadout.rigMags) recordItemTreeIds(mag);
+    for (const thr of op.loadout.throwables ?? []) recordItemTreeIds(thr);
+    for (const key of op.loadout.keys ?? []) recordItemTreeIds(key);
+  }
+  for (const item of extractedLoot) {
+    recordItemTreeIds(item);
+  }
+
+  const insuredRecoveredItems: ItemInstance[] = [];
+  const recoveredIds = new Set<ItemInstanceId>();
+  const collectInsured = (item: ItemInstance | null | undefined): void => {
+    if (!item || !item.insured) return;
+    if (extractedItemIds.has(item.id) || recoveredIds.has(item.id)) return;
+    const cleaned = cloneItemInstance(item);
+    delete cleaned.insured;
+    delete cleaned.carrierOperatorId;
+    recoveredIds.add(cleaned.id);
+    insuredRecoveredItems.push(cleaned);
+  };
+  for (const op of state.operators) {
+    if (extractedIds.has(op.id)) continue;
+    collectInsured(op.loadout.weapon);
+    collectInsured(op.loadout.helmet);
+    collectInsured(op.loadout.vest);
+    collectInsured(op.loadout.rig);
+    collectInsured(op.loadout.backpack);
+  }
+  for (const container of state.containers) {
+    if (container.kind !== 'corpse' && container.kind !== 'ground_drop') continue;
+    for (const item of container.items) {
+      collectInsured(item);
+    }
+  }
+
   const bossKilled = state.enemies.some((e) => e.isBoss && e.status === 'KIA');
   const zoneId = state.zoneId ?? state.rulesConfig.zoneId ?? 'depot';
   const summary: RaidSummary = {
@@ -684,6 +736,7 @@ function buildRaidSummary(state: RaidState): RaidSummary {
     contractCompleted: false,
     extractedLoot,
     extractedLootValueCredits,
+    ...(insuredRecoveredItems.length > 0 ? { insuredRecoveredItems } : {}),
     creditDelta: 0,
     totalXpEarned,
     totalXpKept,

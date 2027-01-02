@@ -17,6 +17,11 @@ import {
   getMedDef,
   isMagCompatibleWithWeapon,
 } from '../data/catalog';
+import {
+  createInitialHideoutState,
+  getOfferRequiredLoyaltyLevel,
+  sanitizeHideoutState,
+} from '../data/hideout';
 import { sanitizeLoadout } from '../data/inventory';
 import { sanitizePerks } from '../data/perks';
 import { createBaseLimbs, getOperatorLimbMaxHp, getRoleDef } from '../data/roles';
@@ -32,7 +37,8 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 7;
+export const CAMPAIGN_VERSION = 8;
+export const CONTRACT_BOARD_SIZE = 3;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
 export const CONTRACT_INTEL_DEF_ID: ItemDefId = 'val_intel_folder';
@@ -103,6 +109,9 @@ export function cloneItemInstance(item: ItemInstance): ItemInstance {
   if (item.carrierOperatorId !== undefined) {
     cloned.carrierOperatorId = item.carrierOperatorId;
   }
+  if (item.insured === true) {
+    cloned.insured = true;
+  }
   return cloned;
 }
 
@@ -150,6 +159,7 @@ export function cloneCampaignState(state: CampaignState): CampaignState {
       : state.selectedZoneId === 'clinic'
         ? 'clinic'
         : DEFAULT_RAID_ZONE_ID;
+  const clonedContracts = state.contracts ? state.contracts.map((c) => ({ ...c })) : undefined;
   return {
     version: state.version,
     credits: state.credits,
@@ -159,10 +169,20 @@ export function cloneCampaignState(state: CampaignState): CampaignState {
     stash: state.stash.map(cloneItemInstance),
     roster: state.roster.map(cloneOperatorRosterEntry),
     contract: { ...state.contract },
+    ...(clonedContracts ? { contracts: clonedContracts } : {}),
+    ...(state.nextContractSeq !== undefined ? { nextContractSeq: state.nextContractSeq } : {}),
+    traderRep: Math.max(0, Math.trunc(state.traderRep ?? 0)),
+    hideout: sanitizeHideoutState(state.hideout),
     traderOffers: state.traderOffers.map((offer) => ({ ...offer })),
     raidHistory: state.raidHistory.map((summary) => ({
       ...summary,
       extractedLoot: summary.extractedLoot.map(cloneItemInstance),
+      ...(summary.insuredRecoveredItems
+        ? { insuredRecoveredItems: summary.insuredRecoveredItems.map(cloneItemInstance) }
+        : {}),
+      ...(summary.completedContractIds
+        ? { completedContractIds: [...summary.completedContractIds] }
+        : {}),
       operatorOutcomes: summary.operatorOutcomes.map((outcome) => ({
         ...outcome,
         lostGearIds: [...outcome.lostGearIds],
@@ -259,6 +279,9 @@ export function createItemInstance(
   if (overrides.carrierOperatorId !== undefined) {
     item.carrierOperatorId = overrides.carrierOperatorId;
   }
+  if (overrides.insured === true) {
+    item.insured = true;
+  }
 
   return item;
 }
@@ -275,6 +298,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: weapon.id,
       priceCredits: Math.trunc(weapon.valueCredits),
       category: weapon.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(weapon.id),
     });
   }
   for (const ammo of AMMO_DEFS) {
@@ -284,6 +308,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       priceCredits: Math.trunc(ammo.valueCredits * ammo.defaultStack),
       quantity: ammo.defaultStack,
       category: ammo.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(ammo.id),
     });
   }
   for (const mag of MAGAZINE_DEFS) {
@@ -292,6 +317,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: mag.id,
       priceCredits: Math.trunc(mag.valueCredits),
       category: mag.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(mag.id),
     });
   }
   for (const mod of MOD_DEFS) {
@@ -300,6 +326,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: mod.id,
       priceCredits: Math.trunc(mod.valueCredits),
       category: mod.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(mod.id),
     });
   }
   for (const armor of ARMOR_DEFS) {
@@ -308,6 +335,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: armor.id,
       priceCredits: Math.trunc(armor.valueCredits),
       category: armor.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(armor.id),
     });
   }
   for (const rig of RIG_DEFS) {
@@ -316,6 +344,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: rig.id,
       priceCredits: Math.trunc(rig.valueCredits),
       category: rig.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(rig.id),
     });
   }
   for (const backpack of BACKPACK_DEFS) {
@@ -324,6 +353,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: backpack.id,
       priceCredits: Math.trunc(backpack.valueCredits),
       category: backpack.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(backpack.id),
     });
   }
   for (const med of MED_DEFS) {
@@ -332,6 +362,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: med.id,
       priceCredits: Math.trunc(med.valueCredits),
       category: med.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(med.id),
     });
   }
   for (const throwable of THROWABLE_DEFS) {
@@ -340,6 +371,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: throwable.id,
       priceCredits: Math.trunc(throwable.valueCredits),
       category: throwable.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(throwable.id),
     });
   }
   for (const key of KEY_DEFS) {
@@ -348,6 +380,7 @@ export function createInitialTraderOffers(): TraderOffer[] {
       defId: key.id,
       priceCredits: Math.trunc(key.valueCredits),
       category: key.category,
+      requiredLoyaltyLevel: getOfferRequiredLoyaltyLevel(key.id),
     });
   }
 
@@ -371,6 +404,7 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: DEFAULT_CONTRACT_REWARD_CREDITS,
         rewardItemDefId: 'arm_c4_heavy',
+        rewardRep: 120,
         active: true,
       };
     case 2:
@@ -385,6 +419,7 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 5200,
         rewardItemDefId: 'mod_suppressor',
+        rewardRep: 150,
         active: true,
       };
     case 3:
@@ -400,6 +435,7 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 6500,
         rewardItemDefId: 'hlm_c4_altyn',
+        rewardRep: 170,
         active: true,
       };
     case 4:
@@ -415,6 +451,7 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 4800,
         rewardItemDefId: 'wpn_an94',
+        rewardRep: 130,
         active: true,
       };
     case 5:
@@ -429,6 +466,7 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 5000,
         rewardItemDefId: 'rig_assault',
+        rewardRep: 130,
         active: true,
       };
     default:
@@ -444,9 +482,26 @@ export function createInitialContract(index = 1): ContractState {
         claimed: false,
         rewardCredits: 8500,
         rewardItemDefId: 'wpn_mk14_ebr',
+        rewardRep: 220,
         active: true,
       };
   }
+}
+
+export function createInitialContractBoard(startIndex = 1): ContractState[] {
+  const base = Math.max(1, Math.trunc(startIndex));
+  return [
+    createInitialContract(base),
+    createInitialContract(base + 1),
+    createInitialContract(base + 2),
+  ];
+}
+
+export function getCampaignContracts(campaign: Pick<CampaignState, 'contract' | 'contracts'>): ContractState[] {
+  if (campaign.contracts && campaign.contracts.length > 0) {
+    return campaign.contracts;
+  }
+  return [campaign.contract];
 }
 
 export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): CampaignState {
@@ -602,6 +657,7 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('mag_mp5_24'),
   ];
 
+  const contracts = createInitialContractBoard(1);
   return {
     version: CAMPAIGN_VERSION,
     credits: DEFAULT_INITIAL_CREDITS,
@@ -610,7 +666,11 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     selectedZoneId: DEFAULT_RAID_ZONE_ID,
     stash,
     roster,
-    contract: createInitialContract(1),
+    contract: { ...contracts[0]! },
+    contracts,
+    nextContractSeq: CONTRACT_BOARD_SIZE + 1,
+    traderRep: 0,
+    hideout: createInitialHideoutState(),
     traderOffers: createInitialTraderOffers(),
     raidHistory: [],
     nextItemSeq: seq,
@@ -754,6 +814,48 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
   }
   if (!next.contract.objectiveKind) {
     next.contract.objectiveKind = 'recover_item';
+  }
+  if (next.contract.rewardRep === undefined) {
+    next.contract.rewardRep = 120;
+  }
+
+  next.hideout = sanitizeHideoutState(next.hideout);
+  next.traderRep = Math.max(0, Math.trunc(next.traderRep ?? 0));
+
+  // Normalize 3-contract board without duplicating (objectiveKind, zoneId)
+  const board: ContractState[] =
+    next.contracts && next.contracts.length > 0
+      ? next.contracts.map((c) => ({
+          ...c,
+          objectiveKind: c.objectiveKind ?? 'recover_item',
+          rewardRep: c.rewardRep ?? 120,
+        }))
+      : [{ ...next.contract }];
+  let nextContractSeq = Math.max(
+    1,
+    Math.trunc(next.nextContractSeq ?? 1),
+    ...board.map((c) => {
+      const m = /^contract_(\d+)$/.exec(c.id);
+      return m ? Math.trunc(Number(m[1])) + 1 : 1;
+    })
+  );
+  const sig = (c: ContractState) => `${c.objectiveKind ?? 'recover_item'}:${c.zoneId ?? 'any'}`;
+  while (board.length < CONTRACT_BOARD_SIZE) {
+    const existingSigs = new Set(board.map(sig));
+    let candidate = createInitialContract(nextContractSeq);
+    nextContractSeq++;
+    for (let tries = 0; tries < 6 && existingSigs.has(sig(candidate)); tries++) {
+      candidate = createInitialContract(nextContractSeq);
+      nextContractSeq++;
+    }
+    board.push(candidate);
+  }
+  next.contracts = board;
+  next.nextContractSeq = nextContractSeq;
+  next.contract = { ...board[0]! };
+
+  for (const offer of next.traderOffers) {
+    offer.requiredLoyaltyLevel = getOfferRequiredLoyaltyLevel(offer.defId);
   }
 
   if (rawVersion < CAMPAIGN_VERSION) {
