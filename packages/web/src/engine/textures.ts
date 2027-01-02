@@ -944,9 +944,20 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
 
   // True 2D directional weapon barrel aligned with facing vector & weapon class
   const wClass = opts.weaponClass ?? 'ar';
-  const barrelLen = wClass === 'dmr' ? 19 : wClass === 'smg' ? 12 : wClass === 'shotgun' ? 15.5 : 15.5;
-  const barrelOuterW = wClass === 'shotgun' ? 3.4 : 2.8;
-  const barrelInnerW = wClass === 'shotgun' ? 1.9 : 1.5;
+  const barrelLen =
+    wClass === 'sniper'
+      ? 22
+      : wClass === 'dmr'
+        ? 19
+        : wClass === 'lmg'
+          ? 18
+          : wClass === 'smg'
+            ? 12
+            : wClass === 'shotgun'
+              ? 15.5
+              : 15.5;
+  const barrelOuterW = wClass === 'lmg' ? 3.6 : wClass === 'shotgun' ? 3.4 : 2.8;
+  const barrelInnerW = wClass === 'lmg' ? 2.0 : wClass === 'shotgun' ? 1.9 : 1.5;
   const wStartX = ux * 3;
   const wStartY = -bodyH + 10 + uy * 1.5;
   const wEndX = ux * barrelLen;
@@ -957,7 +968,7 @@ export function buildUnitToken(g: Graphics, opts: UnitTokenOptions): Container {
   g.moveTo(wStartX, wStartY)
     .lineTo(wEndX * 0.95, wEndY + (wStartY - wEndY) * 0.05)
     .stroke({ width: barrelInnerW, color: 0xe2e8f0, cap: 'round' });
-  if (wClass === 'dmr') {
+  if (wClass === 'dmr' || wClass === 'sniper') {
     const ox = (wStartX + wEndX) * 0.48;
     const oy = (wStartY + wEndY) * 0.48 - 1.8;
     g.circle(ox, oy, 1.7)

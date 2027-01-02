@@ -514,7 +514,86 @@ function paintWeapon(
   ctx.lineWidth = 1;
   ctx.strokeRect(-16, -2.5, 11, 5);
 
-  if (weaponClass === 'dmr') {
+  if (weaponClass === 'sniper') {
+    // Precision bolt-action receiver + extra-long fluted barrel + heavy brake/suppressor
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(-6, -3.5, 19, 6);
+    // Fluted long barrel
+    ctx.fillStyle = barrelColor;
+    ctx.fillRect(13, -1.7, 30, 3.4);
+    ctx.fillStyle = '#3c444c';
+    ctx.fillRect(16, -0.5, 22, 0.9);
+    // Heavy suppressor shroud / muzzle brake
+    ctx.fillStyle = '#181c20';
+    ctx.fillRect(40, -2.5, 7, 5);
+    // Folding bipod legs
+    ctx.strokeStyle = '#1b1f23';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(24, 2);
+    ctx.lineTo(29, 8.5);
+    ctx.moveTo(24, 2);
+    ctx.lineTo(20, 8.5);
+    ctx.stroke();
+    // Flush bolt-action box mag
+    ctx.fillStyle = '#25292d';
+    ctx.fillRect(2, 2.5, 5.5, 6);
+    // High-power scope mount + tube + cyan lens glint
+    ctx.fillStyle = '#14171a';
+    ctx.fillRect(-3, -8.8, 19, 4.6);
+    ctx.fillStyle = '#1e242a';
+    ctx.fillRect(13, -9.4, 4, 5.8);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(16, -8.5, 1.8, 4);
+    // Top rail highlight
+    ctx.strokeStyle = highlight;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-5, -3.2);
+    ctx.lineTo(13, -3.2);
+    ctx.stroke();
+  } else if (weaponClass === 'lmg') {
+    // Heavy receiver + thick vented barrel shroud + box/drum ammo feed
+    ctx.fillStyle = bodyColor;
+    ctx.fillRect(-6, -3.8, 19, 7.2);
+    // Thick vented shroud
+    ctx.fillStyle = '#292e33';
+    ctx.fillRect(13, -3.2, 16, 6);
+    ctx.fillStyle = '#111417';
+    for (let vx = 15; vx <= 25; vx += 3.5) {
+      ctx.fillRect(vx, -1.8, 1.8, 2.6);
+    }
+    // Extended heavy barrel + flash hider
+    ctx.fillStyle = barrelColor;
+    ctx.fillRect(29, -2.0, 9, 4);
+    ctx.fillRect(36, -2.6, 3.6, 5.2);
+    // Hanging drum / box ammo feed
+    ctx.fillStyle = '#31372c';
+    ctx.fillRect(1, 3.2, 9.5, 10.5);
+    ctx.strokeStyle = '#161a14';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(1, 3.2, 9.5, 10.5);
+    // Carry handle / top rail
+    ctx.fillStyle = '#16191d';
+    ctx.fillRect(1, -6.5, 12, 2.6);
+    ctx.fillRect(2, -4.4, 2, 1.2);
+    ctx.fillRect(10, -4.4, 2, 1.2);
+    // Folding bipod
+    ctx.strokeStyle = '#1b1f23';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(27, 2.5);
+    ctx.lineTo(31, 9);
+    ctx.moveTo(27, 2.5);
+    ctx.lineTo(23, 9);
+    ctx.stroke();
+    ctx.strokeStyle = highlight;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-5, -3.4);
+    ctx.lineTo(28, -3.4);
+    ctx.stroke();
+  } else if (weaponClass === 'dmr') {
     // Receiver + heavy barrel
     ctx.fillStyle = bodyColor;
     ctx.fillRect(-6, -3.5, 19, 6);
@@ -605,7 +684,12 @@ function paintWeapon(
   // Subtle weapon rim outline
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
   ctx.lineWidth = 0.8;
-  ctx.strokeRect(-6, -3.2, weaponClass === 'smg' ? 15 : 17, 6);
+  ctx.strokeRect(
+    -6,
+    weaponClass === 'lmg' ? -3.8 : -3.2,
+    weaponClass === 'smg' ? 15 : weaponClass === 'sniper' || weaponClass === 'lmg' ? 19 : 17,
+    weaponClass === 'lmg' ? 7.2 : 6
+  );
 
   ctx.restore();
 }

@@ -37,7 +37,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 9;
+export const CAMPAIGN_VERSION = 10;
 export const CONTRACT_BOARD_SIZE = 3;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
@@ -661,6 +661,12 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('mag_sr25_10'),
     alloc('mag_mp5_24'),
     alloc('mag_mp5_24'),
+    // Starter samples for the expanded calibers (7.62x39 & 5.56x45)
+    alloc('wpn_sks'),
+    alloc('mag_sks_10'),
+    alloc('mag_sks_10'),
+    alloc('ammo_762x39_fmj'),
+    alloc('ammo_556_fmj'),
   ];
 
   const contracts = createInitialContractBoard(1);

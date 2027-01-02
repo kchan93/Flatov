@@ -1886,5 +1886,117 @@ describe('expanded ammo ballistics, buckshot vs slugs, Class 5 armor, and new me
     expect(mRes.analgesiaTurns).toBe(5);
     expect(mRes.healedHp).toBe(15);
   });
+
+  it('handles DVL-10 integral suppression, RPK-16/Vector 9 5-round bursts, and 5.56/7.62x39 breakdowns', () => {
+    const dvl10 = getWeaponDef('wpn_dvl10')!;
+    const rpk16 = getWeaponDef('wpn_rpk16')!;
+    const vector9 = getWeaponDef('wpn_vector9')!;
+    const m4a1 = getWeaponDef('wpn_m4a1')!;
+    const akm = getWeaponDef('wpn_akm')!;
+
+    const fmj762x51 = getAmmoDef('ammo_762_fmj')!;
+    const ultra762x51 = getAmmoDef('ammo_762_ultra')!;
+    const fmj545 = getAmmoDef('ammo_545_fmj')!;
+    const fmj9 = getAmmoDef('ammo_9x19_fmj')!;
+    const fmj556 = getAmmoDef('ammo_556_fmj')!;
+    const ap556 = getAmmoDef('ammo_556_ap')!;
+    const fmj762x39 = getAmmoDef('ammo_762x39_fmj')!;
+    const us762x39 = getAmmoDef('ammo_762x39_us')!;
+
+    // DVL-10 is integrally suppressed without any muzzle attachment.
+    const bareDvl: ItemInstance = { id: 'w_dvl', defId: 'wpn_dvl10' };
+    expect(dvl10.integrallySuppressed).toBe(true);
+    expect(isWeaponSuppressed(bareDvl)).toBe(true);
+    expect(getGunshotNoiseRadius(dvl10, bareDvl, fmj762x51)).toBe(5);
+    expect(getGunshotNoiseRadius(dvl10, bareDvl, ultra762x51)).toBeLessThanOrEqual(5);
+
+    const attacker = makeOperator({ pos: { x: 0, y: 0, z: 0 }, visionRange: 16 });
+    const target = makeEnemy({
+      pos: { x: 6, y: 0, z: 0 },
+      limbs: {
+        HEAD: { hp: 250, maxHp: 250, bleeding: false, fractured: false, blacked: false },
+        THORAX: { hp: 250, maxHp: 250, bleeding: false, fractured: false, blacked: false },
+        ARMS: { hp: 250, maxHp: 250, bleeding: false, fractured: false, blacked: false },
+        LEGS: { hp: 250, maxHp: 250, bleeding: false, fractured: false, blacked: false },
+      },
+    });
+
+    // RPK-16 fires a 5-round LMG burst for 6 AP.
+    expect(getShotApCost(rpk16, 'BURST')).toBe(6);
+    const rpkBurst = resolveShot({
+      rng: createRng('RPK16-BURST'),
+      attacker,
+      defender: target,
+      weaponDef: rpk16,
+      ammoDef: fmj545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(rpkBurst.ok).toBe(true);
+    expect(rpkBurst.apCost).toBe(6);
+    expect(rpkBurst.roundsFired).toBe(5);
+
+    // Vector 9 fires a 5-round SMG burst for 5 AP.
+    expect(getShotApCost(vector9, 'BURST')).toBe(5);
+    const vectorBurst = resolveShot({
+      rng: createRng('VECTOR9-BURST'),
+      attacker,
+      defender: target,
+      weaponDef: vector9,
+      ammoDef: fmj9,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(vectorBurst.ok).toBe(true);
+    expect(vectorBurst.apCost).toBe(5);
+    expect(vectorBurst.roundsFired).toBe(5);
+
+    // M4A1 (5.56x45) and AKM (7.62x39) shot breakdowns.
+    const armoredTarget = makeEnemy({
+      pos: { x: 6, y: 0, z: 0 },
+      loadout: {
+        weapon: { id: 'en_w', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: { id: 'en_v', defId: 'arm_c3_tac', durability: 60, maxDurability: 60 },
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const m4Fmj = computeShotBreakdown({
+      attacker,
+      defender: armoredTarget,
+      weaponDef: m4a1,
+      ammoDef: fmj556,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const m4Ap = computeShotBreakdown({
+      attacker,
+      defender: armoredTarget,
+      weaponDef: m4a1,
+      ammoDef: ap556,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(m4Fmj.hitChanceBp).toBeGreaterThan(5000);
+    expect(m4Ap.penChanceBp).toBeGreaterThan(m4Fmj.penChanceBp);
+
+    const akmFmj = computeShotBreakdown({
+      attacker,
+      defender: armoredTarget,
+      weaponDef: akm,
+      ammoDef: fmj762x39,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(akmFmj.hitChanceBp).toBeGreaterThan(4000);
+    expect(akmFmj.expectedDamage).toBeGreaterThan(m4Fmj.expectedDamage);
+    expect(getGunshotNoiseRadius(akm, null, us762x39)).toBeLessThan(
+      getGunshotNoiseRadius(akm, null, fmj762x39)
+    );
+  });
 });
 

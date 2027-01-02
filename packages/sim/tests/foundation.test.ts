@@ -149,9 +149,9 @@ describe('deterministic PRNG', () => {
 
 describe('catalog integrity', () => {
   it('contains exact locked counts and unique IDs', () => {
-    expect(WEAPON_DEFS).toHaveLength(12);
-    expect(AMMO_DEFS).toHaveLength(21);
-    expect(MAGAZINE_DEFS).toHaveLength(12);
+    expect(WEAPON_DEFS).toHaveLength(25);
+    expect(AMMO_DEFS).toHaveLength(31);
+    expect(MAGAZINE_DEFS).toHaveLength(28);
     expect(MOD_DEFS).toHaveLength(11);
     expect(ARMOR_DEFS).toHaveLength(10); // 5 vests + 5 helmets (Classes 2-5)
     expect(RIG_DEFS).toHaveLength(4);
@@ -164,8 +164,8 @@ describe('catalog integrity', () => {
     const ids = ALL_ITEM_DEFS.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(Object.keys(CATALOG)).toHaveLength(ALL_ITEM_DEFS.length);
-    expect(listCatalogByCategory('weapon')).toHaveLength(12);
-    expect(listCatalogByCategory('ammo')).toHaveLength(21);
+    expect(listCatalogByCategory('weapon')).toHaveLength(25);
+    expect(listCatalogByCategory('ammo')).toHaveLength(31);
     expect(listCatalogByCategory('armor')).toHaveLength(5);
     expect(listCatalogByCategory('helmet')).toHaveLength(5);
     expect(listCatalogByCategory('rig')).toHaveLength(4);
@@ -200,9 +200,10 @@ describe('catalog integrity', () => {
         expect(getItemDef(tId)).toBeDefined();
       }
     }
-    // 3 weapons per class, 4 muzzle + 4 optic + 3 underbarrel mods.
-    for (const cls of ['smg', 'ar', 'dmr', 'shotgun'] as const) {
-      expect(WEAPON_DEFS.filter((w) => w.weaponClass === cls)).toHaveLength(3);
+    // Expanded weapon roster across 6 classes + 11 weapon mods.
+    const expectedByClass = { smg: 5, ar: 8, dmr: 4, shotgun: 4, sniper: 2, lmg: 2 } as const;
+    for (const [cls, count] of Object.entries(expectedByClass)) {
+      expect(WEAPON_DEFS.filter((w) => w.weaponClass === cls)).toHaveLength(count);
     }
     expect(MOD_DEFS.filter((m) => m.slot === 'muzzle')).toHaveLength(4);
     expect(MOD_DEFS.filter((m) => m.slot === 'optic')).toHaveLength(4);
@@ -307,6 +308,31 @@ describe('catalog integrity', () => {
     expect(isMagCompatibleWithWeapon('mag_saiga_8', 'wpn_aa12')).toBe(false);
     expect(isMagCompatibleWithWeapon('mag_m870_6', 'wpn_aa12')).toBe(false);
 
+    // Expanded interchangeable magazine families.
+    for (const wpnId of ['wpn_m4a1', 'wpn_scar_l', 'wpn_hk416']) {
+      for (const magId of ['mag_stanag_20', 'mag_stanag_30', 'mag_stanag_60']) {
+        expect(isMagCompatibleWithWeapon(magId, wpnId)).toBe(true);
+      }
+    }
+    for (const wpnId of ['wpn_akm', 'wpn_rd704']) {
+      for (const magId of ['mag_akm_10', 'mag_akm_30', 'mag_akm_40']) {
+        expect(isMagCompatibleWithWeapon(magId, wpnId)).toBe(true);
+      }
+    }
+    for (const wpnId of ['wpn_stm9', 'wpn_vector9']) {
+      for (const magId of ['mag_stm9_20', 'mag_vector_33', 'mag_vector_50']) {
+        expect(isMagCompatibleWithWeapon(magId, wpnId)).toBe(true);
+      }
+    }
+    for (const wpnId of ['wpn_m700', 'wpn_dvl10']) {
+      for (const magId of ['mag_m700_5', 'mag_m700_10']) {
+        expect(isMagCompatibleWithWeapon(magId, wpnId)).toBe(true);
+      }
+    }
+    for (const wpnId of ['wpn_rpk16', 'wpn_ak74m', 'wpn_an94']) {
+      expect(isMagCompatibleWithWeapon('mag_rpk16_95', wpnId)).toBe(true);
+    }
+
     // Validate varied weapon AP economies and burst counts.
     for (const weapon of WEAPON_DEFS) {
       expect(weapon.snapAp).toBeGreaterThanOrEqual(2);
@@ -341,13 +367,25 @@ describe('catalog integrity', () => {
       } else {
         expect(isModCompatibleWithWeapon('mod_choke', w.id)).toBe(false);
       }
-      if (w.id === 'wpn_sr25' || w.id === 'wpn_mk14_ebr') {
+      if (
+        w.id === 'wpn_sr25' ||
+        w.id === 'wpn_mk14_ebr' ||
+        w.id === 'wpn_m700' ||
+        w.id === 'wpn_dvl10'
+      ) {
         expect(isModCompatibleWithWeapon('mod_scope_8x', w.id)).toBe(true);
       } else {
         expect(isModCompatibleWithWeapon('mod_scope_8x', w.id)).toBe(false);
       }
     }
-    for (const noSupp of ['wpn_an94', 'wpn_mk14_ebr', 'wpn_m870', 'wpn_aa12']) {
+    for (const noSupp of [
+      'wpn_an94',
+      'wpn_mk14_ebr',
+      'wpn_m870',
+      'wpn_aa12',
+      'wpn_dvl10',
+      'wpn_rpd',
+    ]) {
       expect(isModCompatibleWithWeapon('mod_suppressor', noSupp)).toBe(false);
     }
     for (const noGrip of ['wpn_mp9', 'wpn_aks74u', 'wpn_m870']) {

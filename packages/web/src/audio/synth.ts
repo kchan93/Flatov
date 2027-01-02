@@ -326,6 +326,18 @@ export class AudioSynth {
 
   public gunshot(weaponClass: WeaponClass = 'ar'): void {
     const jitter = 0.96 + Math.random() * 0.08;
+    if (weaponClass === 'sniper') {
+      this.playNoiseBurst(0.3, 2800 * jitter, 'lowpass', 0.4, 1.1, 140 * jitter);
+      this.playTone(110 * jitter, 32 * jitter, 0.2, 'sawtooth', 0.34);
+      this.shellCasing(0.26);
+      return;
+    }
+    if (weaponClass === 'lmg') {
+      this.playNoiseBurst(0.2, 1850 * jitter, 'lowpass', 0.34, 0.85, 160 * jitter);
+      this.playTone(145 * jitter, 44 * jitter, 0.12, 'sawtooth', 0.25);
+      this.shellCasing(0.18);
+      return;
+    }
     if (weaponClass === 'shotgun') {
       this.playNoiseBurst(0.26, 1200 * jitter, 'lowpass', 0.36, 0.8, 120 * jitter);
       this.playTone(130 * jitter, 38 * jitter, 0.16, 'triangle', 0.32);

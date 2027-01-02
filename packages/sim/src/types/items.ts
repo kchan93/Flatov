@@ -9,9 +9,9 @@ import type {
 } from './common';
 import type { LimbZone } from './unit';
 
-export type Caliber = '9x19' | '5.45x39' | '7.62x51' | '12ga';
+export type Caliber = '9x19' | '5.45x39' | '5.56x45' | '7.62x39' | '7.62x51' | '12ga';
 
-export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun';
+export type WeaponClass = 'smg' | 'ar' | 'dmr' | 'shotgun' | 'sniper' | 'lmg';
 
 export type AmmoGrade =
   | 'hp'
@@ -73,6 +73,8 @@ export interface WeaponDef extends ItemDefBase {
   rangeTiles: number;
   optimalRangeTiles: number;
   noiseRadius: number;
+  /** True for weapons with a built-in suppressor (e.g. DVL-10 Saboteur). */
+  integrallySuppressed?: boolean;
   compatibleMods: ItemDefId[];
   compatibleMagDefIds: ItemDefId[];
   /** Per-round accuracy penalty in bp applied cumulatively during a burst. */

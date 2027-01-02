@@ -137,8 +137,12 @@ describe('campaign factory', () => {
       }
     }
 
-    // Stash contains full backup squad weapons/armor/helmets/rigs/packs, spare meds, FMJ/AP ammo, mods, and spare mags
-    expect(campaign.stash.filter((i) => getWeaponDef(i.defId) !== undefined)).toHaveLength(4);
+    // Stash contains full backup squad weapons/armor/helmets/rigs/packs, spare meds, FMJ/AP ammo, mods, spare mags, plus SKS/5.56/7.62x39 starter samples
+    expect(campaign.stash.filter((i) => getWeaponDef(i.defId) !== undefined)).toHaveLength(5);
+    expect(campaign.stash.some((i) => i.defId === 'wpn_sks')).toBe(true);
+    expect(campaign.stash.filter((i) => i.defId === 'mag_sks_10')).toHaveLength(2);
+    expect(campaign.stash.some((i) => i.defId === 'ammo_762x39_fmj')).toBe(true);
+    expect(campaign.stash.some((i) => i.defId === 'ammo_556_fmj')).toBe(true);
     expect(campaign.stash.filter((i) => i.defId === 'arm_c2_light')).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'hlm_c2_pasgt')).toHaveLength(4);
     expect(campaign.stash.filter((i) => i.defId === 'rig_commando')).toHaveLength(2);
@@ -395,7 +399,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
     };
 
     const migrated = sanitizeCampaignState(legacyV5);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     expect(migrated.reloadMode).toBe('magazines');
 
     const expectedTotals = { ...initialTotals };
@@ -907,7 +911,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1123,7 +1127,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1223,7 +1227,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1523,7 +1527,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);
@@ -1543,7 +1547,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v6);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.keys)).toBe(true);
     }
@@ -1600,7 +1604,7 @@ describe('Milestone 1C: Hideout upgrades, loyalty levels, crafting, multi-contra
     }
 
     const migrated = sanitizeCampaignState(v7);
-    expect(migrated.version).toBe(9);
+    expect(migrated.version).toBe(10);
     expect(migrated.hideout).toEqual({
       medstation: 0,
       workbench: 0,
