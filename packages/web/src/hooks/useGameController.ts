@@ -440,7 +440,7 @@ export function useGameController(): GameController {
   useEffect(() => {
     const audio = getAudio();
     if (screen === 'raid' && raidState && !raidState.raidOver) {
-      audio.setAmbientZone(raidState.zoneId);
+      audio.setAmbientZone(raidState.zoneId ?? 'depot');
     } else {
       audio.setAmbientZone(null);
     }
