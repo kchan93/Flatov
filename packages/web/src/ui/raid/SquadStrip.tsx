@@ -62,22 +62,19 @@ export const SquadStrip: React.FC<SquadStripProps> = ({
             <MiniLimbSvg limbs={op.limbs} size="sm" />
             <div className="squad-card-body">
               <div className="squad-card-top">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                  <span className="tac-pill tac-pill-muted">{roleDef.shortName}</span>
-                  <span className="tac-pill tac-pill-amber">Lv {op.level}</span>
-                  {(op.perks?.length ?? 0) > 0 && (
-                    <span className="tac-pill tac-pill-emerald">{op.perks!.length}P</span>
-                  )}
-                </div>
+                <span className="squad-meta-line">
+                  {roleDef.shortName} · LV {op.level}
+                  {(op.perks?.length ?? 0) > 0 ? ` · ${op.perks!.length}P` : ''}
+                </span>
                 <span className="hotkey-hint" aria-hidden="true">
                   {index + 1}
                 </span>
               </div>
               <div className="op-name">{op.name}</div>
-              <div className="squad-card-top">
+              <div className="squad-card-status">
                 <span className={`tac-pill ${badge.className}`}>{badge.label}</span>
               </div>
-              <div className="squad-card-top">
+              <div className="squad-ap-row">
                 <div className="ap-pips" aria-hidden="true">
                   {Array.from({ length: maxPips }).map((_, pipIdx) => {
                     const isFilled = pipIdx < op.ap;
@@ -90,7 +87,7 @@ export const SquadStrip: React.FC<SquadStripProps> = ({
                     );
                   })}
                 </div>
-                <span className="mono" style={{ fontSize: 10 }}>
+                <span className="squad-ap-readout mono">
                   {op.ap}/{op.maxAp}
                 </span>
               </div>

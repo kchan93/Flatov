@@ -840,23 +840,6 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
 
   return (
     <section className="armory-root" aria-label="Squad armory and stash">
-      {/* Compact Loadout Toolbar */}
-      <div className="loadout-toolbar tac-panel">
-        <div className="reload-mode-box">
-          <span className="reload-tooltip">
-            Physical Magazines · Click any slot to filter Stash · Drag gear to equip or stash.
-          </span>
-        </div>
-
-        <button
-          type="button"
-          className="tac-btn tac-btn-cyan"
-          onClick={() => onAutoPackMags(undefined)}
-        >
-          Auto-Pack All
-        </button>
-      </div>
-
       {/* 3-Column Tarkov Armory Layout */}
       <div className="armory-grid">
         {/* Column 1: Vertical Squad Rail */}
@@ -1724,22 +1707,31 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
           {...makeDropHandlers('stash', handleDropOnStash)}
         >
           <div className="armory-pane-head">
-            <div className="slot-header" style={{ flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Stash</h2>
+            <div className="armory-stash-head-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <h2 style={{ margin: 0, fontSize: 17 }}>Stash</h2>
                 <span className="tac-pill tac-pill-muted mono">
-                  {campaign.stash.length} items · {stashGroups.length} grp
+                  {campaign.stash.length} · {stashGroups.length} grp
                 </span>
               </div>
-              <input
-                type="search"
-                className="tac-input armory-search-input"
-                aria-label="Search stash"
-                placeholder="Search stash..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+              <button
+                type="button"
+                className="tac-btn tac-btn-sm tac-btn-cyan"
+                title="Auto-pack compatible magazines for entire squad"
+                onClick={() => onAutoPackMags(undefined)}
+              >
+                Auto-Pack All
+              </button>
             </div>
+            <input
+              type="search"
+              className="tac-input armory-search-input"
+              style={{ maxWidth: 'none', width: '100%' }}
+              aria-label="Search stash"
+              placeholder="Search stash..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
 
             {slotFilter ? (
               <div className="armory-slot-filter-banner">

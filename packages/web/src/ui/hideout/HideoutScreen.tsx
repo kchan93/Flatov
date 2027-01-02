@@ -136,6 +136,7 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
     campaign.roster[0]?.id ?? 'op_pointman'
   );
   const [seedCopied, setSeedCopied] = useState(false);
+  const [opsMenuOpen, setOpsMenuOpen] = useState(false);
   const [resetArmed, setResetArmed] = useState(false);
   const resetTimerRef = useRef<number | null>(null);
 
@@ -146,6 +147,17 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!opsMenuOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpsMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [opsMenuOpen]);
 
   const clearResetArmed = () => {
     setResetArmed(false);
@@ -214,94 +226,157 @@ export const HideoutScreen: React.FC<HideoutScreenProps> = ({
           </div>
           <div>
             <h1 className="brand-title">FLATOV</h1>
-            <div className="brand-sub">Tactical Extraction Ops · Hideout</div>
+            <div className="brand-sub">Tactical Extraction Ops</div>
           </div>
         </div>
 
         <div className="hideout-stats">
-          <div className="credit-badge" aria-label={`Credits: ${campaign.credits}`}>
-            <span>{campaign.credits.toLocaleString()}</span>
-            <span>₽</span>
-          </div>
-
-          <span
-            className="tac-pill tac-pill-cyan mono"
-            title={`Trader Rep: ${campaign.traderRep ?? 0}`}
-          >
-            LL{loyaltyLevel} · {campaign.traderRep ?? 0} REP
-          </span>
-
-          <div className="tac-segmented" role="group" aria-label="Raid zone">
-            {RAID_ZONE_LIST.map((zone) => {
-              const activeZoneId = campaign.selectedZoneId ?? 'depot';
-              const isSelected = activeZoneId === zone.id;
-              return (
-                <button
-                  key={zone.id}
-                  type="button"
-                  className={isSelected ? 'active' : undefined}
-                  aria-pressed={isSelected}
-                  disabled={!onSetRaidZone}
-                  title={zone.description}
-                  onClick={() => onSetRaidZone?.(zone.id)}
-                >
-                  {zone.shortName} T{zone.tier}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="seed-control" role="group" aria-label="Raid seed controls">
-            <label htmlFor="raid-seed-input" className="sr-only">
-              Raid Seed
-            </label>
-            <input
-              id="raid-seed-input"
-              type="text"
-              className="tac-input seed-input"
-              value={campaign.raidSeed}
-              placeholder="FLATOV-0000"
-              onChange={(e) => onSetRaidSeed(e.target.value)}
-            />
-            <button
-              type="button"
-              className="tac-btn tac-btn-sm"
-              title="Reroll deterministic raid seed"
-              onClick={onRerollRaidSeed}
+          <div className="hideout-telemetry" aria-label="Hideout economy and trader standing">
+            <div className="credit-badge" aria-label={`Credits: ${campaign.credits}`}>
+              <span>{campaign.credits.toLocaleString()}</span>
+              <span className="currency-glyph">₽</span>
+            </div>
+            <div
+              className="rep-badge mono"
+              title={`Trader Rep: ${campaign.traderRep ?? 0}`}
             >
-              Reroll
-            </button>
+              <span className="rep-ll">LL{loyaltyLevel}</span>
+              <span className="rep-val">{campaign.traderRep ?? 0} REP</span>
+            </div>
+          </div>
+
+          <div className="hideout-ops-menu-wrap">
             <button
               type="button"
-              className="tac-btn tac-btn-sm"
-              title="Copy raid seed to clipboard"
+              className={`tac-btn tac-btn-sm seed-trigger-btn${opsMenuOpen ? ' tac-btn-active' : ''}`}
+              aria-expanded={opsMenuOpen}
+              aria-haspopup="dialog"
+              title="Raid seed & save controls"
               onClick={() => {
-                void handleCopySeed();
+                setOpsMenuOpen((open) => !open);
+                if (resetArmed) clearResetArmed();
               }}
             >
-              {seedCopied ? 'Copied' : 'Copy'}
+              <svg
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <polyline points="4 17 10 11 4 5" />
+                <line x1="12" y1="19" x2="20" y2="19" />
+              </svg>
+              <span className="mono seed-trigger-label">{campaign.raidSeed}</span>
+              <span className="seed-trigger-caret" aria-hidden="true">
+                {opsMenuOpen ? '▴' : '▾'}
+              </span>
             </button>
+
+            {opsMenuOpen && (
+              <div
+                className="hideout-ops-popover"
+                role="dialog"
+                aria-label="Raid seed and save options"
+              >
+                <div className="hideout-ops-popover-head">
+                  <span className="stat-kv-label">RAID SEED &amp; SAVE</span>
+                  <button
+                    type="button"
+                    className="tac-btn tac-btn-sm tac-btn-ghost"
+                    style={{ minHeight: 22, padding: '0 6px' }}
+                    aria-label="Close raid seed and save options"
+                    onClick={() => setOpsMenuOpen(false)}
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div className="seed-control" role="group" aria-label="Raid seed controls">
+                  <label htmlFor="raid-seed-input" className="sr-only">
+                    Raid Seed
+                  </label>
+                  <input
+                    id="raid-seed-input"
+                    type="text"
+                    className="tac-input seed-input"
+                    value={campaign.raidSeed}
+                    placeholder="FLATOV-0000"
+                    onChange={(e) => onSetRaidSeed(e.target.value)}
+                  />
+                  <div className="seed-control-actions">
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      title="Reroll deterministic raid seed"
+                      onClick={onRerollRaidSeed}
+                    >
+                      Reroll
+                    </button>
+                    <button
+                      type="button"
+                      className="tac-btn tac-btn-sm"
+                      title="Copy raid seed to clipboard"
+                      onClick={() => {
+                        void handleCopySeed();
+                      }}
+                    >
+                      {seedCopied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
+
+                {onResetCampaign && (
+                  <div className="hideout-ops-popover-footer">
+                    <span className="slot-item-sub">Reset progress to starter stash</span>
+                    <button
+                      type="button"
+                      className={`tac-btn tac-btn-sm ${resetArmed ? 'tac-btn-danger' : 'tac-btn-ghost'}`}
+                      title="Reset campaign save and start fresh with starter stash"
+                      onClick={handleResetClick}
+                      onBlur={clearResetArmed}
+                    >
+                      {resetArmed ? 'Confirm Reset?' : 'Reset Save'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          <button
-            type="button"
-            className="tac-btn tac-btn-primary tac-btn-lg"
-            onClick={onDeployRaid}
-          >
-            DEPLOY RAID
-          </button>
+          <div className="hideout-deploy-dock">
+            <div className="tac-segmented" role="group" aria-label="Raid zone">
+              {RAID_ZONE_LIST.map((zone) => {
+                const activeZoneId = campaign.selectedZoneId ?? 'depot';
+                const isSelected = activeZoneId === zone.id;
+                return (
+                  <button
+                    key={zone.id}
+                    type="button"
+                    className={isSelected ? 'active' : undefined}
+                    aria-pressed={isSelected}
+                    disabled={!onSetRaidZone}
+                    title={zone.description}
+                    onClick={() => onSetRaidZone?.(zone.id)}
+                  >
+                    {zone.shortName} T{zone.tier}
+                  </button>
+                );
+              })}
+            </div>
 
-          {onResetCampaign && (
             <button
               type="button"
-              className={`tac-btn tac-btn-sm ${resetArmed ? 'tac-btn-danger' : 'tac-btn-ghost'}`}
-              title="Reset campaign save and start fresh with starter stash"
-              onClick={handleResetClick}
-              onBlur={clearResetArmed}
+              className="tac-btn tac-btn-primary tac-btn-lg hideout-deploy-btn"
+              onClick={onDeployRaid}
             >
-              {resetArmed ? 'Confirm Reset?' : 'Reset Save'}
+              DEPLOY RAID
             </button>
-          )}
+          </div>
         </div>
       </header>
 

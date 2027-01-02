@@ -27,6 +27,51 @@ export interface TopBarProps {
   onEndRaidEarly?: (outcome: 'extract' | 'mia') => void;
 }
 
+const IconRotateCcw = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 3v5h5" />
+  </svg>
+);
+
+const IconRotateCw = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+    <path d="M21 3v5h-5" />
+  </svg>
+);
+
+const IconVolumeOn = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  </svg>
+);
+
+const IconVolumeOff = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <line x1="23" y1="9" x2="17" y2="15" />
+    <line x1="17" y1="9" x2="23" y2="15" />
+  </svg>
+);
+
+const IconFastForward = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <polygon points="13 19 22 12 13 5 13 19" />
+    <polygon points="2 19 11 12 2 5 2 19" />
+  </svg>
+);
+
+const IconHelp = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" />
+    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+    <line x1="12" y1="17" x2="12.01" y2="17" />
+  </svg>
+);
+
 export const TopBar: React.FC<TopBarProps> = ({
   turn,
   maxTurns,
@@ -118,23 +163,25 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="topbar-group" role="group" aria-label="Camera rotation">
           <button
             type="button"
-            className="tac-btn tac-btn-sm"
+            className="tac-btn tac-btn-sm topbar-icon-btn"
             aria-label="Rotate camera counter-clockwise"
             title={`Rotate CCW (Q) — ${cameraRot * 90}°`}
             onClick={() => onRotateCamera(-1)}
           >
-            ↺
+            <IconRotateCcw />
           </button>
           <button
             type="button"
-            className="tac-btn tac-btn-sm"
+            className="tac-btn tac-btn-sm topbar-icon-btn"
             aria-label="Rotate camera clockwise"
             title={`Rotate CW (E) — ${cameraRot * 90}°`}
             onClick={() => onRotateCamera(1)}
           >
-            ↻
+            <IconRotateCw />
           </button>
         </div>
+
+        <span className="topbar-divider" aria-hidden="true" />
 
         <div className="topbar-menu-wrap">
           <button
@@ -149,7 +196,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               setEndMenuOpen(false);
             }}
           >
-            {muted ? '🔇 Mute' : '🔊 Audio'}
+            {muted ? <IconVolumeOff /> : <IconVolumeOn />}
+            <span>{muted ? 'Mute' : 'Audio'}</span>
           </button>
           {audioMenuOpen && (
             <div className="topbar-popover audio-popover" role="dialog" aria-label="Audio mixer">
@@ -171,7 +219,8 @@ export const TopBar: React.FC<TopBarProps> = ({
                 aria-pressed={muted}
                 onClick={onToggleMute}
               >
-                {muted ? '🔇 Muted — Unmute' : '🔊 Sound On'}
+                {muted ? <IconVolumeOff /> : <IconVolumeOn />}
+                <span>{muted ? 'Muted — Unmute' : 'Sound On'}</span>
               </button>
               <label className="audio-slider-row">
                 <span>
@@ -208,7 +257,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         {onOpenHelp && (
           <button
             type="button"
-            className="tac-btn tac-btn-sm tac-btn-ghost"
+            className="tac-btn tac-btn-sm tac-btn-ghost topbar-icon-btn"
             onClick={() => {
               setAudioMenuOpen(false);
               setEndMenuOpen(false);
@@ -217,8 +266,12 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="Open tactical field guide"
             title="Tactical Guide (? / H)"
           >
-            ?
+            <IconHelp />
           </button>
+        )}
+
+        {(isAnimating || onEndRaidEarly) && (
+          <span className="topbar-divider" aria-hidden="true" />
         )}
 
         {isAnimating && (
@@ -229,7 +282,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             disabled={!onFastForward}
             title="Skip current animation sequence"
           >
-            ▶▶ Skip
+            <IconFastForward />
+            <span>Skip</span>
           </button>
         )}
 
