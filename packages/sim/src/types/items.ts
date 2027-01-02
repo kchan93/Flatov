@@ -23,8 +23,8 @@ export type AmmoGrade =
   | 'slug'
   | 'flechette';
 
-export type ModSlot = 'muzzle' | 'optic' | 'underbarrel' | 'magazine';
-export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel', 'magazine'] as const;
+export type ModSlot = 'muzzle' | 'optic' | 'underbarrel' | 'stock' | 'magazine';
+export const MOD_SLOTS: readonly ModSlot[] = ['muzzle', 'optic', 'underbarrel', 'stock', 'magazine'] as const;
 
 export type ItemCategory =
   | 'weapon'
@@ -130,6 +130,10 @@ export interface ModDef extends ItemDefBase {
   burstAccBonusBp?: BasisPoints;
   /** Accuracy bonus in bp added at range <= `cqbMaxTiles`. */
   cqbAccBonusBp?: BasisPoints;
+  /** Accuracy bonus in bp applied during Overwatch reaction shots. */
+  overwatchAccBonusBp?: BasisPoints;
+  /** Integer AP delta applied to tactical and fast-drop reloads (negative = faster, min 1 AP). */
+  reloadApDelta?: number;
   visionBonus?: number;
   optimalRangeBonus?: number;
   rangeBonus?: number;
@@ -226,6 +230,7 @@ export interface AttachedMods {
   muzzle?: ItemInstance;
   optic?: ItemInstance;
   underbarrel?: ItemInstance;
+  stock?: ItemInstance;
   magazine?: ItemInstance;
 }
 

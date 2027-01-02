@@ -80,6 +80,7 @@ export function getStashItemGroupKey(item: ItemInstance): string {
         mods.muzzle?.defId ?? '',
         mods.optic?.defId ?? '',
         mods.underbarrel?.defId ?? '',
+        mods.stock?.defId ?? '',
         mods.magazine?.defId ?? '',
       ].join(',')
     : '';
@@ -351,6 +352,11 @@ export function getCompactItemSummary(item: ItemInstance): string {
       notes.push(`+${Math.round(mod.aimedAccBonusBp / 100)}% Aim`);
     } else if (mod.snapAccBonusBp !== undefined) {
       notes.push(`+${Math.round(mod.snapAccBonusBp / 100)}% Snap`);
+    } else if (mod.overwatchAccBonusBp !== undefined) {
+      notes.push(`+${Math.round(mod.overwatchAccBonusBp / 100)}% OW`);
+    }
+    if (mod.reloadApDelta) {
+      notes.push(`${mod.reloadApDelta > 0 ? '+' : ''}${mod.reloadApDelta} AP Rld`);
     }
     notes.push(slotTag);
     return notes.join(' · ');

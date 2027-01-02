@@ -84,6 +84,10 @@ const LOOT_POOL_CRATE_T2: readonly ItemDefId[] = [
   'rig_scav_vest',
   'pack_sling',
   'mod_laser_sight',
+  'mod_flash_hider',
+  'mod_cqb_reflex',
+  'mod_recoil_pad',
+  'mod_folding_stock',
   'wpn_mp9',
   'wpn_stm9',
   'wpn_aks74u',
@@ -124,6 +128,10 @@ const LOOT_POOL_CRATE_T3: readonly ItemDefId[] = [
   'mod_foregrip',
   'mod_choke',
   'mod_muzzle_brake',
+  'mod_shotgun_brake',
+  'mod_angled_grip',
+  'mod_tactical_stock',
+  'mod_breacher_grip',
   'wpn_pp19',
   'wpn_m4a1',
   'wpn_scar_l',
@@ -150,9 +158,14 @@ const LOOT_POOL_CRATE_T4: readonly ItemDefId[] = [
   'gren_frag_rgo',
   'gren_frag_m67',
   'mod_suppressor',
+  'mod_hybrid_suppressor',
   'mod_acog_4x',
+  'mod_lpvo_1_6x',
   'mod_scope_8x',
+  'mod_thermal_optic',
+  'mod_tac_light',
   'mod_bipod',
+  'mod_precision_stock',
   'wpn_vector9',
   'wpn_an94',
   'wpn_hk416',
@@ -187,12 +200,17 @@ const LOOT_POOL_SAFE: readonly ItemDefId[] = [
   'ammo_762x39_mai',
   'wpn_dvl10',
   'mod_suppressor',
+  'mod_hybrid_suppressor',
   'mod_acog_4x',
+  'mod_lpvo_1_6x',
   'mod_red_dot',
   'mod_scope_8x',
+  'mod_thermal_optic',
   'mod_holo_sight',
   'mod_muzzle_brake',
+  'mod_tac_light',
   'mod_bipod',
+  'mod_precision_stock',
   'arm_c3_tac',
   'arm_c5_slick',
   'hlm_c4_altyn',
@@ -228,9 +246,14 @@ const LOOT_POOL_INTEL_BONUS: readonly ItemDefId[] = [
   'ammo_762_m993',
   'wpn_dvl10',
   'mod_suppressor',
+  'mod_hybrid_suppressor',
+  'mod_lpvo_1_6x',
   'mod_scope_8x',
+  'mod_thermal_optic',
+  'mod_tac_light',
   'mod_bipod',
   'mod_foregrip',
+  'mod_precision_stock',
   'key_bunker_armory',
 ];
 
@@ -261,6 +284,9 @@ function scanMaxItemSeqFromRoster(roster: readonly OperatorRosterEntry[]): numbe
     }
     if (item.attachedMods?.underbarrel) {
       track(item.attachedMods.underbarrel);
+    }
+    if (item.attachedMods?.stock) {
+      track(item.attachedMods.stock);
     }
     if (item.attachedMods?.magazine) {
       track(item.attachedMods.magazine);

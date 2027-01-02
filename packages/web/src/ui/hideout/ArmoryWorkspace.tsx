@@ -798,7 +798,7 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
 
   const attachmentChips: { slot: ModSlot; label: string; shortValue: string; occupied: boolean }[] =
     weapon && weaponDef
-      ? (['muzzle', 'optic', 'underbarrel', 'magazine'] as const).map((slot) => {
+      ? (['muzzle', 'optic', 'underbarrel', 'stock', 'magazine'] as const).map((slot) => {
           if (slot === 'magazine') {
             return {
               slot,
@@ -810,7 +810,13 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
           const modItem = weapon.attachedMods?.[slot];
           const modDef = modItem ? getModDef(modItem.defId) : undefined;
           const label =
-            slot === 'muzzle' ? 'Muzzle' : slot === 'optic' ? 'Optic' : 'Under';
+            slot === 'muzzle'
+              ? 'Muzzle'
+              : slot === 'optic'
+                ? 'Optic'
+                : slot === 'underbarrel'
+                  ? 'Under'
+                  : 'Stock';
           return {
             slot,
             label,

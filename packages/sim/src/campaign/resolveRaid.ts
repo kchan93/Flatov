@@ -101,6 +101,9 @@ function collectUsedItemIds(campaign: CampaignState): { ids: Set<string>; nextSe
     if (item.attachedMods?.underbarrel) {
       track(item.attachedMods.underbarrel);
     }
+    if (item.attachedMods?.stock) {
+      track(item.attachedMods.stock);
+    }
     if (item.attachedMods?.magazine) {
       track(item.attachedMods.magazine);
     }

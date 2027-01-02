@@ -153,4 +153,27 @@ describe('armoryHelpers', () => {
     expect(getCompactItemSummary(depotKey)).toMatch(/2\/3 uses/i);
     expect(getCompactItemSummary(depotKey)).toMatch(/DEPOT/i);
   });
+
+  it('distinguishes weapons by attached stock mod and filters stock slot compatibility', () => {
+    const campaign = createInitialCampaign('FLATOV-STOCK-TEST');
+    const rfl = campaign.roster.find((op) => op.role === 'rifleman')!;
+    const mrk = campaign.roster.find((op) => op.role === 'marksman')!;
+
+    const akBare = createItemInstance('wpn_ak74m', 401);
+    const akStock = createItemInstance('wpn_ak74m', 402, {
+      attachedMods: { stock: createItemInstance('mod_folding_stock', 403) },
+    });
+    const groups = groupStashItems([akBare, akStock]);
+    expect(groups).toHaveLength(2);
+
+    const foldStock = createItemInstance('mod_folding_stock', 404);
+    const prsStock = createItemInstance('mod_precision_stock', 405);
+    const stockFilter = { kind: 'modSlot' as const, modSlot: 'stock' as const, label: 'Stock' };
+    expect(matchesArmoryStashFilter(foldStock, rfl, stockFilter, 'all', '')).toBe(true);
+    expect(matchesArmoryStashFilter(foldStock, mrk, stockFilter, 'all', '')).toBe(false);
+    expect(matchesArmoryStashFilter(prsStock, mrk, stockFilter, 'all', '')).toBe(true);
+    expect(matchesArmoryStashFilter(prsStock, rfl, stockFilter, 'all', '')).toBe(false);
+    expect(getCompactItemSummary(foldStock)).toMatch(/STOCK/i);
+    expect(getCompactItemSummary(foldStock)).toMatch(/-1 AP Rld/i);
+  });
 });

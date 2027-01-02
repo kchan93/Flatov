@@ -130,6 +130,7 @@ function fallbackSellPrice(item: ItemInstance): Credits {
     if (item.attachedMods.muzzle) total += fallbackSellPrice(item.attachedMods.muzzle);
     if (item.attachedMods.optic) total += fallbackSellPrice(item.attachedMods.optic);
     if (item.attachedMods.underbarrel) total += fallbackSellPrice(item.attachedMods.underbarrel);
+    if (item.attachedMods.stock) total += fallbackSellPrice(item.attachedMods.stock);
     if (item.attachedMods.magazine) total += fallbackSellPrice(item.attachedMods.magazine);
   }
   return total;

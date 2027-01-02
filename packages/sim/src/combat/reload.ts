@@ -1,5 +1,6 @@
 import {
   getAmmoDef,
+  getAttachedModDefs,
   getMagDef,
   getWeaponMagCapacity,
   isAmmoCompatibleWithWeapon,
@@ -10,7 +11,7 @@ import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS } from '../data/roles';
 import type { ItemDefId, ItemInstanceId, ReloadMode } from '../types/common';
 import type { ItemInstance, WeaponDef } from '../types/items';
-import type { UnitState } from '../types/unit';
+import type { Loadout, UnitState } from '../types/unit';
 import { NOISE_PACK_MAG, NOISE_RELOAD, NOISE_RELOAD_DROP, NOISE_UNLOAD_MAG } from './noise';
 
 export const PACK_MAG_AP_COST = 4;
@@ -34,7 +35,9 @@ export function getUnloadMagApCost(unit?: Pick<UnitState, 'perks'>): number {
 
 export function getReloadApCost(
   actionKind: ReloadActionKind,
-  unit: Pick<UnitState, 'role' | 'limbs' | 'analgesiaTurns' | 'perks'>,
+  unit: Pick<UnitState, 'role' | 'limbs' | 'analgesiaTurns' | 'perks'> & {
+    loadout?: Pick<Loadout, 'weapon'>;
+  },
   weaponDef: WeaponDef
 ): number {
   let baseCost: number;
@@ -54,8 +57,19 @@ export function getReloadApCost(
   const perkDiscount = getPerkModifiers(unit.perks).reloadApDiscount;
   const armBlackedPenalty =
     Math.trunc(unit.analgesiaTurns) <= 0 && unit.limbs.ARMS.blacked ? 1 : 0;
+  let modReloadDelta = 0;
+  if (actionKind === 'RELOAD_TACTICAL' || actionKind === 'RELOAD_FAST_DROP') {
+    for (const mod of getAttachedModDefs(unit.loadout?.weapon)) {
+      if (mod.reloadApDelta) {
+        modReloadDelta += Math.trunc(mod.reloadApDelta);
+      }
+    }
+  }
 
-  return Math.max(1, Math.trunc(baseCost) - roleDiscount - perkDiscount + armBlackedPenalty);
+  return Math.max(
+    1,
+    Math.trunc(baseCost) - roleDiscount - perkDiscount + armBlackedPenalty + modReloadDelta
+  );
 }
 
 function cloneAmmoPool(ammoPool: readonly ItemInstance[]): ItemInstance[] {

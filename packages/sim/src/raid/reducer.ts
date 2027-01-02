@@ -676,6 +676,7 @@ function buildRaidSummary(state: RaidState): RaidSummary {
     recordItemTreeIds(item.attachedMods?.muzzle);
     recordItemTreeIds(item.attachedMods?.optic);
     recordItemTreeIds(item.attachedMods?.underbarrel);
+    recordItemTreeIds(item.attachedMods?.stock);
     recordItemTreeIds(item.attachedMods?.magazine);
   };
   for (const op of state.operators) {

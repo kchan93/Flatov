@@ -58,6 +58,12 @@ function formatModDeltas(modDef: ModDef): string[] {
   if (modDef.cqbAccBonusBp !== undefined && modDef.cqbMaxTiles !== undefined) {
     deltas.push(`+${Math.round(modDef.cqbAccBonusBp / 100)}% <=${modDef.cqbMaxTiles}t`);
   }
+  if (modDef.overwatchAccBonusBp !== undefined && modDef.overwatchAccBonusBp !== 0) {
+    deltas.push(`+${Math.round(modDef.overwatchAccBonusBp / 100)}% OW`);
+  }
+  if (modDef.reloadApDelta !== undefined && modDef.reloadApDelta !== 0) {
+    deltas.push(`${modDef.reloadApDelta > 0 ? '+' : ''}${modDef.reloadApDelta} Reload AP`);
+  }
   if (modDef.optimalRangeBonus !== undefined || modDef.rangeBonus !== undefined) {
     const opt = modDef.optimalRangeBonus ?? 0;
     const max = modDef.rangeBonus ?? 0;
@@ -155,7 +161,7 @@ export const ModDrawer: React.FC<ModDrawerProps> = ({
         </div>
 
         <div className="slot-item-sub">
-          Muzzle, optic, underbarrel, and magazine attachments can be fitted or swapped in the Hideout before deployment.
+          Muzzle, optic, underbarrel, stock, and magazine attachments can be fitted or swapped in the Hideout before deployment.
         </div>
 
         {MOD_SLOTS.map((slot) => {

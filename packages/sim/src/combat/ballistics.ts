@@ -586,6 +586,10 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
       rawAccBp -= mod.cqbPenaltyBp;
       modifiers.push({ label: `${mod.shortName} CQB`, bp: -mod.cqbPenaltyBp });
     }
+    if (input.isOverwatchReaction && mod.overwatchAccBonusBp) {
+      rawAccBp += mod.overwatchAccBonusBp;
+      modifiers.push({ label: `${mod.shortName} OW`, bp: mod.overwatchAccBonusBp });
+    }
   }
 
   // Active magazine handling modifier on SNAP shots.

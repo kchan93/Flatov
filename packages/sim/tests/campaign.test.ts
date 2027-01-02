@@ -67,6 +67,7 @@ function collectAllItemIds(state: CampaignState): string[] {
     push(item.attachedMods?.muzzle);
     push(item.attachedMods?.optic);
     push(item.attachedMods?.underbarrel);
+    push(item.attachedMods?.stock);
     push(item.attachedMods?.magazine);
   };
   for (const item of state.stash) {
@@ -314,6 +315,38 @@ describe('hideout loadout, mods, and seed management', () => {
     expect(
       state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.optic
     ).toBeUndefined();
+
+    // Attach starter stock mod (mod_folding_stock), verify weight/value/sanitize, then detach
+    const bareRflWeapon = state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!;
+    const baseWeight = getItemInstanceWeightG(bareRflWeapon);
+    const baseSell = getItemSellPrice(bareRflWeapon, state.hideout);
+    const foldStock = state.stash.find((i) => i.defId === 'mod_folding_stock')!;
+    const stockAttach = stepCampaign(state, {
+      type: 'ATTACH_MOD',
+      operatorId: rifleman.id,
+      modItemId: foldStock.id,
+    });
+    expect(stockAttach.ok).toBe(true);
+    state = stockAttach.nextState;
+    const stockedWeapon = state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!;
+    expect(stockedWeapon.attachedMods!.stock!.id).toBe(foldStock.id);
+    expect(getItemInstanceWeightG(stockedWeapon)).toBe(baseWeight + 260);
+    expect(getItemSellPrice(stockedWeapon, state.hideout)).toBeGreaterThan(baseSell);
+    const sanitized = sanitizeCampaignState(state);
+    expect(
+      sanitized.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.stock!.id
+    ).toBe(foldStock.id);
+    const stockDetach = stepCampaign(state, {
+      type: 'DETACH_MOD',
+      operatorId: rifleman.id,
+      slot: 'stock',
+    });
+    expect(stockDetach.ok).toBe(true);
+    state = stockDetach.nextState;
+    expect(state.stash.some((i) => i.id === foldStock.id)).toBe(true);
+    expect(
+      state.roster.find((op) => op.id === rifleman.id)!.loadout.weapon!.attachedMods!.stock
+    ).toBeUndefined();
   });
 
   it('supports equip/unequip and partial ammo stack transfers without mutating prior state', () => {
@@ -399,7 +432,7 @@ describe('legacy pool migration and magazine auto-pack', () => {
     };
 
     const migrated = sanitizeCampaignState(legacyV5);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     expect(migrated.reloadMode).toBe('magazines');
 
     const expectedTotals = { ...initialTotals };
@@ -911,7 +944,7 @@ describe('equipable rigs/backpacks, v1 save migration, and Hideout mag unload/lo
     }
 
     const migrated = sanitizeCampaignState(v1);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     for (const op of migrated.roster) {
       expect(op.loadout.rig?.defId).toBe('rig_commando');
       expect(op.loadout.backpack?.defId).toBe('pack_daypack');
@@ -1127,7 +1160,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
     delete (op0 as unknown as Record<string, unknown>).perks;
 
     const migrated = sanitizeCampaignState(v2);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     const migOp = migrated.roster[0]!;
     expect(migOp.level).toBe(3);
     expect(migOp.limbs.THORAX.maxHp).toBe(95); // new Lv 3 Thorax (85 + 10)
@@ -1227,7 +1260,7 @@ describe('operator perks and v2 -> v3 save migration', () => {
         o.defId !== 'mod_choke'
     );
     const migrated = sanitizeCampaignState(v3);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     for (const offerId of [
       'offer_wpn_mp9',
       'offer_wpn_an94',
@@ -1527,7 +1560,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v4);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     expect(migrated.selectedZoneId).toBe('depot');
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.throwables)).toBe(true);
@@ -1547,7 +1580,7 @@ describe('Track 1: armor repair, throwables, zones, contracts, and v5 migration'
     }
 
     const migrated = sanitizeCampaignState(v6);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     for (const op of migrated.roster) {
       expect(Array.isArray(op.loadout.keys)).toBe(true);
     }
@@ -1604,7 +1637,7 @@ describe('Milestone 1C: Hideout upgrades, loyalty levels, crafting, multi-contra
     }
 
     const migrated = sanitizeCampaignState(v7);
-    expect(migrated.version).toBe(10);
+    expect(migrated.version).toBe(11);
     expect(migrated.hideout).toEqual({
       medstation: 0,
       workbench: 0,

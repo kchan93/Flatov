@@ -544,6 +544,11 @@ const LOYALTY_LL3_IDS: ReadonlySet<ItemDefId> = new Set([
   'hlm_c5_rys',
   'pack_pilgrim',
   'mod_scope_8x',
+  'mod_hybrid_suppressor',
+  'mod_lpvo_1_6x',
+  'mod_thermal_optic',
+  'mod_tac_light',
+  'mod_precision_stock',
   'ammo_9x19_pbp',
   'ammo_545_igolnik',
   'ammo_556_m995',
@@ -575,10 +580,13 @@ const LOYALTY_LL2_IDS: ReadonlySet<ItemDefId> = new Set([
   'mag_m700_10',
   'mod_suppressor',
   'mod_muzzle_brake',
+  'mod_shotgun_brake',
   'mod_holo_sight',
   'mod_acog_4x',
   'mod_foregrip',
   'mod_bipod',
+  'mod_tactical_stock',
+  'mod_breacher_grip',
   'arm_c3_tac',
   'hlm_c3_ach',
   'hlm_c3_ulach',
@@ -634,6 +642,7 @@ export function getItemFullValueCredits(item: ItemInstance): Credits {
     if (item.attachedMods.underbarrel) {
       total += getItemFullValueCredits(item.attachedMods.underbarrel);
     }
+    if (item.attachedMods.stock) total += getItemFullValueCredits(item.attachedMods.stock);
     if (item.attachedMods.magazine) total += getItemFullValueCredits(item.attachedMods.magazine);
   }
   return total;

@@ -152,7 +152,7 @@ describe('catalog integrity', () => {
     expect(WEAPON_DEFS).toHaveLength(25);
     expect(AMMO_DEFS).toHaveLength(31);
     expect(MAGAZINE_DEFS).toHaveLength(28);
-    expect(MOD_DEFS).toHaveLength(11);
+    expect(MOD_DEFS).toHaveLength(24);
     expect(ARMOR_DEFS).toHaveLength(10); // 5 vests + 5 helmets (Classes 2-5)
     expect(RIG_DEFS).toHaveLength(4);
     expect(BACKPACK_DEFS).toHaveLength(4);
@@ -200,14 +200,15 @@ describe('catalog integrity', () => {
         expect(getItemDef(tId)).toBeDefined();
       }
     }
-    // Expanded weapon roster across 6 classes + 11 weapon mods.
+    // Expanded weapon roster across 6 classes + 24 weapon mods across 4 attachable slots.
     const expectedByClass = { smg: 5, ar: 8, dmr: 4, shotgun: 4, sniper: 2, lmg: 2 } as const;
     for (const [cls, count] of Object.entries(expectedByClass)) {
       expect(WEAPON_DEFS.filter((w) => w.weaponClass === cls)).toHaveLength(count);
     }
-    expect(MOD_DEFS.filter((m) => m.slot === 'muzzle')).toHaveLength(4);
-    expect(MOD_DEFS.filter((m) => m.slot === 'optic')).toHaveLength(4);
-    expect(MOD_DEFS.filter((m) => m.slot === 'underbarrel')).toHaveLength(3);
+    expect(MOD_DEFS.filter((m) => m.slot === 'muzzle')).toHaveLength(7);
+    expect(MOD_DEFS.filter((m) => m.slot === 'optic')).toHaveLength(7);
+    expect(MOD_DEFS.filter((m) => m.slot === 'underbarrel')).toHaveLength(5);
+    expect(MOD_DEFS.filter((m) => m.slot === 'stock')).toHaveLength(5);
   });
 
   it('validates positive weights, slot sizes, and integer prices across all items', () => {
@@ -364,8 +365,10 @@ describe('catalog integrity', () => {
     for (const w of WEAPON_DEFS) {
       if (w.weaponClass === 'shotgun') {
         expect(isModCompatibleWithWeapon('mod_choke', w.id)).toBe(true);
+        expect(isModCompatibleWithWeapon('mod_shotgun_brake', w.id)).toBe(true);
       } else {
         expect(isModCompatibleWithWeapon('mod_choke', w.id)).toBe(false);
+        expect(isModCompatibleWithWeapon('mod_shotgun_brake', w.id)).toBe(false);
       }
       if (
         w.id === 'wpn_sr25' ||
@@ -377,6 +380,9 @@ describe('catalog integrity', () => {
       } else {
         expect(isModCompatibleWithWeapon('mod_scope_8x', w.id)).toBe(false);
       }
+      expect(
+        w.compatibleMods.some((modId) => getModDef(modId)?.slot === 'stock')
+      ).toBe(true);
     }
     for (const noSupp of [
       'wpn_an94',
@@ -387,6 +393,7 @@ describe('catalog integrity', () => {
       'wpn_rpd',
     ]) {
       expect(isModCompatibleWithWeapon('mod_suppressor', noSupp)).toBe(false);
+      expect(isModCompatibleWithWeapon('mod_hybrid_suppressor', noSupp)).toBe(false);
     }
     for (const noGrip of ['wpn_mp9', 'wpn_aks74u', 'wpn_m870']) {
       expect(isModCompatibleWithWeapon('mod_foregrip', noGrip)).toBe(false);

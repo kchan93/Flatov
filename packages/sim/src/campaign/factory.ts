@@ -37,7 +37,7 @@ import type { AttachedMods, ItemInstance } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole } from '../types/unit';
 
-export const CAMPAIGN_VERSION = 10;
+export const CAMPAIGN_VERSION = 11;
 export const CONTRACT_BOARD_SIZE = 3;
 export const DEFAULT_INITIAL_CREDITS: Credits = 20000;
 export const DEFAULT_INITIAL_RAID_SEED = 'FLATOV-1042';
@@ -100,6 +100,9 @@ export function cloneItemInstance(item: ItemInstance): ItemInstance {
     }
     if (item.attachedMods.underbarrel !== undefined) {
       attachedMods.underbarrel = cloneItemInstance(item.attachedMods.underbarrel);
+    }
+    if (item.attachedMods.stock !== undefined) {
+      attachedMods.stock = cloneItemInstance(item.attachedMods.stock);
     }
     if (item.attachedMods.magazine !== undefined) {
       attachedMods.magazine = cloneItemInstance(item.attachedMods.magazine);
@@ -266,6 +269,9 @@ export function createItemInstance(
     }
     if (overrides.attachedMods?.underbarrel !== undefined) {
       attachedMods.underbarrel = cloneItemInstance(overrides.attachedMods.underbarrel);
+    }
+    if (overrides.attachedMods?.stock !== undefined) {
+      attachedMods.stock = cloneItemInstance(overrides.attachedMods.stock);
     }
     if (overrides.attachedMods?.magazine !== undefined) {
       attachedMods.magazine = cloneItemInstance(overrides.attachedMods.magazine);
@@ -652,6 +658,10 @@ export function createInitialCampaign(initialSeed = DEFAULT_INITIAL_RAID_SEED): 
     alloc('mod_suppressor'),
     alloc('mod_laser_sight'),
     alloc('mod_foregrip'),
+    alloc('mod_flash_hider'),
+    alloc('mod_cqb_reflex'),
+    alloc('mod_recoil_pad'),
+    alloc('mod_folding_stock'),
     // Spare empty compatible magazines (2 per weapon)
     alloc('mag_saiga_8'),
     alloc('mag_saiga_8'),
@@ -711,6 +721,7 @@ export function sanitizeCampaignState(raw: CampaignState): CampaignState {
     if (item.attachedMods?.muzzle) trackSeq(item.attachedMods.muzzle);
     if (item.attachedMods?.optic) trackSeq(item.attachedMods.optic);
     if (item.attachedMods?.underbarrel) trackSeq(item.attachedMods.underbarrel);
+    if (item.attachedMods?.stock) trackSeq(item.attachedMods.stock);
     if (item.attachedMods?.magazine) trackSeq(item.attachedMods.magazine);
   };
 

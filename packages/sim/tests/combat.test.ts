@@ -1998,5 +1998,169 @@ describe('expanded ammo ballistics, buckshot vs slugs, Class 5 armor, and new me
       getGunshotNoiseRadius(akm, null, fmj762x39)
     );
   });
+
+  it('applies overwatchAccBonusBp, reloadApDelta, Hybrid-46 suppressor, and Flash Hider mechanics', () => {
+    const ak74m = getWeaponDef('wpn_ak74m')!;
+    const fmj545 = getAmmoDef('ammo_545_fmj')!;
+    const target = makeEnemy({ pos: { x: 6, y: 0, z: 0 } });
+
+    // Overwatch bonus applies ONLY when isOverwatchReaction is true.
+    const bareAttacker = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      loadout: {
+        weapon: { id: 'w_bare', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const microReflexAttacker = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      loadout: {
+        weapon: {
+          id: 'w_pk06',
+          defId: 'wpn_ak74m',
+          attachedMods: { optic: { id: 'o_pk', defId: 'mod_cqb_reflex' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const thermalAttacker = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      loadout: {
+        weapon: {
+          id: 'w_reap',
+          defId: 'wpn_ak74m',
+          attachedMods: { optic: { id: 'o_reap', defId: 'mod_thermal_optic' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+
+    const bareNormal = computeShotBreakdown({
+      attacker: bareAttacker,
+      defender: target,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const pkNormal = computeShotBreakdown({
+      attacker: microReflexAttacker,
+      defender: target,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const pkOw = computeShotBreakdown({
+      attacker: microReflexAttacker,
+      defender: target,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      isOverwatchReaction: true,
+    });
+    const thermalNormal = computeShotBreakdown({
+      attacker: thermalAttacker,
+      defender: target,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const thermalOw = computeShotBreakdown({
+      attacker: thermalAttacker,
+      defender: target,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+      isOverwatchReaction: true,
+    });
+
+    // PK-06 has no aimedAccBonusBp, so normal aimed shot matches bare; OW gets +800 bp.
+    expect(pkNormal.hitChanceBp).toBe(bareNormal.hitChanceBp);
+    expect(pkOw.hitChanceBp).toBe(pkNormal.hitChanceBp + 800);
+    expect(pkOw.modifiers.some((m) => m.label === 'PK-06 OW' && m.bp === 800)).toBe(true);
+    // REAP-IR adds +1000 bp on OW reaction (clamped by MAX_HIT_CHANCE_BP if near cap).
+    expect(thermalOw.modifiers.some((m) => m.label === 'REAP-IR OW' && m.bp === 1000)).toBe(true);
+    expect(thermalNormal.modifiers.some((m) => m.label === 'REAP-IR OW')).toBe(false);
+
+    // Folding stock (-1 Reload AP) lowers tactical/fast reload AP (min 1) without altering PACK_MAG.
+    const mrkBare = makeOperator({
+      role: 'marksman',
+      loadout: {
+        weapon: { id: 'w_b', defId: 'wpn_ak74m' },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    const mrkFold = makeOperator({
+      role: 'marksman',
+      loadout: {
+        weapon: {
+          id: 'w_f',
+          defId: 'wpn_ak74m',
+          attachedMods: { stock: { id: 's_fold', defId: 'mod_folding_stock' } },
+        },
+        helmet: null,
+        vest: null,
+        rig: null,
+        backpack: null,
+        meds: [],
+        ammoPool: [],
+        rigMags: [],
+      },
+    });
+    expect(getReloadApCost('RELOAD_TACTICAL', mrkBare, ak74m)).toBe(3);
+    expect(getReloadApCost('RELOAD_TACTICAL', mrkFold, ak74m)).toBe(2);
+    expect(getReloadApCost('RELOAD_FAST_DROP', mrkBare, ak74m)).toBe(2);
+    expect(getReloadApCost('RELOAD_FAST_DROP', mrkFold, ak74m)).toBe(1);
+    expect(getReloadApCost('PACK_MAG', mrkFold, ak74m)).toBe(
+      getReloadApCost('PACK_MAG', mrkBare, ak74m)
+    );
+
+    // Hybrid-46 sets noiseOverride = 4 and marks suppressed; Flash Hider gives -2 noise unsuppressed.
+    const hybridAk: ItemInstance = {
+      id: 'w_hyb',
+      defId: 'wpn_ak74m',
+      attachedMods: { muzzle: { id: 'm_hyb', defId: 'mod_hybrid_suppressor' } },
+    };
+    const flashAk: ItemInstance = {
+      id: 'w_fh',
+      defId: 'wpn_ak74m',
+      attachedMods: { muzzle: { id: 'm_fh', defId: 'mod_flash_hider' } },
+    };
+    expect(isWeaponSuppressed(hybridAk)).toBe(true);
+    expect(getGunshotNoiseRadius(ak74m, hybridAk, fmj545)).toBe(4);
+    expect(isWeaponSuppressed(flashAk)).toBe(false);
+    expect(getGunshotNoiseRadius(ak74m, flashAk, fmj545)).toBe(ak74m.noiseRadius - 2);
+  });
 });
 

@@ -235,6 +235,9 @@ export function getItemSellPrice(
     if (item.attachedMods.underbarrel) {
       total += getItemSellPrice(item.attachedMods.underbarrel, hideout);
     }
+    if (item.attachedMods.stock) {
+      total += getItemSellPrice(item.attachedMods.stock, hideout);
+    }
     if (item.attachedMods.magazine) {
       total += getItemSellPrice(item.attachedMods.magazine, hideout);
     }
