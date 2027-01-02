@@ -866,17 +866,21 @@ export function previewThrow(
     }
   }
 
+  const pMods = found.isOperator ? getPerkModifiers(thrower.perks) : null;
+  const effMaxRange = def.maxRangeTiles + (pMods?.grenadeRangeBonus ?? 0);
+  const effApCost = Math.max(1, def.apCost - (pMods?.grenadeApDiscount ?? 0));
+
   let error: string | undefined;
   if (!targetTile || !targetTile.hasFloor) {
     error = 'Target tile has no floor.';
   } else if (Math.abs(dz) > 1) {
     error = 'Cannot throw across more than 1 floor.';
-  } else if (distSq > def.maxRangeTiles * def.maxRangeTiles) {
-    error = `Target out of range (max ${def.maxRangeTiles} tiles).`;
+  } else if (distSq > effMaxRange * effMaxRange) {
+    error = `Target out of range (max ${effMaxRange} tiles).`;
   } else if (!hasLos) {
     error = 'No line of sight to target tile.';
-  } else if (thrower.ap < def.apCost) {
-    error = `Insufficient AP (need ${def.apCost}, have ${thrower.ap}).`;
+  } else if (thrower.ap < effApCost) {
+    error = `Insufficient AP (need ${effApCost}, have ${thrower.ap}).`;
   }
 
   const preview: ThrowPreview = {
@@ -885,9 +889,9 @@ export function previewThrow(
     itemId: item.id,
     defId: def.id,
     throwableKind: def.throwableKind,
-    apCost: def.apCost,
+    apCost: effApCost,
     distanceTiles,
-    maxRangeTiles: def.maxRangeTiles,
+    maxRangeTiles: effMaxRange,
     hasLos,
     targetPos: { x: targetPos.x, y: targetPos.y, z: targetPos.z },
     affectedTiles,

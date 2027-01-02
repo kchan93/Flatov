@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  MAX_OPERATOR_LEVEL,
   XP_LEVEL_THRESHOLDS,
   getItemDef,
   getLevelBonuses,
@@ -25,10 +26,11 @@ function getOutcomeBadgeClass(status: 'ACTIVE' | 'EXTRACTED' | 'KIA' | 'MIA'): s
 }
 
 function getXpBarFillPct(xp: number, level: number): number {
-  const safeLevel = Math.max(1, Math.min(5, level));
-  if (safeLevel >= 5) return 100;
+  const safeLevel = Math.max(1, Math.min(MAX_OPERATOR_LEVEL, level));
+  if (safeLevel >= MAX_OPERATOR_LEVEL) return 100;
   const floorXp = XP_LEVEL_THRESHOLDS[safeLevel - 1] ?? 0;
-  const nextXp = XP_LEVEL_THRESHOLDS[safeLevel] ?? 1000;
+  const nextXp =
+    XP_LEVEL_THRESHOLDS[safeLevel] ?? XP_LEVEL_THRESHOLDS[XP_LEVEL_THRESHOLDS.length - 1]!;
   const span = Math.max(1, nextXp - floorXp);
   return Math.max(0, Math.min(100, ((xp - floorXp) / span) * 100));
 }
@@ -150,7 +152,11 @@ export const PostRaidDebrief: React.FC<PostRaidDebriefProps> = ({
               const hpSum = limbs ? sumLimbHp(limbs) : null;
               const xpAfter = operatorXpAfterById?.[op.operatorId];
               const xpPct =
-                xpAfter !== undefined ? getXpBarFillPct(xpAfter, op.levelAfter) : op.levelAfter >= 5 ? 100 : Math.min(100, (op.xpKept / 150) * 100);
+                xpAfter !== undefined
+                  ? getXpBarFillPct(xpAfter, op.levelAfter)
+                  : op.levelAfter >= MAX_OPERATOR_LEVEL
+                    ? 100
+                    : Math.min(100, (op.xpKept / 150) * 100);
               const isLost = op.status === 'KIA' || op.status === 'MIA';
 
               return (

@@ -29,9 +29,11 @@ import {
   getOperatorRigSpace,
   getOperatorVisionRange,
   getRigUsedSlots,
+  getSearchContainerApCost,
   getShotApCost,
   getSquadWeightSummary,
   getThrowableAoeTiles,
+  getThrowableDef,
   getWeaponDef,
   hashRaidState,
   planEnemyTurnCommands,
@@ -2291,4 +2293,61 @@ describe('expanded ammo & shotgun buckshot vs slug raid integration', () => {
   });
 });
 
+describe('expanded perks raid integration (Fast Hands & Grenadier)', () => {
+  it('reduces SEARCH_CONTAINER AP with perk_scavenger_hands and buffs throw range/AP with perk_grenadier', () => {
+    const campaign = createInitialCampaign('FLATOV-PERK-INT');
+    const state = createInitialRaidState(campaign, 'FLATOV-PERK-INT');
+    const op = state.operators[0]!;
+    const container = state.containers[0]!;
 
+    expect(getSearchContainerApCost()).toBe(SEARCH_CONTAINER_AP_COST);
+    expect(getSearchContainerApCost(['perk_scavenger_hands'])).toBe(2);
+
+    op.perks = ['perk_scavenger_hands', 'perk_grenadier'];
+    op.pos = { ...container.pos };
+    op.ap = 12;
+    container.searched = false;
+
+    const searched = runCmd(state, {
+      type: 'SEARCH_CONTAINER',
+      unitId: op.id,
+      containerId: container.id,
+    });
+    expect(searched.nextState.operators[0]!.ap).toBe(10);
+
+    // Ensure operator carries a frag grenade and clear an open corridor for throw LoS.
+    const throwState = cloneForSetup(searched.nextState);
+    const tOp = throwState.operators[0]!;
+    const frag = createItemInstance('gren_frag_rgo', throwState.nextItemSeq++);
+    const fragDef = getThrowableDef('gren_frag_rgo')!;
+    tOp.loadout.throwables = [frag];
+    tOp.pos = { x: 4, y: 4, z: 0 };
+    tOp.ap = 12;
+    const targetDist = fragDef.maxRangeTiles + 2; // beyond base range, inside Grenadier (+3t)
+    const targetPos: Vec3 = { x: 4 + targetDist, y: 4, z: 0 };
+    for (let x = 4; x <= targetPos.x; x++) {
+      const tile = throwState.map.tiles[0]?.[4]?.[x];
+      if (tile) {
+        tile.walkable = true;
+        tile.hasFloor = true;
+        tile.cover = { N: 'none', E: 'none', S: 'none', W: 'none' };
+        tile.edges = { N: 'open', E: 'open', S: 'open', W: 'open' };
+      }
+    }
+
+    const preview = previewThrow(throwState, tOp.id, frag.id, targetPos);
+    expect(preview.ok).toBe(true);
+    expect(preview.maxRangeTiles).toBe(fragDef.maxRangeTiles + 3);
+    expect(preview.apCost).toBe(Math.max(1, fragDef.apCost - 1));
+
+    const thrown = runCmd(throwState, {
+      type: 'THROW_GRENADE',
+      unitId: tOp.id,
+      itemId: frag.id,
+      targetPos,
+    });
+    expect(thrown.nextState.operators[0]!.ap).toBe(12 - preview.apCost);
+    const throwEv = thrown.events.find((e) => e.type === 'GRENADE_THROWN');
+    expect(throwEv?.type === 'GRENADE_THROWN' ? throwEv.apCost : -1).toBe(preview.apCost);
+  });
+});

@@ -101,6 +101,7 @@ function makeOperator(overrides: Partial<OperatorState> = {}): OperatorState {
     activeAmmoDefId: overrides.activeAmmoDefId,
     activeMagItemId: overrides.activeMagItemId,
     perks: overrides.perks,
+    suppressedTurns: overrides.suppressedTurns,
   };
 }
 
@@ -141,6 +142,7 @@ function makeEnemy(overrides: Partial<EnemyState> = {}): EnemyState {
     accuracyBonusBp: overrides.accuracyBonusBp,
     suppressionPoints: overrides.suppressionPoints,
     suppressedTurns: overrides.suppressedTurns,
+    perks: overrides.perks,
   };
 }
 
@@ -2161,6 +2163,187 @@ describe('expanded ammo ballistics, buckshot vs slugs, Class 5 armor, and new me
     expect(getGunshotNoiseRadius(ak74m, hybridAk, fmj545)).toBe(4);
     expect(isWeaponSuppressed(flashAk)).toBe(false);
     expect(getGunshotNoiseRadius(ak74m, flashAk, fmj545)).toBe(ak74m.noiseRadius - 2);
+  });
+
+  it('applies expanded perk mechanics (CQB, recoil, Eagle Eye, Unbreakable, Field Surgeon, trauma resist)', () => {
+    const ak74m = getWeaponDef('wpn_ak74m')!;
+    const fmj545 = getAmmoDef('ammo_545_fmj')!;
+    const hp545 = getAmmoDef('ammo_545_hp')!; // high bleed/fracture chance
+
+    // Room Clearer (+12% CQB <=5t, -25% burst recoil) & Recoil Mastery (-40% burst recoil)
+    const bareClose = makeOperator({ pos: { x: 0, y: 0, z: 0 }, visionRange: 14 });
+    const cqbOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      perks: ['perk_point_blank'],
+    });
+    const recoilOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      perks: ['perk_point_blank', 'perk_stabilized_burst'],
+    });
+    const closeTarget = makeEnemy({ pos: { x: 4, y: 0, z: 0 } });
+    const bareCqbBd = computeShotBreakdown({
+      attacker: bareClose,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    const cqbBd = computeShotBreakdown({
+      attacker: cqbOp,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    const recoilBd = computeShotBreakdown({
+      attacker: recoilOp,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'BURST',
+      coverLevel: 'NONE',
+    });
+    expect(cqbBd.modifiers.some((m) => m.label === 'CQB perk' && m.bp === 1200)).toBe(true);
+    expect(cqbBd.burstRecoilPerRoundBp).toBeLessThan(bareCqbBd.burstRecoilPerRoundBp);
+    expect(recoilBd.burstRecoilPerRoundBp).toBeLessThan(cqbBd.burstRecoilPerRoundBp);
+
+    // Eagle Eye (+12% at >=10t or high ground)
+    const farTarget = makeEnemy({ pos: { x: 11, y: 0, z: 0 } });
+    const eagleOp = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 16,
+      perks: ['perk_eagle_eye'],
+    });
+    const eagleFarBd = computeShotBreakdown({
+      attacker: eagleOp,
+      defender: farTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    const eagleCloseBd = computeShotBreakdown({
+      attacker: eagleOp,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'AIMED',
+      coverLevel: 'NONE',
+    });
+    expect(eagleFarBd.modifiers.some((m) => m.label === 'Long/High perk' && m.bp === 1200)).toBe(true);
+    expect(eagleCloseBd.modifiers.some((m) => m.label === 'Long/High perk')).toBe(false);
+
+    // Unbreakable (suppression immunity)
+    const suppNormal = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      suppressedTurns: 1,
+    });
+    const suppImmune = makeOperator({
+      pos: { x: 0, y: 0, z: 0 },
+      visionRange: 14,
+      suppressedTurns: 1,
+      perks: ['perk_unbreakable'],
+    });
+    const suppNormalBd = computeShotBreakdown({
+      attacker: suppNormal,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    const suppImmuneBd = computeShotBreakdown({
+      attacker: suppImmune,
+      defender: closeTarget,
+      weaponDef: ak74m,
+      ammoDef: fmj545,
+      mode: 'SNAP',
+      coverLevel: 'NONE',
+    });
+    expect(suppNormalBd.modifiers.some((m) => m.label === 'Suppressed')).toBe(true);
+    expect(suppImmuneBd.modifiers.some((m) => m.label === 'Suppressed')).toBe(false);
+    expect(suppImmuneBd.hitChanceBp).toBeGreaterThan(suppNormalBd.hitChanceBp);
+
+    // Field Surgeon (-1 Med AP, +25% heal)
+    const ifakDef = getMedDef('med_ifak')!;
+    const injured = {
+      HEAD: { hp: 35, maxHp: 35, bleeding: false, fractured: false, blacked: false },
+      THORAX: { hp: 10, maxHp: 85, bleeding: false, fractured: false, blacked: false },
+      ARMS: { hp: 70, maxHp: 70, bleeding: false, fractured: false, blacked: false },
+      LEGS: { hp: 70, maxHp: 70, bleeding: false, fractured: false, blacked: false },
+    };
+    const baseMed = applyMedItem(
+      makeMedItem('m_b', 'med_ifak'),
+      ifakDef,
+      'rifleman',
+      injured,
+      0
+    );
+    const surgeonMed = applyMedItem(
+      makeMedItem('m_s', 'med_ifak'),
+      ifakDef,
+      'rifleman',
+      injured,
+      0,
+      undefined,
+      ['perk_field_surgeon']
+    );
+    expect(getMedApCost(ifakDef, 'rifleman', ['perk_field_surgeon'])).toBe(
+      Math.max(1, getMedApCost(ifakDef, 'rifleman') - 1)
+    );
+    expect(surgeonMed.healedHp).toBe(Math.floor((baseMed.healedHp * 12500) / 10000));
+
+    // Trauma Hardened + Juggernaut Frame (bleedAndFractureResistBp capped at 90%)
+    const attacker = makeOperator({ pos: { x: 0, y: 0, z: 0 }, visionRange: 14 });
+    const fragileDef = makeEnemy({
+      pos: { x: 4, y: 0, z: 0 },
+      limbs: {
+        HEAD: { hp: 100, maxHp: 100, bleeding: false, fractured: false, blacked: false },
+        THORAX: { hp: 200, maxHp: 200, bleeding: false, fractured: false, blacked: false },
+        ARMS: { hp: 150, maxHp: 150, bleeding: false, fractured: false, blacked: false },
+        LEGS: { hp: 150, maxHp: 150, bleeding: false, fractured: false, blacked: false },
+      },
+    });
+    const resistantDef = makeEnemy({
+      pos: { x: 4, y: 0, z: 0 },
+      perks: ['perk_trauma_hardened', 'perk_juggernaut_frame'],
+      limbs: {
+        HEAD: { hp: 100, maxHp: 100, bleeding: false, fractured: false, blacked: false },
+        THORAX: { hp: 200, maxHp: 200, bleeding: false, fractured: false, blacked: false },
+        ARMS: { hp: 150, maxHp: 150, bleeding: false, fractured: false, blacked: false },
+        LEGS: { hp: 150, maxHp: 150, bleeding: false, fractured: false, blacked: false },
+      },
+    });
+    let fragileTrauma = 0;
+    let resistTrauma = 0;
+    for (let i = 0; i < 80; i++) {
+      const r1 = resolveShot({
+        rng: createRng(`TRAUMA-${i}`),
+        attacker,
+        defender: fragileDef,
+        weaponDef: ak74m,
+        ammoDef: hp545,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+      });
+      const r2 = resolveShot({
+        rng: createRng(`TRAUMA-${i}`),
+        attacker,
+        defender: resistantDef,
+        weaponDef: ak74m,
+        ammoDef: hp545,
+        mode: 'AIMED',
+        coverLevel: 'NONE',
+      });
+      if (r1.rounds[0]?.bleedApplied || r1.rounds[0]?.fractureApplied) fragileTrauma++;
+      if (r2.rounds[0]?.bleedApplied || r2.rounds[0]?.fractureApplied) resistTrauma++;
+    }
+    expect(resistTrauma).toBeLessThan(fragileTrauma);
   });
 });
 

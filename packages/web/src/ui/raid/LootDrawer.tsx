@@ -16,6 +16,7 @@ import {
   getOperatorRigSpace,
   getRigDef,
   getRoleDef,
+  getSearchContainerApCost,
   getThrowableDef,
   getUnloadMagApCost,
   getValuableDef,
@@ -421,16 +422,19 @@ export const LootDrawer: React.FC<LootDrawerProps> = ({
           {!activeContainer.searched ? (
             <div className="slot-header">
               <span className="slot-item-sub">Search container to reveal contents.</span>
-              {onSearchContainer && (
-                <button
-                  type="button"
-                  className="tac-btn tac-btn-sm tac-btn-primary"
-                  disabled={!activeOpActive || (activeOp?.ap ?? 0) < 3}
-                  onClick={() => onSearchContainer?.(activeContainer.id)}
-                >
-                  Search (3 AP)
-                </button>
-              )}
+              {onSearchContainer && (() => {
+                const searchApCost = getSearchContainerApCost(activeOp?.perks);
+                return (
+                  <button
+                    type="button"
+                    className="tac-btn tac-btn-sm tac-btn-primary"
+                    disabled={!activeOpActive || (activeOp?.ap ?? 0) < searchApCost}
+                    onClick={() => onSearchContainer?.(activeContainer.id)}
+                  >
+                    Search ({searchApCost} AP)
+                  </button>
+                );
+              })()}
             </div>
           ) : containerGroups.length === 0 ? (
             <div className="tac-empty" style={{ padding: 12 }}>

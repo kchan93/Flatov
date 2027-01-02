@@ -103,7 +103,7 @@ import type {
   SmokeCloud,
   StepResult,
 } from '../types/raid';
-import type { EnemyState, FireMode, LimbZone, OperatorState, UnitState } from '../types/unit';
+import type { EnemyState, FireMode, LimbZone, OperatorState, PerkId, UnitState } from '../types/unit';
 import { getOperatorEncumbrance, previewThrow } from './preview';
 
 export const HIT_XP_BONUS = 15;
@@ -120,6 +120,10 @@ export const TAKE_ITEM_AP_COST = 0;
 export const DROP_ITEM_AP_COST = 0;
 export const EQUIP_RAID_ITEM_AP_COST = 1;
 export const POWER_SWITCH_AP_COST = 2;
+
+export function getSearchContainerApCost(perks?: readonly PerkId[]): number {
+  return Math.max(1, SEARCH_CONTAINER_AP_COST - getPerkModifiers(perks).searchApDiscount);
+}
 
 const MAX_RECENT_NOISE = 32;
 
@@ -1551,7 +1555,7 @@ function executeCommandInternal(
         return { ok: false, error: 'Throwable not carried by unit.' };
       }
 
-      thrower.ap -= def.apCost;
+      thrower.ap -= preview.apCost;
       const fdx = cmd.targetPos.x - thrower.pos.x;
       const fdy = cmd.targetPos.y - thrower.pos.y;
       if (fdx !== 0 || fdy !== 0) {
@@ -1575,7 +1579,7 @@ function executeCommandInternal(
         from: { ...thrower.pos },
         targetPos,
         affectedTiles,
-        apCost: def.apCost,
+        apCost: preview.apCost,
       });
 
       const noiseKind: NoiseKind =
@@ -2068,10 +2072,13 @@ function executeCommandInternal(
       if (container.searched) {
         return { ok: false, error: 'Container has already been searched.' };
       }
-      if (found.unit.ap < SEARCH_CONTAINER_AP_COST) {
-        return { ok: false, error: `Insufficient AP to search (need ${SEARCH_CONTAINER_AP_COST}).` };
+      const searchApCost = found.isOperator
+        ? getSearchContainerApCost(found.unit.perks)
+        : SEARCH_CONTAINER_AP_COST;
+      if (found.unit.ap < searchApCost) {
+        return { ok: false, error: `Insufficient AP to search (need ${searchApCost}).` };
       }
-      found.unit.ap -= SEARCH_CONTAINER_AP_COST;
+      found.unit.ap -= searchApCost;
       container.searched = true;
       events.push({
         type: 'CONTAINER_SEARCHED',
@@ -2678,7 +2685,7 @@ function executeCommandInternal(
       if (!medDef) {
         return { ok: false, error: 'Item is not a medical supply.' };
       }
-      const apCost = getMedApCost(medDef, actor.role);
+      const apCost = getMedApCost(medDef, actor.role, actor.perks);
       if (actor.ap < apCost) {
         return { ok: false, error: `Insufficient AP to use med (need ${apCost}).` };
       }
@@ -2689,7 +2696,8 @@ function executeCommandInternal(
         actor.role,
         targetFound.unit.limbs,
         targetFound.unit.analgesiaTurns,
-        cmd.targetLimb
+        cmd.targetLimb,
+        actor.perks
       );
       if (!res.ok) {
         return { ok: false, error: res.error ?? 'Failed to use medical item.' };

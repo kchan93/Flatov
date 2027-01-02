@@ -6,12 +6,15 @@ import {
   getActiveMagDefForUnit,
   getKeyDef,
   getMagDef,
+  getMedApCost,
   getMedDef,
   getOperatorBackpackSpace,
   getOperatorEncumbrance,
   getPackMagApCost,
+  getPerkModifiers,
   getReloadApCost,
   getRoleDef,
+  getSearchContainerApCost,
   getShotApCost,
   getThrowableDef,
   getUnloadMagApCost,
@@ -485,7 +488,10 @@ export const ActionDock: React.FC<ActionDockProps> = ({
             {carriedThrowables.map((item) => {
               const tDef = getThrowableDef(item.defId);
               if (!tDef) return null;
-              const lowAp = (operator?.ap ?? 0) < tDef.apCost;
+              const pMods = getPerkModifiers(operator?.perks);
+              const effApCost = Math.max(1, tDef.apCost - pMods.grenadeApDiscount);
+              const effMaxRange = tDef.maxRangeTiles + pMods.grenadeRangeBonus;
+              const lowAp = (operator?.ap ?? 0) < effApCost;
               return (
                 <button
                   key={item.id}
@@ -503,7 +509,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
                     setShowThrowPicker(false);
                   }}
                 >
-                  {tDef.shortName} · {tDef.apCost} AP · R{tDef.maxRangeTiles}t
+                  {tDef.shortName} · {effApCost} AP · R{effMaxRange}t
                 </button>
               );
             })}
@@ -803,18 +809,21 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           )
         )}
 
-        {unsearchedContainers.map((container) => (
-          <button
-            key={container.id}
-            type="button"
-            className="dock-btn"
-            disabled={!opActive || (operator?.ap ?? 0) < 3}
-            onClick={() => onSearchContainer(container.id)}
-          >
-            <span>Search {container.label}</span>
-            <span className="dock-btn-sub">3 AP</span>
-          </button>
-        ))}
+        {unsearchedContainers.map((container) => {
+          const searchApCost = getSearchContainerApCost(operator?.perks);
+          return (
+            <button
+              key={container.id}
+              type="button"
+              className="dock-btn"
+              disabled={!opActive || (operator?.ap ?? 0) < searchApCost}
+              onClick={() => onSearchContainer(container.id)}
+            >
+              <span>Search {container.label}</span>
+              <span className="dock-btn-sub">{searchApCost} AP</span>
+            </button>
+          );
+        })}
 
         {canSwitch && (
           <button
@@ -846,7 +855,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               const medDef = getMedDef(med.defId);
               if (!medDef) return null;
               const apCost = operator
-                ? Math.max(1, medDef.apCost - getRoleDef(operator.role).medApDiscount)
+                ? getMedApCost(medDef, operator.role, operator.perks)
                 : medDef.apCost;
               const chargesLeft = med.charges ?? medDef.charges;
               return (

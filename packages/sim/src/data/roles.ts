@@ -1,7 +1,10 @@
 import type { BasisPoints, Grams, ItemDefId } from '../types/common';
+import { MAX_OPERATOR_LEVEL } from '../types/unit';
 import type { LimbState, LimbZone, Loadout, OperatorRole, PerkId } from '../types/unit';
 import { getLoadoutCarryBonusG } from './inventory';
 import { getPerkModifiers } from './perks';
+
+export { MAX_OPERATOR_LEVEL };
 
 export const BASE_OPERATOR_LIMBS: Readonly<Record<LimbZone, number>> = {
   HEAD: 35,
@@ -14,7 +17,11 @@ export const BASE_CARRY_CAPACITY_G: Grams = 24000;
 export const BASE_MAX_AP = 12;
 export const BASE_VISION_RANGE = 10;
 
-export const XP_LEVEL_THRESHOLDS = [0, 150, 350, 650, 1000] as const;
+export const XP_LEVEL_THRESHOLDS = [
+  0, 150, 350, 650, 1000, 1450, 2000, 2650, 3400, 4250,
+] as const;
+
+const LEVEL_MAX_AP_BONUS = [0, 1, 1, 2, 3, 3, 4, 4, 5, 6] as const;
 
 export interface LevelBonuses {
   level: number;
@@ -156,25 +163,26 @@ export function getLevelFromXp(xp: number): number {
       level = i + 1;
     }
   }
-  return Math.min(5, level);
+  return Math.min(MAX_OPERATOR_LEVEL, level);
 }
 
 /**
- * Per-level bonuses above Lv 1:
- * - +400 bp accuracy (+4%/level)
- * - +1000 g carry capacity (+1 kg/level)
- * - +5 Thorax HP (+5/level)
- * - Max AP scaling: Lv 1=12, Lv 2=13, Lv 3=13, Lv 4=14, Lv 5=15 (+1/+1/+2/+3)
+ * Per-level bonuses above Lv 1 (Lv 1–10):
+ * - Accuracy: +400 bp/level through Lv 5, then +200 bp/level Lv 6–10
+ * - Carry capacity: +1000 g/level (+1 kg/level)
+ * - Thorax HP: +5/level
+ * - Max AP scaling: 12, 13, 13, 14, 15, 15, 16, 16, 17, 18
  */
 export function getLevelBonuses(level: number): LevelBonuses {
-  const clamped = Math.max(1, Math.min(5, Math.floor(level)));
+  const clamped = Math.max(1, Math.min(MAX_OPERATOR_LEVEL, Math.floor(level)));
   const levelsAboveOne = clamped - 1;
   return {
     level: clamped,
-    accuracyBonusBp: levelsAboveOne * 400,
+    accuracyBonusBp:
+      clamped <= 5 ? levelsAboveOne * 400 : 1600 + (clamped - 5) * 200,
     carryCapacityBonusG: levelsAboveOne * 1000,
     thoraxHpBonus: levelsAboveOne * 5,
-    maxApBonus: clamped >= 5 ? 3 : clamped >= 4 ? 2 : clamped >= 2 ? 1 : 0,
+    maxApBonus: LEVEL_MAX_AP_BONUS[clamped - 1] ?? 0,
   };
 }
 

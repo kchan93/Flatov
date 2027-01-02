@@ -428,13 +428,18 @@ describe('catalog integrity', () => {
     expect(OPERATOR_ROLE_LIST).toHaveLength(4);
     expect(BASE_MAX_AP).toBe(12);
     expect(BASE_VISION_RANGE).toBe(10);
-    expect(XP_LEVEL_THRESHOLDS).toEqual([0, 150, 350, 650, 1000]);
+    expect(XP_LEVEL_THRESHOLDS).toEqual([0, 150, 350, 650, 1000, 1450, 2000, 2650, 3400, 4250]);
     expect(getLevelFromXp(0)).toBe(1);
     expect(getLevelFromXp(150)).toBe(2);
     expect(getLevelFromXp(350)).toBe(3);
     expect(getLevelFromXp(650)).toBe(4);
     expect(getLevelFromXp(1000)).toBe(5);
-    expect(getLevelFromXp(5000)).toBe(5);
+    expect(getLevelFromXp(1450)).toBe(6);
+    expect(getLevelFromXp(2000)).toBe(7);
+    expect(getLevelFromXp(2650)).toBe(8);
+    expect(getLevelFromXp(3400)).toBe(9);
+    expect(getLevelFromXp(4250)).toBe(10);
+    expect(getLevelFromXp(9999)).toBe(10);
 
     expect(getLevelBonuses(5)).toEqual({
       level: 5,
@@ -443,12 +448,23 @@ describe('catalog integrity', () => {
       thoraxHpBonus: 20,
       maxApBonus: 3,
     });
+    expect(getLevelBonuses(10)).toEqual({
+      level: 10,
+      accuracyBonusBp: 2600,
+      carryCapacityBonusG: 9000,
+      thoraxHpBonus: 45,
+      maxApBonus: 6,
+    });
     expect(getOperatorMaxAp(1)).toBe(12);
     expect(getOperatorMaxAp(2)).toBe(13);
     expect(getOperatorMaxAp(3)).toBe(13);
     expect(getOperatorMaxAp(4)).toBe(14);
     expect(getOperatorMaxAp(5)).toBe(15);
+    expect(getOperatorMaxAp(10)).toBe(18);
     expect(getOperatorMaxAp(5, ['perk_quickdraw'])).toBe(16);
+    expect(
+      getOperatorMaxAp(10, ['perk_quickdraw', 'perk_marathon_runner', 'perk_apex_operator'])
+    ).toBe(23);
     expect(getOperatorMaxCarryCapacityG('medic', 1)).toBe(BASE_CARRY_CAPACITY_G + 4000);
     expect(getRoleDef('pointman').breachApDiscount).toBe(1);
     expect(getRoleDef('pointman').cqbAccBonusBp).toBe(1000);
@@ -506,12 +522,12 @@ describe('catalog integrity', () => {
   });
 
   it('validates perk catalog, sanitization, modifiers, limb HP, and vision range helpers', () => {
-    expect(PERK_DEFS).toHaveLength(8);
-    expect(new Set(PERK_DEFS.map((p) => p.id)).size).toBe(8);
-    expect(PERK_TIERS).toHaveLength(4);
-    expect(PERK_TIERS.map((t) => t.unlockLevel)).toEqual([2, 3, 4, 5]);
+    expect(PERK_DEFS).toHaveLength(27);
+    expect(new Set(PERK_DEFS.map((p) => p.id)).size).toBe(27);
+    expect(PERK_TIERS).toHaveLength(9);
+    expect(PERK_TIERS.map((t) => t.unlockLevel)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
     for (const tier of PERK_TIERS) {
-      expect(tier.choices).toHaveLength(2);
+      expect(tier.choices).toHaveLength(3);
       for (const choice of tier.choices) {
         expect(getPerkDef(choice.id)).toBe(choice);
       }
@@ -526,10 +542,14 @@ describe('catalog integrity', () => {
         'perk_quickdraw', // locked at Lv 3 -> ignored
       ])
     ).toEqual(['perk_deadeye', 'perk_ghost_step']);
+    expect(
+      sanitizePerks(10, ['perk_apex_operator', 'perk_eagle_eye', 'perk_unbreakable'])
+    ).toEqual(['perk_eagle_eye', 'perk_unbreakable', 'perk_apex_operator']);
 
     expect(getUnspentPerkTiers(1, [])).toEqual([]);
     expect(getUnspentPerkTiers(3, [])).toEqual([1, 2]);
     expect(getUnspentPerkTiers(3, ['perk_deadeye'])).toEqual([2]);
+    expect(getUnspentPerkTiers(10, ['perk_deadeye'])).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
 
     const mods = getPerkModifiers([
       'perk_tactical_stride',

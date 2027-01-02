@@ -35,15 +35,36 @@ export type EnemyTacticalRole = 'standard' | 'cqb' | 'sniper' | 'heavy';
 
 export type AiState = 'PATROL' | 'INVESTIGATING' | 'COMBAT';
 
+export const MAX_OPERATOR_LEVEL = 10;
+
 export type PerkId =
   | 'perk_tactical_stride'
   | 'perk_deadeye'
+  | 'perk_scavenger_hands'
   | 'perk_ghost_step'
   | 'perk_sleight_of_hand'
+  | 'perk_field_surgeon'
   | 'perk_mule_frame'
   | 'perk_iron_nerves'
+  | 'perk_point_blank'
   | 'perk_quickdraw'
-  | 'perk_armor_piercer';
+  | 'perk_armor_piercer'
+  | 'perk_grenadier'
+  | 'perk_stabilized_burst'
+  | 'perk_eagle_eye'
+  | 'perk_trauma_hardened'
+  | 'perk_unbreakable'
+  | 'perk_pack_rat'
+  | 'perk_combat_medic'
+  | 'perk_ballistic_expert'
+  | 'perk_cqb_predator'
+  | 'perk_marathon_runner'
+  | 'perk_executioner'
+  | 'perk_shadow_stalker'
+  | 'perk_juggernaut_frame'
+  | 'perk_apex_operator'
+  | 'perk_reaper_protocol'
+  | 'perk_ghost_commander';
 
 export interface Loadout {
   weapon: ItemInstance | null;

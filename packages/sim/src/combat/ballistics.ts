@@ -635,6 +635,17 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     rawAccBp += perkMods.aimedAndOverwatchAccBonusBp;
     modifiers.push({ label: 'Iron Nerves', bp: perkMods.aimedAndOverwatchAccBonusBp });
   }
+  if (perkMods.cqbAccBonusBp !== 0 && distanceTiles <= 5) {
+    rawAccBp += perkMods.cqbAccBonusBp;
+    modifiers.push({ label: 'CQB perk', bp: perkMods.cqbAccBonusBp });
+  }
+  if (
+    perkMods.highGroundAndRangeAccBonusBp !== 0 &&
+    (attacker.pos.z > defender.pos.z || distanceTiles >= 10)
+  ) {
+    rawAccBp += perkMods.highGroundAndRangeAccBonusBp;
+    modifiers.push({ label: 'Long/High perk', bp: perkMods.highGroundAndRangeAccBonusBp });
+  }
 
   // Enemy template accuracy bonus.
   if (
@@ -678,7 +689,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
   }
 
   // Incoming fire suppression penalty.
-  if (Math.trunc(attacker.suppressedTurns ?? 0) > 0) {
+  if (Math.trunc(attacker.suppressedTurns ?? 0) > 0 && !perkMods.suppressionImmune) {
     rawAccBp += SUPPRESSED_ACC_PENALTY_BP;
     modifiers.push({ label: 'Suppressed', bp: SUPPRESSED_ACC_PENALTY_BP });
   }
@@ -692,7 +703,7 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
     }
   }
 
-  // Burst recoil multiplier (all attached mods * Rifleman passive).
+  // Burst recoil multiplier (all attached mods * Rifleman passive * perks).
   let burstRecoilMultBp = 10000;
   for (const mod of attachedMods) {
     if (mod.burstRecoilMultBp !== undefined) {
@@ -701,6 +712,9 @@ export function computeShotBreakdown(input: ShotContextInput): ShotBreakdown {
   }
   if (roleDef && roleDef.burstRecoilMultBp !== 10000) {
     burstRecoilMultBp = Math.floor((burstRecoilMultBp * roleDef.burstRecoilMultBp) / 10000);
+  }
+  if (perkMods.burstRecoilMultBp !== 10000) {
+    burstRecoilMultBp = Math.floor((burstRecoilMultBp * perkMods.burstRecoilMultBp) / 10000);
   }
   const burstRecoilPerRoundBp =
     mode === 'BURST'
@@ -1032,8 +1046,18 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
       killed = dmgResult.killed;
 
       if (!killed && !wasAlreadyBlacked) {
+        const defenderResistBp = Math.min(
+          9000,
+          Math.max(0, getPerkModifiers(input.defender.perks).bleedAndFractureResistBp)
+        );
+        const effBleedBp = Math.floor(
+          (input.ammoDef.bleedChanceBp * (10000 - defenderResistBp)) / 10000
+        );
+        const effFractureBp = Math.floor(
+          (input.ammoDef.fractureChanceBp * (10000 - defenderResistBp)) / 10000
+        );
         if (armorPenetrated === false) {
-          const quarteredFractureBp = Math.floor(input.ammoDef.fractureChanceBp / 4);
+          const quarteredFractureBp = Math.floor(effFractureBp / 4);
           const fractureRoll = rollBp(nextRng, quarteredFractureBp);
           nextRng = fractureRoll.next;
           if (fractureRoll.hit) {
@@ -1041,14 +1065,14 @@ export function resolveShot(input: ResolveShotInput): ResolveShotResult {
             fractureApplied = true;
           }
         } else {
-          const bleedRoll = rollBp(nextRng, input.ammoDef.bleedChanceBp);
+          const bleedRoll = rollBp(nextRng, effBleedBp);
           nextRng = bleedRoll.next;
           if (bleedRoll.hit) {
             defenderLimbs[targetLimb].bleeding = true;
             bleedApplied = true;
           }
 
-          const fractureRoll = rollBp(nextRng, input.ammoDef.fractureChanceBp);
+          const fractureRoll = rollBp(nextRng, effFractureBp);
           nextRng = fractureRoll.next;
           if (fractureRoll.hit) {
             defenderLimbs[targetLimb].fractured = true;

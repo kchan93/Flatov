@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AMMO_DEFS,
   BASE_POCKET_SLOTS,
+  MAX_OPERATOR_LEVEL,
   PERK_TIERS,
   WEAPON_DEFS,
   XP_LEVEL_THRESHOLDS,
@@ -111,10 +112,11 @@ type DragPayload =
 const DRAG_MIME = 'application/x-flatov-armory';
 
 function xpProgressPct(xp: number, level: number): number {
-  const safeLevel = Math.max(1, Math.min(5, level));
-  if (safeLevel >= 5) return 100;
+  const safeLevel = Math.max(1, Math.min(MAX_OPERATOR_LEVEL, level));
+  if (safeLevel >= MAX_OPERATOR_LEVEL) return 100;
   const floorXp = XP_LEVEL_THRESHOLDS[safeLevel - 1] ?? 0;
-  const nextXp = XP_LEVEL_THRESHOLDS[safeLevel] ?? 1000;
+  const nextXp =
+    XP_LEVEL_THRESHOLDS[safeLevel] ?? XP_LEVEL_THRESHOLDS[XP_LEVEL_THRESHOLDS.length - 1]!;
   return Math.max(0, Math.min(100, ((xp - floorXp) / Math.max(1, nextXp - floorXp)) * 100));
 }
 
@@ -220,9 +222,19 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
     roleDef.accuracyBonusBp + levelBonuses.accuracyBonusBp + perkMods.accuracyBonusBp;
   const walkOrthoAp = Math.max(1, 2 - perkMods.walkApDiscount);
   const walkDiagAp = Math.max(1, 3 - perkMods.walkApDiscount);
-  const nextLv = selectedOp.level < 5 ? selectedOp.level + 1 : null;
-  const nextXp = nextLv ? (XP_LEVEL_THRESHOLDS[nextLv - 1] ?? 1000) : null;
-  const nextApGain = nextLv ? getLevelBonuses(nextLv).maxApBonus - levelBonuses.maxApBonus : 0;
+  const nextLv = selectedOp.level < MAX_OPERATOR_LEVEL ? selectedOp.level + 1 : null;
+  const nextXp = nextLv ? (XP_LEVEL_THRESHOLDS[nextLv - 1] ?? null) : null;
+  const nextLevelBonuses = nextLv ? getLevelBonuses(nextLv) : null;
+  const nextAccGainPct = nextLevelBonuses
+    ? Math.round((nextLevelBonuses.accuracyBonusBp - levelBonuses.accuracyBonusBp) / 100)
+    : 0;
+  const nextHpGain = nextLevelBonuses
+    ? nextLevelBonuses.thoraxHpBonus - levelBonuses.thoraxHpBonus
+    : 0;
+  const nextKgGain = nextLevelBonuses
+    ? Math.round((nextLevelBonuses.carryCapacityBonusG - levelBonuses.carryCapacityBonusG) / 1000)
+    : 0;
+  const nextApGain = nextLevelBonuses ? nextLevelBonuses.maxApBonus - levelBonuses.maxApBonus : 0;
   const unspentPerksCount = getUnspentPerkTiers(selectedOp.level, selectedOp.perks).length;
 
   const weightG = getLoadoutWeightG(selectedOp.loadout);
@@ -998,10 +1010,15 @@ export const ArmoryWorkspace: React.FC<ArmoryWorkspaceProps> = ({
                 </span>
               </div>
 
-              {nextLv && nextXp !== null && (
+              {nextLv && nextXp !== null ? (
                 <div className="slot-item-sub mono">
-                  Next (Lv {nextLv} @ {nextXp} XP): +4% Acc, +5 Thorax HP, +1 kg Carry
-                  {nextApGain > 0 ? `, +${nextApGain} Max AP` : ''}, +1 Perk choice
+                  Next (Lv {nextLv} @ {nextXp} XP): +{nextAccGainPct}% Acc, +{nextHpGain} Thorax HP,
+                  +{nextKgGain} kg Carry{nextApGain > 0 ? `, +${nextApGain} Max AP` : ''}, +1 Perk
+                  choice
+                </div>
+              ) : (
+                <div className="slot-item-sub mono text-emerald">
+                  MAX LEVEL (Lv {MAX_OPERATOR_LEVEL})
                 </div>
               )}
 

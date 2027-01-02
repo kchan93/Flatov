@@ -1,7 +1,8 @@
+import { getPerkModifiers } from '../data/perks';
 import { ROLE_DEFS } from '../data/roles';
 import type { ItemInstance, MedDef } from '../types/items';
 import { LIMB_ZONES } from '../types/unit';
-import type { LimbState, LimbZone, OperatorRole } from '../types/unit';
+import type { LimbState, LimbZone, OperatorRole, PerkId } from '../types/unit';
 
 export const BLEED_DAMAGE_PER_TURN = 4;
 
@@ -18,9 +19,14 @@ function cloneLimbs(limbs: Record<LimbZone, LimbState>): Record<LimbZone, LimbSt
   };
 }
 
-export function getMedApCost(medDef: MedDef, userRole?: OperatorRole): number {
-  const discount = userRole ? ROLE_DEFS[userRole].medApDiscount : 0;
-  return Math.max(1, Math.trunc(medDef.apCost) - discount);
+export function getMedApCost(
+  medDef: MedDef,
+  userRole?: OperatorRole,
+  userPerks?: readonly PerkId[]
+): number {
+  const roleDiscount = userRole ? ROLE_DEFS[userRole].medApDiscount : 0;
+  const perkDiscount = getPerkModifiers(userPerks).medApDiscount;
+  return Math.max(1, Math.trunc(medDef.apCost) - roleDiscount - perkDiscount);
 }
 
 export function hasEffectiveArmPenalty(
@@ -86,11 +92,13 @@ export function applyMedItem(
   userRole: OperatorRole | undefined,
   targetLimbs: Record<LimbZone, LimbState>,
   targetAnalgesiaTurns: number,
-  targetLimb?: LimbZone
+  targetLimb?: LimbZone,
+  userPerks?: readonly PerkId[]
 ): ApplyMedResult {
   const nextLimbs = cloneLimbs(targetLimbs);
   const currentAnalgesia = Math.max(0, Math.trunc(targetAnalgesiaTurns));
-  const apCost = getMedApCost(medDef, userRole);
+  const apCost = getMedApCost(medDef, userRole, userPerks);
+  const perkHealMultBp = getPerkModifiers(userPerks).medHealMultBp;
   const currentCharges = Math.trunc(medItem.charges ?? medDef.charges);
 
   if (currentCharges <= 0) {
@@ -142,8 +150,12 @@ export function applyMedItem(
       clearedLimb = chosen;
     }
   } else if (medDef.medKind === 'ifak') {
-    const healMultBp = userRole ? ROLE_DEFS[userRole].ifakHealMultBp : 10000;
-    let remainingHeal = Math.floor((medDef.healAmount * healMultBp) / 10000);
+    const roleHealMultBp = userRole ? ROLE_DEFS[userRole].ifakHealMultBp : 10000;
+    const baseAfterRole = Math.floor((medDef.healAmount * roleHealMultBp) / 10000);
+    let remainingHeal =
+      perkHealMultBp !== 10000
+        ? Math.floor((baseAfterRole * perkHealMultBp) / 10000)
+        : baseAfterRole;
 
     const healOrder: LimbZone[] = [];
     if (targetLimb !== undefined) {
@@ -203,8 +215,12 @@ export function applyMedItem(
   } else if (medDef.medKind === 'painkiller') {
     nextAnalgesia = Math.max(currentAnalgesia, Math.trunc(medDef.analgesiaTurns));
     if (medDef.healAmount > 0) {
-      const healMultBp = userRole ? ROLE_DEFS[userRole].ifakHealMultBp : 10000;
-      let remainingHeal = Math.floor((medDef.healAmount * healMultBp) / 10000);
+      const roleHealMultBp = userRole ? ROLE_DEFS[userRole].ifakHealMultBp : 10000;
+      const baseAfterRole = Math.floor((medDef.healAmount * roleHealMultBp) / 10000);
+      let remainingHeal =
+        perkHealMultBp !== 10000
+          ? Math.floor((baseAfterRole * perkHealMultBp) / 10000)
+          : baseAfterRole;
       const healOrder: LimbZone[] = [];
       if (targetLimb !== undefined) {
         healOrder.push(targetLimb);
